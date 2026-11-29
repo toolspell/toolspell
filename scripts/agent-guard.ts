@@ -84,6 +84,7 @@ export const parseShell = (command: string): ReadonlyArray<ReadonlyArray<string>
 };
 
 const WRAPPERS = new Set(["env", "command", "exec", "nohup", "sudo", "time", "xargs"]);
+const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "{"]);
 const GIT_GLOBAL_WITH_VALUE = new Set([
   "-C",
   "-c",
@@ -176,7 +177,9 @@ export const checkCommand = (command: string): string | undefined => {
     let start = 0;
     while (
       start < words.length &&
-      (WRAPPERS.has(words[start]!) || /^[A-Za-z_]\w*=/.test(words[start]!))
+      (WRAPPERS.has(words[start]!) ||
+        KEYWORDS.has(words[start]!) ||
+        /^[A-Za-z_]\w*=/.test(words[start]!))
     ) {
       start++;
     }

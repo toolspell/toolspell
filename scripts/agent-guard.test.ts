@@ -36,6 +36,9 @@ describe("checkCommand", () => {
     "HOOKS=/dev/null git --config-env core.hooksPath=HOOKS commit -m x",
     "env -u GUARD_UNUSED git commit -n -m x",
     "sudo -u me git push --no-verify",
+    "if git commit -n -m x; then echo ok; fi",
+    "while git push --no-verify; do sleep 1; done",
+    "! git commit -n -m x",
   ])("blocks %s", (command) => {
     expect(checkCommand(command)).toBeDefined();
   });
