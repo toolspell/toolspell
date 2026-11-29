@@ -162,6 +162,9 @@ screenshots.
   that did the work.
 - UI changes need before and after images; motion or timing needs a short video. Upload evidence to
   the PR; never commit PR-only screenshots or assets.
+- CI and the review bots are a safety net, not your first check. Catch problems locally first with
+  `vp run check:changed`, a review of your own diff, or a local peer review by another agent, so a
+  PR does not loop through CI and bot reviews.
 - Codex reviews every push against a small limit, so collect review fixes into one push. Ask for
   `@codex review` only after a significant change since its last review: new behavior, a redesign
   of reviewed logic, or a change to auth, stored formats, or the wire protocol.
