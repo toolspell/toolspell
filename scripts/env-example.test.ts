@@ -16,9 +16,15 @@ const entries = NodeFS.readFileSync(
   });
 
 it(".env.example lists exactly the settings in @toolspell/contracts/config", () => {
-  expect(entries.map((entry) => entry.name).sort()).toEqual([...SETTING_NAMES].sort());
+  expect(
+    entries.map((entry) => entry.name).sort(),
+    "Add or remove the setting in both .env.example and @toolspell/contracts/config.",
+  ).toEqual([...SETTING_NAMES].sort());
 });
 
 it(".env.example leaves every secret empty", () => {
-  expect(entries.filter((entry) => isSecretName(entry.name) && entry.value !== "")).toEqual([]);
+  expect(
+    entries.filter((entry) => isSecretName(entry.name) && entry.value !== ""),
+    "Leave the value empty; real secrets go in the gitignored .env.",
+  ).toEqual([]);
 });
