@@ -180,7 +180,9 @@ check always runs: `AGENTS.md` and skill files stay under 300 lines, and no mark
 dash. Until GitHub CI exists there is no other gate, so it runs whole packages, not only the tests
 beside changed files.
 
-The pre-commit hook formats and lints staged files.
+The pre-commit hook formats and lints staged files. The prepare-commit-msg hook adds a Codex
+`Co-authored-by` trailer to new commits made in a Codex session (Codex has no attribution setting;
+Claude Code adds its own). GitHub carries every branch commit's co-authors into the squash commit.
 
 CI ([`ci.yml`](../../.github/workflows/ci.yml)) first decides which packages a change affects, then
 runs lint, typecheck with build, and tests side by side. One required `Check` job rolls them up, so
