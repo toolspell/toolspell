@@ -79,7 +79,7 @@ const sample = async (
       } catch {
         return false;
       }
-      loaded = codexSkillRead(event);
+      loaded ??= codexSkillRead(event);
       if (loaded !== undefined) return true;
       if (event.type === "item.started" && event.item?.type === "command_execution") commands += 1;
       if (event.type === "error" || event.type === "turn.failed") {

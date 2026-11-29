@@ -2,6 +2,8 @@ import type { Skill } from "../../scripts/lib/skills.ts";
 import {
   inputHash,
   regressed,
+  ungraded,
+  type Baseline,
   type CaseScores,
   type ProviderReceipt,
   type Receipts,
@@ -15,6 +17,23 @@ const PROVIDERS: ReadonlyArray<ProviderId> = ["claude", "codex"];
 
 const shortId = (entry: RoutingCase) => entry.id.slice(entry.skill.length + 2);
 
+/** The scores a new run must not fall below. A run that regressed never becomes the baseline. */
+const accepted = (previous: ProviderReceipt | undefined): Baseline | undefined => {
+  if (previous?.status === "skipped") return previous.baseline;
+  if (previous === undefined) return undefined;
+  const failed =
+    previous.before !== undefined && regressed(previous.before, previous.cases).length > 0;
+  const base = failed ? previous.before! : previous.cases;
+  // A case no sample graded keeps its earlier score as the baseline.
+  const cases = Object.fromEntries(
+    Object.entries(base).map(([id, score]) => [
+      id,
+      ungraded(score) && previous.before?.[id] !== undefined ? previous.before[id] : score,
+    ]),
+  );
+  return { model: previous.model, cases };
+};
+
 export const providerReceipt = (
   result: Results[ProviderId],
   cases: ReadonlyArray<RoutingCase>,
@@ -22,33 +41,31 @@ export const providerReceipt = (
   current: boolean,
   date: string,
 ): ProviderReceipt => {
+  const baseline = accepted(previous);
+  const skipped = (reason: string): ProviderReceipt => ({
+    status: "skipped",
+    reason,
+    ...(baseline ? { baseline } : {}),
+  });
   // A run of one provider keeps the other's result while the skill's inputs are unchanged.
   if (result === undefined) {
-    return current && previous
-      ? previous
-      : { status: "skipped", reason: "not selected in this run" };
+    return current && previous ? previous : skipped("not selected in this run");
   }
-  if (result.status === "skipped") return result;
+  if (result.status === "skipped") return skipped(result.reason);
   const scores: CaseScores = Object.fromEntries(
     cases.map((entry) => {
       const { passed, graded } = verdict(result.samples[entry.id] ?? []);
       return [shortId(entry), `${passed}/${graded}`];
     }),
   );
-  if (previous?.status !== "ran" || previous.model !== result.model) {
-    return { status: "ran", model: result.model, harness: result.harness, date, cases: scores };
-  }
-  // A failing run never becomes the baseline, so rerunning cannot erase a regression.
-  const failed =
-    previous.before !== undefined && regressed(previous.before, previous.cases).length > 0;
-  const before = failed ? previous.before : previous.cases;
+  const before = baseline?.model === result.model ? baseline.cases : undefined;
   return {
     status: "ran",
     model: result.model,
     harness: result.harness,
     date,
     cases: scores,
-    before,
+    ...(before ? { before } : {}),
   };
 };
 

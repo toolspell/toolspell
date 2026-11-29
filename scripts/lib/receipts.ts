@@ -25,7 +25,17 @@ export type ProviderReceipt =
       /** The previous receipt's scores on the same model, which `cases` must not fall below. */
       readonly before?: CaseScores;
     }
-  | { readonly status: "skipped"; readonly reason: string };
+  | {
+      readonly status: "skipped";
+      readonly reason: string;
+      /** The last accepted scores, kept so a later run is still compared against them. */
+      readonly baseline?: Baseline;
+    };
+
+export interface Baseline {
+  readonly model: string;
+  readonly cases: CaseScores;
+}
 
 export interface SkillReceipt {
   readonly inputHash: string;
@@ -56,14 +66,22 @@ export const writeReceipts = (receipts: Receipts) => {
   NodeFS.writeFileSync(NodePath.join(root, RECEIPTS), `${JSON.stringify(sorted, null, 2)}\n`);
 };
 
-const caseOk = (score: string | undefined) => {
+const counts = (score: string | undefined) => {
   const [passed = 0, graded = 0] = (score ?? "").split("/").map(Number);
+  return { passed, graded };
+};
+const caseOk = (score: string | undefined) => {
+  const { passed, graded } = counts(score);
   return graded > 0 && passed * 2 > graded;
 };
+/** A case whose every sample errored says nothing about routing. */
+export const ungraded = (score: string | undefined) => counts(score).graded === 0;
 
-/** Cases that passed in `before` and no longer do. */
+/** Cases that passed in `before` and fail now; ungraded cases are inconclusive, not worse. */
 export const regressed = (before: CaseScores, after: CaseScores) =>
-  Object.keys(before).filter((id) => id in after && caseOk(before[id]) && !caseOk(after[id]));
+  Object.keys(before).filter(
+    (id) => id in after && caseOk(before[id]) && !ungraded(after[id]) && !caseOk(after[id]),
+  );
 
 export const staleSkills = (skills: ReadonlyArray<Skill>, receipts: Receipts) =>
   skills.filter((skill) => receipts[skill.id]?.inputHash !== inputHash(skill));
@@ -97,6 +115,10 @@ export const checkReceipts = (skills: ReadonlyArray<Skill>, receipts: Receipts) 
       if (provider.status === "skipped") {
         warnings.push(`${skill.id}: ${name} was skipped (${provider.reason}).`);
         continue;
+      }
+      const open = Object.keys(provider.cases).filter((id) => ungraded(provider.cases[id]));
+      if (open.length > 0) {
+        warnings.push(`${skill.id}: ${name} graded no sample of ${open.join(", ")}; rerun it.`);
       }
       const lost = regressed(provider.before ?? {}, provider.cases);
       if (lost.length > 0) {

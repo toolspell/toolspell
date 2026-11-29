@@ -40,7 +40,26 @@ describe("codexSkillRead", () => {
       command("cat /x/repo/.agents/skills/test-toolspell-app/SKILL.md"),
       "test-toolspell-app",
     ],
+    [
+      "a read in Codex's shell wrapper",
+      command("/bin/zsh -lc 'cat .agents/skills/gh-stack/SKILL.md'"),
+      "gh-stack",
+    ],
     ["a listing of the skills folder", command("ls .agents/skills"), undefined],
+    ["a listing of the file", command("ls .agents/skills/gh-stack/SKILL.md"), undefined],
+    ["rg --files", command("rg --files .agents/skills | grep SKILL.md"), undefined],
+    [
+      "a path only in a command's output",
+      {
+        type: "item.completed",
+        item: {
+          type: "command_execution",
+          command: "find . -name SKILL.md",
+          aggregated_output: "./.agents/skills/gh-stack/SKILL.md",
+        },
+      },
+      undefined,
+    ],
     [
       "the agent only naming the file",
       {
@@ -139,6 +158,16 @@ describe("providerReceipt", () => {
       { a: "3/3" },
     ],
     ["a fixed run becomes the baseline", previous({ a: "3/3" }, { a: "0/3" }), { a: "3/3" }],
+    [
+      "an ungraded case keeps its earlier score",
+      previous({ a: "0/0" }, { a: "3/3" }),
+      { a: "3/3" },
+    ],
+    [
+      "a skipped run keeps the earlier baseline",
+      { status: "skipped", reason: "limit", baseline: { model: "opus", cases: { a: "3/3" } } },
+      { a: "3/3" },
+    ],
   ] as const)("%s", (_case, prior, before) => {
     expect(
       providerReceipt(result(["fail", "fail", "fail"]), [entry], prior, true, "d"),

@@ -24,13 +24,18 @@ export const run = (command: string, args: ReadonlyArray<string>, options: RunOp
     let stdout = "";
     let stderr = "";
     let pending = "";
+    let stopped = false;
     const timer = setTimeout(() => child.kill("SIGTERM"), options.timeoutMs);
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk;
       pending += chunk;
       const lines = pending.split("\n");
       pending = lines.pop() ?? "";
-      if (lines.some((line) => options.onLine?.(line) === true)) child.kill("SIGTERM");
+      // Lines that arrive after the decision belong to a process that is already ending.
+      if (!stopped && lines.some((line) => options.onLine?.(line) === true)) {
+        stopped = true;
+        child.kill("SIGTERM");
+      }
     });
     child.stderr.on("data", (chunk: Buffer) => (stderr += chunk));
     child.on("error", (error) => {

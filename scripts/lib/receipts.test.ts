@@ -54,6 +54,12 @@ describe("checkReceipts", () => {
     ],
     ["a regression", receipt({ claude: ran({ a: "1/3" }, { a: "3/3" }) }), ["routes worse"], []],
     [
+      "a case no sample graded",
+      receipt({ claude: ran({ a: "0/0" }, { a: "3/3" }) }),
+      [],
+      ["graded no sample of a"],
+    ],
+    [
       "a waived regression",
       receipt({ claude: ran({ a: "1/3" }, { a: "3/3" }) }, { waived: "provider outage" }),
       [],

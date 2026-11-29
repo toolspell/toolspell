@@ -23,6 +23,12 @@
           "triage-open-prs": "3/3",
           "dry-run": "3/3",
           "eligibility": "3/3",
+          "control-code-review": "3/3"
+        },
+        "before": {
+          "triage-open-prs": "3/3",
+          "dry-run": "3/3",
+          "eligibility": "3/3",
           "control-code-review": "2/3"
         }
       }
@@ -60,7 +66,7 @@
           "split-feature": "3/3",
           "rebase-stack": "3/3",
           "dependent-prs": "3/3",
-          "control-single-pr": "0/3",
+          "control-single-pr": "2/3",
           "control-new-branch": "3/3"
         },
         "before": {
@@ -98,6 +104,12 @@
           "desktop-packaging": "3/3",
           "pairing-prior-art": "3/3",
           "control-typo": "3/3"
+        },
+        "before": {
+          "reconnect-design": "3/3",
+          "desktop-packaging": "3/3",
+          "pairing-prior-art": "3/3",
+          "control-typo": "3/3"
         }
       }
     }
@@ -123,6 +135,12 @@
         "harness": "codex-cli 0.172.0",
         "date": "2026-11-29",
         "cases": {
+          "verify-ui": "3/3",
+          "pairing-recovery": "3/3",
+          "fixtures": "3/3",
+          "control-unit-test": "3/3"
+        },
+        "before": {
           "verify-ui": "3/3",
           "pairing-recovery": "3/3",
           "fixtures": "3/3",

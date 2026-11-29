@@ -33,17 +33,21 @@ export const gradeLoaded = (expected: string | null, loaded: string | undefined)
   (loaded ?? null) === expected ? "pass" : "fail";
 
 const SKILL_FILE = /\.agents\/skills\/([\w-]+)\/SKILL\.md/;
+// Programs that print a file's content; ls, find or rg --files only list its path.
+const READER =
+  /(?:^|[\s;&|('"])(?:cat|sed|head|tail|nl|awk|less|more|bat|grep|rg(?![^;&|]*--files))\s/;
 
 /**
  * The repository skill a `codex exec --json` event shows the agent opening. Codex has no event of
- * its own for loading a skill; it reads the SKILL.md, which shows up as a command or tool call.
+ * its own for loading a skill; it reads the SKILL.md with a shell command. Only the command
+ * counts: its output can list skill paths without anything being read.
  */
 export const codexSkillRead = (event: unknown): string | undefined => {
   if (typeof event !== "object" || event === null) return undefined;
-  const { type, item } = event as { type?: unknown; item?: { type?: unknown } };
-  if (type !== "item.started" && type !== "item.completed") return undefined;
-  if (item?.type === "agent_message" || item?.type === "reasoning") return undefined;
-  return SKILL_FILE.exec(JSON.stringify(item))?.[1];
+  const { type, item } = event as { type?: unknown; item?: { type?: unknown; command?: unknown } };
+  if (type !== "item.started" || item?.type !== "command_execution") return undefined;
+  if (typeof item.command !== "string" || !READER.test(item.command)) return undefined;
+  return SKILL_FILE.exec(item.command)?.[1];
 };
 
 /** The Claude grader for a case: the expected skill was loaded, or none of ours for a control. */
