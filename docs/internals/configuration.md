@@ -7,7 +7,7 @@ Toolspell's environment variables are defined once, in
 - **Settings** are what a person sets. [`.env.example`](../../.env.example) lists exactly these,
   and a test fails when the two drift.
 - **Launch values** are what a launcher sets for the one process it starts, such as the bootstrap
-  fd. Nobody sets them by hand. A reader removes the ones its own children would misread.
+  fd. Nobody sets them by hand, and `.env` cannot supply them. A reader removes the ones its own children would misread.
 
 Each process reads its environment in one place: the server in
 [`bin.ts`](../../apps/server/src/bin.ts), desktop main in
