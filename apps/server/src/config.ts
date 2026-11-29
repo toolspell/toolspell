@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the OS account's home and the checkout are read before any Effect runtime.
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
@@ -84,6 +85,19 @@ export const resolveHomeDir = (flag: string | undefined, host: HomeHost = nodeHo
   if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(host.homedir(), raw.slice(2));
   return raw;
 };
+
+/** In a checkout, its `.env` fills in what the environment leaves unset. An install reads none. */
+export const envProvider = Effect.fn("ServerConfig.envProvider")(function* (
+  checkout: string | undefined,
+  env: ConfigProvider.ConfigProvider = ConfigProvider.fromEnv(),
+) {
+  if (checkout === undefined) return env;
+  const path = yield* Path.Path;
+  return yield* ConfigProvider.fromDotEnv({ path: path.join(checkout, ".env") }).pipe(
+    Effect.map((dotEnv) => ConfigProvider.orElse(env, dotEnv)),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(env)),
+  );
+});
 
 const make = Effect.fn("ServerConfig.make")(function* (input: ServerConfigInput) {
   const path = yield* Path.Path;

@@ -1,10 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - checkout detection reads a real directory tree.
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { findCheckout, resolveHomeDir, type HomeHost } from "./config.ts";
+import { envProvider, findCheckout, resolveHomeDir, type HomeHost } from "./config.ts";
 
 describe("resolveHomeDir", () => {
   it("expands ~ to the OS account's home on every platform and needs none for a path", () => {
@@ -63,4 +67,31 @@ describe("findCheckout", () => {
     assert.strictEqual(findCheckout(NodePath.join(root, "packaged", "server")), undefined);
     NodeFS.rmSync(root, { recursive: true, force: true });
   });
+});
+
+describe("envProvider", () => {
+  it.effect("lets the environment win over a checkout's .env, and needs no .env", () =>
+    Effect.gen(function* () {
+      const checkout = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-dotenv-"));
+      const empty = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-dotenv-"));
+      NodeFS.writeFileSync(
+        NodePath.join(checkout, ".env"),
+        "TOOLSPELL_HOST=file\nTOOLSPELL_PORT=4000\n",
+      );
+      const env = ConfigProvider.fromEnv({ env: { TOOLSPELL_HOST: "env" } });
+      const read = Effect.fnUntraced(function* (dir: string | undefined) {
+        const provider = yield* envProvider(dir, env);
+        return yield* Config.all([
+          Config.String("TOOLSPELL_HOST"),
+          Config.Port("TOOLSPELL_PORT").pipe(Config.withDefault(3883)),
+        ]).parse(provider);
+      });
+
+      assert.deepStrictEqual(yield* read(checkout), ["env", 4000]);
+      assert.deepStrictEqual(yield* read(empty), ["env", 3883]);
+      assert.deepStrictEqual(yield* read(undefined), ["env", 3883]);
+      NodeFS.rmSync(checkout, { recursive: true, force: true });
+      NodeFS.rmSync(empty, { recursive: true, force: true });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

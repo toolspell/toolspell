@@ -52,9 +52,17 @@ export const launch = toConfigs(LAUNCH);
 export const optional = <A>(config: Config.Config<A>) =>
   config.pipe(Config.option, Config.map(Option.getOrUndefined));
 
-/** Reads env once, outside Effect. A bad value throws one readable error. */
-export const readEnv = <A>(config: Config.Config<A>) => {
-  const result = Effect.runSync(Effect.result(config.parse(ConfigProvider.fromEnv())));
+/**
+ * Reads env once, outside Effect. `dotEnv` is the text of a checkout's `.env`, which fills in what
+ * the environment leaves unset. A bad value throws one readable error.
+ */
+export const readEnv = <A>(config: Config.Config<A>, dotEnv?: string) => {
+  const env = ConfigProvider.fromEnv();
+  const provider =
+    dotEnv === undefined
+      ? env
+      : ConfigProvider.orElse(env, ConfigProvider.fromDotEnvContents(dotEnv));
+  const result = Effect.runSync(Effect.result(config.parse(provider)));
   if (Result.isSuccess(result)) return result.success;
   throw new Error(`Invalid environment: ${result.failure.message}`);
 };
