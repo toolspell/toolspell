@@ -8,6 +8,12 @@ export const isEnvFile = (path: string) => {
   return name === ".env" || (name.startsWith(".env.") && name !== ".env.example");
 };
 
+// A filter such as `.env*`, `*.{env,local}` or `*env` might select an env file.
+const mayMatchEnvFile = (glob: string) => {
+  const name = glob.split("/").at(-1) ?? "";
+  return name !== ".env.example" && (name.includes(".env") || /[*?\]}]env/.test(name));
+};
+
 const SEPARATORS = new Set([";", "&", "|", "(", ")", "`", "<", ">", "\n"]);
 
 /** Index of the `)` or backtick that closes the substitution starting at `start`. */
@@ -203,6 +209,7 @@ interface ToolCall {
     readonly command?: string;
     readonly file_path?: string;
     readonly path?: string;
+    readonly glob?: string;
   };
 }
 
@@ -212,6 +219,9 @@ export const checkToolCall = (call: ToolCall): string | undefined => {
   const path = input.file_path ?? input.path;
   if (typeof path === "string" && isEnvFile(path)) {
     return `${path} may hold secrets; only .env.example is readable`;
+  }
+  if (typeof input.glob === "string" && mayMatchEnvFile(input.glob)) {
+    return `the file filter ${input.glob} may match env files; only .env.example is readable`;
   }
   return undefined;
 };
