@@ -204,9 +204,12 @@ section of [AGENTS.md](../../AGENTS.md). All three point at the rules in `docs/i
 
 ## GitHub workflows
 
-`main` accepts only squash-merged PRs that pass `Check`, `PR title` and `Agent context budget`. A
-PR need not be up to date with `main` to merge; update it when it conflicts or when `main` changed
-what it depends on. Update a Dependabot PR with a `@dependabot rebase` comment, not
+`main` accepts only squash-merged PRs that pass `Check`, `PR title` and `Agent context budget`, and
+they land through the merge queue: `gh pr merge --squash` queues the PR, and the queue runs the
+checks again on the PR combined with `main` and the PRs ahead of it. Every required check must
+therefore also run on `merge_group`; a check that judges only the PR itself skips its job there,
+which counts as passing. A PR need not be up to date with `main` to merge; update it when it
+conflicts or when `main` changed what it depends on. Update a Dependabot PR with a `@dependabot rebase` comment, not
 "Update branch": Dependabot stops rebasing a PR once someone else pushed to it. Every workflow that
 runs on PRs must also work for
 [stacked pull requests](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs):
