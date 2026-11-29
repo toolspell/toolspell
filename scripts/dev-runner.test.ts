@@ -29,10 +29,11 @@ describe("offsetFor", () => {
       homeDir: "/tmp/x",
       host: undefined,
       desktop: undefined,
+      auditEnv: false,
     });
     assert.deepStrictEqual(
-      parseArgs(["dev:desktop", "--foreground", "--host", "h", "--background"]),
-      { mode: "dev:desktop", homeDir: undefined, host: "h", desktop: "background" },
+      parseArgs(["dev:desktop", "--foreground", "--host", "h", "--background", "--audit-env"]),
+      { mode: "dev:desktop", homeDir: undefined, host: "h", desktop: "background", auditEnv: true },
     );
     assert.throws(() => parseArgs(["dev", "--help"]));
     assert.throws(() => parseArgs(["dev", "--home-dir"]));

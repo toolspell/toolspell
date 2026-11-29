@@ -78,6 +78,10 @@ restarts its server. The desktop app's dev profile and its `logs/server.log` liv
 - `dev:desktop` adds a third port, `cdpPort`: Electron serves the Chrome DevTools Protocol on
   `127.0.0.1` there, so agents can drive and screenshot the window with Playwright. Only the dev
   supervisor turns it on; packaged builds never listen.
+- `--audit-env` preloads [`scripts/env-audit.ts`](../../scripts/env-audit.ts) into every Node
+  process the mode starts, Electron included. It logs `[env-audit]` lines naming each env var a
+  file or dependency reads, once each, never values. Effect's `ConfigProvider` copies the whole
+  environment once, so `Config` reads show as `effect copied the environment`.
 
 ## Desktop in the background
 
