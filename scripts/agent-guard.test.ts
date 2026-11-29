@@ -84,6 +84,8 @@ describe("checkToolCall", () => {
     [{ tool_name: "Grep", tool_input: { path: ".", glob: ".env" } }, true],
     [{ tool_name: "Grep", tool_input: { path: ".", glob: "**/.env*" } }, true],
     [{ tool_name: "Grep", tool_input: { path: ".", glob: "*env" } }, true],
+    [{ tool_name: "Grep", tool_input: { path: ".", glob: "*.{env,local}" } }, true],
+    [{ tool_name: "Grep", tool_input: { path: ".", glob: "*.{ts,env}" } }, true],
     [{ tool_name: "Grep", tool_input: { path: ".", glob: "**/.env.example" } }, false],
     [{ tool_name: "Grep", tool_input: { path: ".", glob: "*.ts" } }, false],
     [{ tool_name: "Bash", tool_input: { command: "git commit -n" } }, true],

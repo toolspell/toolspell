@@ -11,7 +11,7 @@ export const isEnvFile = (path: string) => {
 // A filter such as `.env*`, `*.{env,local}` or `*env` might select an env file.
 const mayMatchEnvFile = (glob: string) => {
   const name = glob.split("/").at(-1) ?? "";
-  return name !== ".env.example" && (name.includes(".env") || /[*?\]}]env/.test(name));
+  return name !== ".env.example" && (name.includes(".env") || /[*?\]{},]env/.test(name));
 };
 
 const SEPARATORS = new Set([";", "&", "|", "(", ")", "`", "<", ">", "\n"]);
