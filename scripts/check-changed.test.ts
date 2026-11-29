@@ -64,7 +64,9 @@ describe("changedFiles", () => {
       const onMain = changedFiles(undefined, dir);
       assert.deepStrictEqual(onMain.files, ["draft.ts"]);
       assert.include(onMain.notice, "HEAD~1");
+      assert.strictEqual(onMain.mergeBase, git("rev-parse", "HEAD").trim());
       assert.deepStrictEqual(changedFiles("HEAD~1", dir), {
+        mergeBase: git("rev-parse", "HEAD~1").trim(),
         files: ["draft.ts", "second.ts"],
         notice: undefined,
       });

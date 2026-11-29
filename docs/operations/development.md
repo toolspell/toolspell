@@ -183,8 +183,9 @@ Two more checks drive that Chromium and are not part of `check:changed` or `read
 `check:changed` compares against the merge base with `main`, or a ref you pass, and counts
 uncommitted and untracked files. On `main` the merge base is `HEAD`, so it checks only uncommitted
 files and says so; pass a ref such as `HEAD~1` to check commits. It runs format and lint on the
-changed files, knip, and typecheck and every test of the affected packages and their dependents,
-in one `vp test run` from the root. A change to shared config runs every test. The agent-docs
+changed files, knip, gitleaks over the branch's commits (the commit hook scans what you commit),
+and typecheck and every test of the affected packages and their dependents, in one `vp test run`
+from the root. A change to shared config runs every test. The agent-docs
 check always runs: `AGENTS.md` and skill files stay under 300 lines, and no markdown contains an em
 dash. Until GitHub CI exists there is no other gate, so it runs whole packages, not only the tests
 beside changed files.

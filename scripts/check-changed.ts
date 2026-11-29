@@ -38,6 +38,7 @@ export const changedFiles = (baseRef: string | undefined, cwd = root) => {
   const tracked = git(cwd, ["diff", "--name-only", "--no-renames", "-z", mergeBase, ...paths]);
   const untracked = git(cwd, ["ls-files", "--others", "--exclude-standard", "-z", ...paths]);
   return {
+    mergeBase,
     files: [...new Set([...tracked.split("\0"), ...untracked.split("\0")])].filter(Boolean).sort(),
     notice:
       onBase === "main"
@@ -98,9 +99,21 @@ const run = (step: Step) =>
   });
 
 const main = async () => {
-  const { files, notice } = changedFiles(process.argv[2]);
+  const { mergeBase, files, notice } = changedFiles(process.argv[2]);
   if (notice !== undefined) process.stdout.write(`check:changed: ${notice}.\n`);
+  // Commits only: uncommitted changes are scanned by the commit hook, and gitleaks scans one
+  // directory or a git range, not a file list. Commits that add and remove a secret net no files.
+  const secrets: Step = {
+    name: "secrets",
+    command: [process.execPath, "scripts/check-secrets.ts", "--since", mergeBase],
+  };
   if (files.length === 0) {
+    const result = await run(secrets);
+    if (!result.ok) {
+      process.stdout.write(`--- secrets ---\n${result.output}\n`);
+      process.exitCode = 1;
+      return;
+    }
     process.stdout.write("check:changed: no changes.\n");
     return;
   }
@@ -128,6 +141,7 @@ const main = async () => {
     ...(present.length > 0
       ? [{ name: "naming", command: [process.execPath, "scripts/check-naming.ts", ...present] }]
       : []),
+    secrets,
     ...(files.some((file) => file.endsWith("package.json") || file === "pnpm-workspace.yaml")
       ? [{ name: "pinned", command: [process.execPath, "scripts/check-pinned.ts"] }]
       : []),
