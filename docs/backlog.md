@@ -290,6 +290,9 @@ The settings, the PR title check and the labels are checked. Each workflow below
   ignores its config file, fix that before relying on its reviews. From the test account, comment
   `@codex review` and a non-review mention such as `@codex fix this` on a PR: whether either runs,
   whose Codex usage it counts against, and how a fork PR behaves are not documented.
+- **Codex review status**: `codex-review.yml` is disabled because a PR with many pushes used up
+  Codex's review limit and left the status failing. Re-enable it with
+  `gh workflow enable "Codex review"` once Codex no longer reviews every push or its limit allows it.
 - **PR assets**: a test PR that commits a file under `.github/pr-assets/` fails the lint job.
 - **Triage policy**: the contribution-triage skill closes at once when PR-limit enforcement is off,
   while `CONTRIBUTING.md` promises 72 hours; align them before the first outside PR.
