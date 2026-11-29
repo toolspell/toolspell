@@ -58,6 +58,8 @@ export const parseShell = (command: string): ReadonlyArray<ReadonlyArray<string>
         value += command[i];
       }
       word = (word ?? "") + value;
+    } else if (char === "\\" && command[i + 1] === "\n") {
+      i++;
     } else if (char === "\\" && i + 1 < command.length) {
       word = (word ?? "") + command[++i];
     } else if (char === "$" && command[i + 1] === "(") {
@@ -76,7 +78,14 @@ export const parseShell = (command: string): ReadonlyArray<ReadonlyArray<string>
 };
 
 const WRAPPERS = new Set(["env", "command", "exec", "nohup", "sudo", "time", "xargs"]);
-const GIT_GLOBAL_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
+const GIT_GLOBAL_WITH_VALUE = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+]);
 
 const LONG_WITH_VALUE: Record<string, ReadonlyArray<string>> = {
   commit: [
@@ -114,7 +123,9 @@ const gitSubcommand = (args: ReadonlyArray<string>): number | string => {
   let i = 0;
   for (; i < args.length && args[i]!.startsWith("-"); i++) {
     const arg = args[i]!;
-    if (/core\.hookspath/i.test(arg === "-c" ? (args[i + 1] ?? "") : arg)) {
+    if (
+      /core\.hookspath/i.test(arg === "-c" || arg === "--config-env" ? (args[i + 1] ?? "") : arg)
+    ) {
       return "overriding core.hooksPath skips the repository's git hooks";
     }
     if (GIT_GLOBAL_WITH_VALUE.has(arg)) i++;
@@ -163,23 +174,25 @@ export const checkCommand = (command: string): string | undefined => {
     ) {
       start++;
     }
-    const git =
-      NodePath.basename(words[start] ?? "") === "git" ? words.slice(start + 1) : undefined;
-    const at = git === undefined ? undefined : gitSubcommand(git);
-    if (typeof at === "string") return at;
-    if (
-      git === undefined ||
-      at === undefined ||
-      !GIT_INDEX_ONLY.has(git[at] ?? "") ||
-      git.slice(at + 1).some(isPatchMode)
-    ) {
-      const word = words.find((w) => w.split(/[=:]/).some(isEnvFile));
-      if (word !== undefined) return `${word} may hold secrets; only .env.example is readable`;
-    }
-    if (git !== undefined && at !== undefined) {
+    // Wrapper options (`env -u NAME`, `sudo -u user`) hide where the command starts: check every git.
+    const wrapped = words.slice(0, start).some((w) => WRAPPERS.has(w));
+    const gits = words.flatMap((w, k) =>
+      (k === start || (wrapped && k > start)) && NodePath.basename(w) === "git"
+        ? [words.slice(k + 1)]
+        : [],
+    );
+    let indexOnly = false;
+    for (const [n, git] of gits.entries()) {
+      const at = gitSubcommand(git);
+      if (typeof at === "string") return at;
       const reason = gitBypass(git, at);
       if (reason !== undefined) return reason;
+      if (n === 0) {
+        indexOnly = GIT_INDEX_ONLY.has(git[at] ?? "") && !git.slice(at + 1).some(isPatchMode);
+      }
     }
+    const word = indexOnly ? undefined : words.find((w) => w.split(/[=:]/).some(isEnvFile));
+    if (word !== undefined) return `${word} may hold secrets; only .env.example is readable`;
   }
   return undefined;
 };

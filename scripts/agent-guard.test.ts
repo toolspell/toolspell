@@ -32,6 +32,10 @@ describe("checkCommand", () => {
     "git reset --patch -- .env",
     "git restore -p .env.local",
     "git reset -qp .env",
+    "git \\\n  commit -n -m x",
+    "HOOKS=/dev/null git --config-env core.hooksPath=HOOKS commit -m x",
+    "env -u GUARD_UNUSED git commit -n -m x",
+    "sudo -u me git push --no-verify",
   ])("blocks %s", (command) => {
     expect(checkCommand(command)).toBeDefined();
   });
@@ -51,6 +55,9 @@ describe("checkCommand", () => {
     "git rm --cached -- .env",
     "git reset HEAD .env.local",
     "git restore --staged .env",
+    "git \\\n  commit -m x",
+    "git --config-env user.name=NAME commit -m x",
+    "env -u FOO git commit -m x",
     `git commit -m "keep $HOME and (parens) literal"`,
     "echo .environment",
     "vp run check:changed",
