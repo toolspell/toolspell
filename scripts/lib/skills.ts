@@ -13,6 +13,8 @@ export interface Skill {
   readonly listed: Readonly<Record<string, string>>;
   /** Where a third-party skill came from; `gh skill update` rewrites it from there. */
   readonly upstream: string | undefined;
+  /** Only a person invokes it, so no agent routes to it and it has no routing eval. */
+  readonly manual: boolean;
 }
 
 const LISTED = ["name", "description", "when_to_use"] as const;
@@ -68,11 +70,13 @@ export const readSkills = (): ReadonlyArray<Skill> =>
     .filter((file) => NodeFS.existsSync(NodePath.join(root, file)))
     .map((file) => {
       const text = NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+      const fields = parseFrontMatter(text);
       return {
         id: NodePath.basename(NodePath.dirname(file)),
         file,
         listed: listedFields(text),
-        upstream: parseFrontMatter(text)["metadata.github-repo"],
+        upstream: fields["metadata.github-repo"],
+        manual: fields["disable-model-invocation"] === "true",
       };
     })
     .toSorted((a, b) => a.id.localeCompare(b.id));

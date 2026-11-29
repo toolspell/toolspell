@@ -112,7 +112,7 @@ const anyRan = (results: Results) =>
   Object.values(results).some((result) => result?.status === "ran");
 const log = (text: string) => process.stdout.write(`${text}\n\n`);
 
-const skills = readSkills();
+const skills = readSkills().filter((skill) => !skill.manual);
 const [command, target] = positionals;
 
 if (command === "optimize") {

@@ -28,4 +28,5 @@ Follow the [documentation rules](../AGENTS.md#documentation) before adding one.
 - [Web UI](./internals/web-ui.md)
 - [Testing](./internals/testing.md)
 - [Naming](./internals/naming.md)
+- [Agent context](./internals/agent-context.md)
 - [Security model](../SECURITY.md)

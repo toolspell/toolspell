@@ -175,9 +175,10 @@ Review each changed file against the doc that owns its rules, and read that doc 
 Most code changes need no doc change; agents can read the code.
 
 - `AGENTS.md` and skill descriptions load in every session. Add a rule only if it changes behavior
-  often, and put details behind a link. Their bytes are budgeted in
-  `scripts/agent-context-budget.json`; growth needs the maintainer's OK. A changed skill
-  description or eval case needs a fresh [skill eval](evals/README.md) receipt.
+  often, and put details behind a link. Propose an addition to the maintainer before making it, and
+  follow [Agent context](docs/internals/agent-context.md) for where it belongs. Their bytes are
+  budgeted in `scripts/agent-context-budget.json`; growth needs the maintainer's OK. A changed
+  skill description or eval case needs a fresh [skill eval](evals/README.md) receipt.
 - `docs/internals/`: decisions and their reasons, cross-component constraints, traps the source
   hides. Ask what a maintainer would get wrong without it; if the code answers that, leave it out.
   A reason local to one spot goes in a code comment.

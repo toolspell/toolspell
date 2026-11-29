@@ -17,6 +17,7 @@ const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
 // What loads in every session, in bytes (about 4 per token). CLAUDE.md only imports AGENTS.md.
 // A skill counts only the fields its listing shows; the body loads when the skill is used.
+// A manual skill counts too: Codex's docs do not say whether it still lists one.
 const measureAlwaysLoaded = () => ({
   agentsMdBytes: bytes(read("AGENTS.md")),
   ...Object.fromEntries(readSkills().map((skill) => [`skill:${skill.id}`, listedBytes(skill)])),
@@ -38,7 +39,7 @@ describe("agent docs", () => {
   it(`matches the always-loaded context recorded in ${BUDGET}`, () => {
     expect(
       measureAlwaysLoaded(),
-      `Update ${BUDGET} in the same commit; growth needs the maintainer's OK`,
+      `Update ${BUDGET} in the same commit; growth needs the maintainer's OK (see docs/internals/agent-context.md)`,
     ).toEqual(JSON.parse(read(BUDGET)));
   });
 
@@ -76,9 +77,27 @@ describe("agent docs", () => {
     ).toEqual([]);
   });
 
+  // Claude Code reads disable-model-invocation and Codex reads agents/openai.yaml; a skill set
+  // manual in only one is still loaded on its own in the other.
+  it("makes a manual skill manual in Claude Code and Codex alike", () => {
+    const codexManual = (id: string) => {
+      const file = `.agents/skills/${id}/agents/openai.yaml`;
+      return (
+        NodeFS.existsSync(NodePath.join(root, file)) &&
+        /allow_implicit_invocation:\s*false/.test(read(file))
+      );
+    };
+    const halfManual = readSkills().filter((skill) => skill.manual !== codexManual(skill.id));
+    expect(
+      halfManual.map(({ id }) => id),
+      "Set disable-model-invocation: true in SKILL.md and policy.allow_implicit_invocation: false in agents/openai.yaml together",
+    ).toEqual([]);
+  });
+
   // Evals need paid models, so they run locally; this checks their committed receipts offline.
-  it("has a current skill routing eval receipt for every skill", () => {
-    const { errors, warnings } = checkReceipts(readSkills(), readReceipts());
+  it("has a current skill routing eval receipt for every skill an agent may load", () => {
+    const routed = readSkills().filter((skill) => !skill.manual);
+    const { errors, warnings } = checkReceipts(routed, readReceipts());
     for (const warning of warnings) console.warn(`Skill eval warning: ${warning}`);
     expect(errors).toEqual([]);
   });
