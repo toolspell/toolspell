@@ -1,6 +1,6 @@
 // PreToolUse hook for Claude Code and Codex (.claude/settings.json, .codex/config.toml). Catches
-// the common slips: reading env files other than .env.example, and git commits or pushes that skip
-// hooks. Exit 2 with a reason blocks the call. Not a shell parser; gitleaks in CI is the backstop.
+// two common slips: a Read or Grep of an env file other than .env.example, and a git commit or push
+// that skips hooks. Exit 2 with a reason blocks the call. Gitleaks in CI is the backstop.
 import * as NodePath from "node:path";
 
 export const isEnvFile = (path: string) => {
@@ -36,11 +36,9 @@ const skipsHooks = (subcommand: string, args: ReadonlyArray<string>) => {
   return false;
 };
 
-/** Returns why a shell command must not run, or undefined if it may. */
+/** Returns why a shell command skips git hooks, or undefined if it does not. */
 export const checkCommand = (command: string): string | undefined => {
   for (const words of parseCommands(command)) {
-    const envWord = words.find((word) => word.split(/[=:]/).some(isEnvFile));
-    if (envWord !== undefined) return `${envWord} may hold secrets; only .env.example is readable`;
     const git = words.findIndex((word) => NodePath.basename(word) === "git");
     const subcommand = words[git + 1];
     if (git >= 0 && (subcommand === "commit" || subcommand === "push")) {

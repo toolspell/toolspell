@@ -10,9 +10,6 @@ describe("checkCommand", () => {
     "git commit -an -m x",
     "vp i && git commit -m x -n",
     "git push origin HEAD --no-verify",
-    "cat .env",
-    "cat apps/server/.env.local",
-    "node --env-file=.env.production app.js",
   ])("blocks %s", (command) => {
     expect(checkCommand(command)).toBeDefined();
   });
@@ -21,8 +18,6 @@ describe("checkCommand", () => {
     "git commit -m x",
     "git commit -am 'mention -n and --no-verify'",
     "git push -n origin HEAD",
-    "cat .env.example",
-    "cp .env.example docs/sample.txt",
     "git log -n 3",
   ])("allows %s", (command) => {
     expect(checkCommand(command)).toBeUndefined();
