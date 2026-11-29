@@ -34,7 +34,8 @@ export default defineConfig((ctx) => ({
   reviews: {
     high_level_summary: false,
     review_status: false,
-    request_changes_workflow: false,
+    // Requests changes on findings and approves once they are resolved, so it shows as a reviewer.
+    request_changes_workflow: true,
     allow_author_approval: !isGated(ctx),
     security_risk_instructions: SECURITY_RISK,
     merge_risk_instructions: MERGE_RISK,
