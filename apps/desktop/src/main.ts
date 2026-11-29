@@ -2,6 +2,7 @@ import * as NodePath from "node:path";
 import * as NodeTty from "node:tty";
 
 import { AUTH_SESSION_PATH } from "@toolspell/contracts/desktop";
+import * as Redacted from "effect/Redacted";
 import {
   app,
   BrowserWindow,
@@ -15,6 +16,7 @@ import {
 } from "electron";
 
 import { READY_TIMEOUT_MS, ServerSupervisor } from "./backend.ts";
+import { desktopEnv, inheritedEnv } from "./env.ts";
 import { DESKTOP_IPC, isTrustedSender, parseExternalUrl, parseThemeSource } from "./ipc.ts";
 import { resolveLaunchMode } from "./launchMode.ts";
 import { setApplicationMenu } from "./menu.ts";
@@ -31,7 +33,7 @@ const devIconDirectory = isDevelopment
 // A packaged app opened from Finder or the Start menu has no terminal, but a person opened it.
 const launch = resolveLaunchMode({
   argv: process.argv,
-  env: process.env,
+  env: inheritedEnv(),
   interactive: app.isPackaged || NodeTty.isatty(0),
 });
 const background = launch.mode === "background";
@@ -41,7 +43,7 @@ if (background && process.platform === "darwin") app.setActivationPolicy("prohib
 // Identity comes before the single-instance lock, which lives in userData like every profile
 // file. A dev profile sits in the checkout's dev home, so checkouts run side by side.
 app.setName(isDevelopment ? "Toolspell Dev" : "Toolspell");
-const devHome = isDevelopment ? process.env.TOOLSPELL_HOME : undefined;
+const devHome = isDevelopment ? desktopEnv.home : undefined;
 app.setPath(
   "userData",
   devHome
@@ -61,8 +63,7 @@ process.stderr.on("error", () => {});
 
 // A launcher such as the dev supervisor holds stdin open; when it dies, even by SIGKILL, the app
 // quits and so stops its server.
-if (process.env.TOOLSPELL_DESKTOP_EXIT_WITH_STDIN === "1") {
-  delete process.env.TOOLSPELL_DESKTOP_EXIT_WITH_STDIN;
+if (desktopEnv.exitWithStdin) {
   const quit = () => app.quit();
   process.stdin.once("end", quit).once("close", quit).once("error", quit).resume();
 }
@@ -75,9 +76,6 @@ let serverOrigin: string | undefined;
 let webOrigin: string | undefined;
 /** The one-time pairing token of the run that signalled readiness, until it exits. */
 let serverToken: string | undefined;
-/** dev:desktop's shared secret; Vite answers challenges with it. */
-const devWebSecret = process.env.TOOLSPELL_DEV_WEB_SECRET;
-delete process.env.TOOLSPELL_DEV_WEB_SECRET;
 let started = false;
 let quitPhase: "running" | "stopping" | "done" = "running";
 let fatalShown = false;
@@ -161,10 +159,12 @@ const openLink = (url: string) => {
 
 /** In development the window loads Vite, so Vite must prove it is the dev runner's. */
 const proveDevWeb = async (origin: string) => {
+  // dev:desktop's shared secret; Vite answers challenges with it.
+  const devWebSecret = desktopEnv.devWebSecret;
   if (devWebSecret === undefined) {
     throw new Error("TOOLSPELL_DEV_WEB_SECRET is missing; start the app with vp run dev:desktop.");
   }
-  const result = await waitForDevWeb(origin, devWebSecret, READY_TIMEOUT_MS);
+  const result = await waitForDevWeb(origin, Redacted.value(devWebSecret), READY_TIMEOUT_MS);
   if (result === "foreign") throw new Error(`${origin} is not this checkout's Vite.`);
   if (result !== "ready") throw new Error(`${origin} did not answer.`);
 };
@@ -239,8 +239,7 @@ const themeFile = () => NodePath.join(app.getPath("userData"), "theme.json");
 
 const resolvePort = async () => {
   // The dev runner fixes the port, because Vite proxies to it.
-  const fixed = Number(process.env.TOOLSPELL_PORT);
-  if (Number.isInteger(fixed) && fixed > 0) return fixed;
+  if (desktopEnv.port !== undefined) return desktopEnv.port;
   const file = NodePath.join(app.getPath("userData"), "server-port.json");
   const remembered = readRememberedPort(file);
   const port = await choosePort(remembered);
@@ -278,7 +277,7 @@ const start = async () => {
   const port = await resolvePort();
   if (quitPhase !== "running") return;
   serverOrigin = `http://${LOOPBACK}:${port}`;
-  webOrigin = (isDevelopment && process.env.TOOLSPELL_WEB_URL) || serverOrigin;
+  webOrigin = (isDevelopment && desktopEnv.webOrigin) || serverOrigin;
   // Between runs another process may hold the port; the open app's reconnects and reloads must
   // not hand it the session cookie.
   const appUrls = [`${webOrigin}/*`, `${webOrigin.replace(/^http/, "ws")}/*`];

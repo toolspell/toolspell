@@ -8,6 +8,7 @@ import * as NodeStream from "node:stream";
 import { formatSecretToken, SECRET_TOKEN_BYTES } from "@toolspell/contracts/secretToken";
 import { app } from "electron";
 
+import { inheritedEnv } from "./env.ts";
 import { LOOPBACK } from "./port.ts";
 import { checkReadySignal, readFirstLine } from "./readiness.ts";
 import { decideRestart } from "./restartPolicy.ts";
@@ -182,7 +183,7 @@ export class ServerSupervisor {
     const token = formatSecretToken("pair", NodeCrypto.randomBytes(SECRET_TOKEN_BYTES));
     const child = NodeChildProcess.spawn(process.execPath, [serverEntry()], {
       env: {
-        ...process.env,
+        ...inheritedEnv(),
         ELECTRON_RUN_AS_NODE: "1",
         TOOLSPELL_HOST: LOOPBACK,
         TOOLSPELL_PORT: String(this.#options.port),

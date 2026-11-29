@@ -1,6 +1,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ALL_AUTH_SCOPES, STANDARD_AUTH_SCOPES } from "@toolspell/contracts";
+import { launch, settings } from "@toolspell/contracts/config";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -8,7 +9,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import packageJson from "../package.json" with { type: "json" };
@@ -26,36 +26,24 @@ const homeDirFlag = Flag.String("home-dir").pipe(
   Flag.withDescription(
     "Data directory (default ~/.toolspell, or the checkout's .toolspell when run from source). Runtime state lives in its userdata.",
   ),
-  Flag.withFallbackConfig(Config.String("TOOLSPELL_HOME")),
+  Flag.withFallbackConfig(settings.TOOLSPELL_HOME),
   Flag.optional,
 );
 const webOriginFlag = Flag.String("web-origin").pipe(
   Flag.withDescription("Origin the browser opens, for printed links. Defaults to this server."),
-  Flag.withFallbackConfig(
-    Config.schema(
-      Schema.URL.check(
-        Schema.makeFilter(
-          (url) =>
-            url.protocol === "http:" ||
-            url.protocol === "https:" ||
-            "Expected an http or https URL",
-        ),
-      ),
-      "TOOLSPELL_WEB_URL",
-    ).pipe(Config.map((url) => url.origin)),
-  ),
+  Flag.withFallbackConfig(settings.TOOLSPELL_WEB_URL.pipe(Config.map((url) => url.origin))),
   Flag.optional,
 );
 const portFlag = Flag.Int("port").pipe(
   Flag.withDescription("Port for HTTP and WebSocket."),
-  Flag.withFallbackConfig(Config.Port("TOOLSPELL_PORT")),
+  Flag.withFallbackConfig(settings.TOOLSPELL_PORT),
   Flag.withDefault(DEFAULT_PORT),
 );
 const hostFlag = Flag.String("host").pipe(
   Flag.withDescription(
     "Interface to bind. Use 0.0.0.0 or a tailnet IP to reach it from other devices.",
   ),
-  Flag.withFallbackConfig(Config.String("TOOLSPELL_HOST")),
+  Flag.withFallbackConfig(settings.TOOLSPELL_HOST),
   Flag.withDefault("127.0.0.1"),
 );
 
@@ -83,7 +71,7 @@ const configLayer = Effect.fn("bin.configLayer")(function* (flags: {
     webOrigin: flags.webOrigin,
     staticDir: yield* bundledClientDir,
     bootstrapToken: yield* readBootstrapToken(
-      yield* Config.Int("TOOLSPELL_BOOTSTRAP_FD").pipe(Config.option),
+      yield* launch.TOOLSPELL_BOOTSTRAP_FD.pipe(Config.option),
     ),
   });
 });
@@ -142,10 +130,8 @@ const serverCommand = Command.make(
   { homeDir: homeDirFlag, webOrigin: webOriginFlag, port: portFlag, host: hostFlag },
   (flags) =>
     Effect.gen(function* () {
-      const exitWithStdin = yield* Config.Boolean("TOOLSPELL_EXIT_WITH_STDIN").pipe(
-        Config.withDefault(false),
-      );
-      const readyFd = yield* Config.Int("TOOLSPELL_READY_FD").pipe(Config.option);
+      const exitWithStdin = yield* launch.TOOLSPELL_EXIT_WITH_STDIN.pipe(Config.withDefault(false));
+      const readyFd = yield* launch.TOOLSPELL_READY_FD.pipe(Config.option);
       const config = yield* configLayer(flags);
       // oxlint-disable-next-line node/no-process-env -- Config can read env but not unset it
       yield* Effect.sync(() => LAUNCHER_ENV.forEach((name) => delete process.env[name]));

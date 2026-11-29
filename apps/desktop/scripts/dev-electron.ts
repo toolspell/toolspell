@@ -7,6 +7,8 @@ import * as NodePath from "node:path";
 import * as NodeTty from "node:tty";
 import * as NodeURL from "node:url";
 
+import { launch as launchConfig, optional, readEnv } from "@toolspell/contracts/config";
+
 import { LAUNCH_MODE_ENV, resolveLaunchMode } from "../src/launchMode.ts";
 
 const desktopDir = NodePath.dirname(import.meta.dirname);
@@ -23,7 +25,7 @@ const launch = resolveLaunchMode({
   env: process.env,
   interactive: NodeTty.isatty(0),
 });
-const cdpPort = process.env.TOOLSPELL_DESKTOP_CDP_PORT?.trim();
+const cdpPort = readEnv(optional(launchConfig.TOOLSPELL_DESKTOP_CDP_PORT));
 
 let electron: NodeChildProcess.ChildProcess | undefined;
 let shuttingDown = false;
@@ -33,7 +35,7 @@ let queue = Promise.resolve();
 const say = (message: string) => process.stdout.write(`[dev-electron] ${message}\n`);
 const override = launch.mode === "background" ? "--foreground" : "--background";
 say(`Launch mode: ${launch.mode} (${launch.reason}; ${override} overrides it).`);
-if (cdpPort) say(`CDP for agents: http://127.0.0.1:${cdpPort}`);
+if (cdpPort !== undefined) say(`CDP for agents: http://127.0.0.1:${cdpPort}`);
 
 const run = (command: string, args: ReadonlyArray<string>) => {
   const result = NodeChildProcess.spawnSync(command, args, { encoding: "utf8" });
@@ -102,7 +104,7 @@ const startElectron = () => {
   // Inherited, ELECTRON_RUN_AS_NODE would run Electron as plain Node.
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
   // Chromium binds the DevTools endpoint to 127.0.0.1 only.
-  const debugging = cdpPort ? [`--remote-debugging-port=${cdpPort}`] : [];
+  const debugging = cdpPort !== undefined ? [`--remote-debugging-port=${cdpPort}`] : [];
   // vp kills this process with SIGKILL when another dev task fails; the stdin pipe still closes
   // then, and the app quits on that.
   const child = NodeChildProcess.spawn(electronBinary, [...debugging, "."], {

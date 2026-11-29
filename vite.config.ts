@@ -228,14 +228,12 @@ export default defineConfig({
         rules: { "toolspell/prefer-effect-fn": "off" },
       },
       {
-        // Build configs, dev and CI scripts, and the desktop entry points read their launch env
-        // directly. App code reads env through Effect Config.
+        // Everything else reads env through Effect Config. The root config reads CI; scripts
+        // forward their env to tools, and worktree setup runs before dependencies exist.
         files: [
           "vite.config.ts",
-          "apps/web/vite.config.ts",
           "apps/desktop/scripts/**",
-          "apps/desktop/src/main.ts",
-          "apps/desktop/src/backend.ts",
+          "apps/desktop/src/env.ts",
           "scripts/**",
           "evals/**",
           ".github/scripts/**",

@@ -292,6 +292,9 @@ importers:
       '@toolspell/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.5
     devDependencies:
       '@effect/vitest':
         specifier: 'catalog:'
@@ -474,6 +477,13 @@ importers:
         version: 1.7.0(@types/node@26.6.5)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(jiti@2.7.0)(playwright@1.65.1)(typescript@7.0.2)(yaml@2.9.1)
 
   scripts:
+    dependencies:
+      '@toolspell/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.5
     devDependencies:
       '@effect/vitest':
         specifier: 'catalog:'
