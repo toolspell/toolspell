@@ -32,12 +32,14 @@ no `.env`: an installed build has no checkout, and Vite's values all come from t
   `_FD` and the like) is read with `Config.Redacted`, so logs and errors print `<redacted>`.
   `toolspell/require-redacted-secret-config` enforces it. Unwrap with `Redacted.value` only
   where the value is used.
-- A launcher hands a secret to its child over a file descriptor or a file, never the
+- A launcher hands a secret it creates to its child over a file descriptor or a file, never the
   environment, which every grandchild inherits and process listings can show. The desktop app
   sends the server its pairing token on fd 3
   ([Environment authentication](environment-auth.md#who-can-grant-what)). The one exception is
   the dev runner's per-run `TOOLSPELL_DEV_WEB_SECRET`, a dev-only value the desktop app deletes
   from its environment before it starts the server.
+- Launchers pass on the environment they inherited, so a secret exported in the shell reaches
+  every process they start.
 - **Dev secrets** are a maintainer's keys for working on Toolspell, such as the eval's model
   access. They live in the gitignored `.env`, never in the repository.
   **User secrets** are what a person gives a running Toolspell to do its work. They belong to the
