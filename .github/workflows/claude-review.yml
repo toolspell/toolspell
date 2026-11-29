@@ -1,8 +1,8 @@
 # Reviews a PR when the maintainer comments "@claude review" on it, never on its own, and sets the
 # "Claude review" commit status on the reviewed head. Text after the phrase narrows the focus.
 #
-# Same gate and subscription as claude.yml, which skips these comments. The action itself skips
-# fork PRs; the checkout only reads the PR's files and never runs them.
+# Same gate and subscription as claude.yml, which skips these comments. The checkout is the default
+# branch; the PR head is fetched only as git data for Claude to read, never checked out or run.
 name: Claude review
 
 on:
@@ -32,17 +32,20 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - name: Checkout PR head
+      - name: Checkout default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/pull/${{ github.event.issue.number }}/head
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Mark review pending
+      # Anonymous fetch, which works because the repository is public.
+      - name: Fetch PR head and mark review pending
         id: head
+        env:
+          PR: ${{ github.event.issue.number }}
         run: |
-          sha=$(git rev-parse HEAD)
+          git fetch --no-tags --depth=1 origin "+refs/pull/$PR/head:refs/remotes/pr/head"
+          sha=$(git rev-parse pr/head)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=pending \
             -f context="Claude review" -f description="Claude is reviewing" -f target_url="$RUN_URL"
@@ -56,7 +59,8 @@ jobs:
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.issue.number }}
-            The PR head is checked out in the working directory.
+            The working directory is the default branch. The PR head is the git ref pr/head:
+            read its files with `git show pr/head:<path>`.
 
             Review this PR's diff (`gh pr diff`) by the Code Review Rules in AGENTS.md, reading the
             doc each rule names before judging a file. Report real defects only: bugs, broken rules,
@@ -67,7 +71,7 @@ jobs:
             The maintainer's request, which may narrow the focus:
             ${{ github.event.comment.body }}
           claude_args: |
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*)"
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git show:*)"
             --json-schema '{"type":"object","properties":{"clean":{"type":"boolean"},"summary":{"type":"string","description":"One line, under 140 characters"}},"required":["clean","summary"]}'
 
       - name: Set review status
