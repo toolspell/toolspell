@@ -1,0 +1,3 @@
+{
+  "description": "Manages stacked PRs with gh-stack. Use to split work into dependent PRs, or when a user mentions a stack or its layers."
+}

@@ -29,7 +29,7 @@
     }
   },
   "gh-stack": {
-    "inputHash": "sha256:ef90c5c12e2111308488d25f7b9da8b70809a7d850eefcb9c34a4cd2aad2ac6b",
+    "inputHash": "sha256:4c682303a1272868f03709ce14115a6988cd1040df06c402132267fc88f091a8",
     "providers": {
       "claude": {
         "status": "ran",
@@ -37,6 +37,13 @@
         "harness": "claude 2.1.332",
         "date": "2026-11-29",
         "cases": {
+          "split-feature": "3/3",
+          "rebase-stack": "3/3",
+          "dependent-prs": "3/3",
+          "control-single-pr": "3/3",
+          "control-new-branch": "3/3"
+        },
+        "before": {
           "split-feature": "3/3",
           "rebase-stack": "3/3",
           "dependent-prs": "3/3",
@@ -50,6 +57,13 @@
         "harness": "codex-cli 0.172.0",
         "date": "2026-11-29",
         "cases": {
+          "split-feature": "3/3",
+          "rebase-stack": "3/3",
+          "dependent-prs": "3/3",
+          "control-single-pr": "0/3",
+          "control-new-branch": "3/3"
+        },
+        "before": {
           "split-feature": "3/3",
           "rebase-stack": "3/3",
           "dependent-prs": "3/3",
