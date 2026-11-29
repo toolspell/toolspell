@@ -6,7 +6,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { readSkills } from "../../scripts/lib/skills.ts";
 import { CASES_DIR, loadCases, parseCases } from "./cases.ts";
 import { claudeSample, codexSkillRead, verdict, type Sample } from "./grade.ts";
-import { parseVariants } from "./optimize.ts";
+import { comparable, parseVariants } from "./optimize.ts";
+import { providerReceipt } from "./receipt.ts";
 
 const sample = (outcome: Sample["outcome"]): Sample => ({ outcome, detail: "" });
 
@@ -108,5 +109,54 @@ describe("cases", () => {
     expect(() =>
       parseCases("x", '[{"id": "Bad Id", "prompt": "p", "expect": null, "source": "s"}]'),
     ).toThrow();
+  });
+});
+
+describe("providerReceipt", () => {
+  const entry = { id: "s--a", skill: "s", prompt: "p", expect: "s", source: "x", holdout: false };
+  const result = (outcomes: ReadonlyArray<Sample["outcome"]>) =>
+    ({
+      status: "ran",
+      model: "opus",
+      harness: "h",
+      samples: { "s--a": outcomes.map(sample) },
+    }) as const;
+  const previous = (cases: Record<string, string>, before?: Record<string, string>) =>
+    ({
+      status: "ran",
+      model: "opus",
+      harness: "h",
+      date: "d",
+      cases,
+      ...(before ? { before } : {}),
+    }) as const;
+
+  it.each([
+    ["a passing run becomes the baseline", previous({ a: "3/3" }), { a: "3/3" }],
+    [
+      "a failing run keeps the earlier baseline",
+      previous({ a: "0/3" }, { a: "3/3" }),
+      { a: "3/3" },
+    ],
+    ["a fixed run becomes the baseline", previous({ a: "3/3" }, { a: "0/3" }), { a: "3/3" }],
+  ] as const)("%s", (_case, prior, before) => {
+    expect(
+      providerReceipt(result(["fail", "fail", "fail"]), [entry], prior, true, "d"),
+    ).toMatchObject({
+      before,
+    });
+  });
+});
+
+describe("comparable", () => {
+  const ran = { status: "ran", model: "m", harness: "h", samples: {} } as const;
+  const skipped = { status: "skipped", reason: "no login" } as const;
+
+  it.each([
+    ["both sides ran", { claude: ran }, { claude: ran }, true],
+    ["the candidate was skipped", { claude: ran }, { claude: skipped }, false],
+    ["every provider was skipped", { claude: skipped }, { claude: skipped }, false],
+  ] as const)("judges %s", (_case, before, after, expected) => {
+    expect(comparable(before, after)).toBe(expected);
   });
 });

@@ -1,6 +1,7 @@
 import type { Skill } from "../../scripts/lib/skills.ts";
 import {
   inputHash,
+  regressed,
   type CaseScores,
   type ProviderReceipt,
   type Receipts,
@@ -14,7 +15,7 @@ const PROVIDERS: ReadonlyArray<ProviderId> = ["claude", "codex"];
 
 const shortId = (entry: RoutingCase) => entry.id.slice(entry.skill.length + 2);
 
-const providerReceipt = (
+export const providerReceipt = (
   result: Results[ProviderId],
   cases: ReadonlyArray<RoutingCase>,
   previous: ProviderReceipt | undefined,
@@ -34,14 +35,20 @@ const providerReceipt = (
       return [shortId(entry), `${passed}/${graded}`];
     }),
   );
-  const same = previous?.status === "ran" && previous.model === result.model;
+  if (previous?.status !== "ran" || previous.model !== result.model) {
+    return { status: "ran", model: result.model, harness: result.harness, date, cases: scores };
+  }
+  // A failing run never becomes the baseline, so rerunning cannot erase a regression.
+  const failed =
+    previous.before !== undefined && regressed(previous.before, previous.cases).length > 0;
+  const before = failed ? previous.before : previous.cases;
   return {
     status: "ran",
     model: result.model,
     harness: result.harness,
     date,
     cases: scores,
-    ...(same ? { before: previous.cases } : {}),
+    before,
   };
 };
 

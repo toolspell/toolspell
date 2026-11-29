@@ -14,6 +14,8 @@ export interface Evaluate {
 }
 
 const chars = (text: string) => [...text].length;
+const INCONCLUSIVE =
+  "Inconclusive: no provider ran both sides of the comparison; see the warnings.";
 
 const regressions = (cases: ReadonlyArray<RoutingCase>, before: Results, after: Results) =>
   cases.filter((entry) =>
@@ -24,6 +26,12 @@ const regressions = (cases: ReadonlyArray<RoutingCase>, before: Results, after: 
       const was = verdict(a.samples[entry.id] ?? []).ok;
       return was && (b?.status !== "ran" || !verdict(b.samples[entry.id] ?? []).ok);
     }),
+  );
+
+/** A comparison counts only when some provider graded both sides; otherwise it is inconclusive. */
+export const comparable = (before: Results, after: Results) =>
+  (Object.keys(before) as ReadonlyArray<ProviderId>).some(
+    (provider) => before[provider]?.status === "ran" && after[provider]?.status === "ran",
   );
 
 /** Parses the variants out of the writer's reply: a JSON array of strings, possibly in prose. */
@@ -103,9 +111,9 @@ export const optimize = async (options: {
   let winner: string | undefined;
   for (const variant of variants) {
     const results = await evaluate(screening, variant, true);
-    const lost = regressions(screening, baseline, results);
     log(formatResults(`Variant (${chars(variant)} characters): ${variant}`, screening, results));
-    if (lost.length === 0) {
+    if (!comparable(baseline, results)) return log(INCONCLUSIVE);
+    if (regressions(screening, baseline, results).length === 0) {
       winner = variant;
       break;
     }
@@ -116,6 +124,7 @@ export const optimize = async (options: {
   const after = await evaluate(cases, winner, false);
   log(formatResults("Confirm: current description", cases, before));
   log(formatResults("Confirm: shortest passing variant", cases, after));
+  if (!comparable(before, after)) return log(INCONCLUSIVE);
   const lost = regressions(cases, before, after);
   if (lost.length > 0) {
     return log(
