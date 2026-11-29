@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { scriptEnv } from "./env.ts";
+import { toolsDir } from "./env.ts";
 
 type Os = "darwin" | "linux" | "windows";
 type Arch = "arm64" | "amd64";
@@ -61,7 +61,7 @@ const platform = (): { readonly os: Os; readonly arch: Arch } => {
 };
 
 const cacheRoot = () =>
-  scriptEnv.toolsDir ??
+  toolsDir() ??
   (process.platform === "win32"
     ? NodePath.join(process.env.LOCALAPPDATA ?? NodeOS.homedir(), "toolspell", "tools")
     : NodePath.join(

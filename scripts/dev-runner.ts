@@ -8,7 +8,7 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { scriptEnv } from "./lib/env.ts";
+import { devRunnerEnv } from "./lib/env.ts";
 import { vpCommand } from "./lib/vp.ts";
 
 const BASE_SERVER_PORT = 24100;
@@ -213,7 +213,7 @@ const main = async () => {
   const running = args.mode === "dev:web" ? runningServerPort(homeDir) : undefined;
   const ports = await resolvePorts(
     args.mode,
-    offsetFor(scriptEnv, checkout),
+    offsetFor(devRunnerEnv(), checkout),
     (port) => isPortFree(port),
     running,
   );
@@ -239,6 +239,8 @@ const main = async () => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     TOOLSPELL_HOME: homeDir,
+    // Browsers only talk to Vite, so the server stays on loopback whatever the shell sets.
+    TOOLSPELL_HOST: "127.0.0.1",
     TOOLSPELL_PORT: String(serverPort),
     TOOLSPELL_WEB_URL: `http://${webHost && webHost !== "0.0.0.0" ? webHost : "localhost"}:${webPort}`,
     PORT: String(webPort),
