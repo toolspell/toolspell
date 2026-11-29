@@ -208,7 +208,14 @@ section of [AGENTS.md](../../AGENTS.md). All three point at the rules in `docs/i
 they land through the merge queue: `gh pr merge --squash` queues the PR, and the queue runs the
 checks again on the PR combined with `main` and the PRs ahead of it. Every required check must
 therefore also run on `merge_group`; a check that judges only the PR itself skips its job there,
-which counts as passing. A PR need not be up to date with `main` to merge; update it when it
+which counts as passing. Every review thread must be resolved before merging.
+
+Queue a PR only once the review bots have reviewed its head commit: GitHub does not wait for them,
+since they are not required checks. CodeRabbit reviews every push; Codex reviews when a PR opens
+and on `@codex review`, so wait for any Codex review still running on the head. A review that lands
+after queueing means pulling the PR out of the queue again.
+
+A PR need not be up to date with `main` to merge; update it when it
 conflicts or when `main` changed what it depends on. Update a Dependabot PR with a `@dependabot rebase` comment, not
 "Update branch": Dependabot stops rebasing a PR once someone else pushed to it. Every workflow that
 runs on PRs must also work for
