@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { listedFields, setDescription } from "./skills.ts";
+import { listedFields, parseYamlFields, setDescription } from "./skills.ts";
 
 describe("listedFields", () => {
   it.each([
@@ -26,6 +26,13 @@ describe("listedFields", () => {
     ],
   ] as const)("reads %s", (_case, text, fields) => {
     expect(listedFields(text)).toEqual(fields);
+  });
+});
+
+describe("parseYamlFields", () => {
+  it("reads a nested value, not a comment that names the same key", () => {
+    const yaml = "# allow_implicit_invocation: false\npolicy:\n  allow_implicit_invocation: true\n";
+    expect(parseYamlFields(yaml)["policy.allow_implicit_invocation"]).toBe("true");
   });
 });
 

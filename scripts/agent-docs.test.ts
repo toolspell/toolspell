@@ -5,7 +5,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { markdownFiles } from "./fix-agent-docs.ts";
 import { checkReceipts, readReceipts } from "./lib/receipts.ts";
-import { listedBytes, overlayFile, readOverlay, readSkills } from "./lib/skills.ts";
+import {
+  listedBytes,
+  overlayFile,
+  parseYamlFields,
+  readOverlay,
+  readSkills,
+} from "./lib/skills.ts";
 
 const root = NodePath.dirname(import.meta.dirname);
 const MAX_AGENT_FILE_LINES = 300;
@@ -84,7 +90,7 @@ describe("agent docs", () => {
       const file = `.agents/skills/${id}/agents/openai.yaml`;
       return (
         NodeFS.existsSync(NodePath.join(root, file)) &&
-        /allow_implicit_invocation:\s*false/.test(read(file))
+        parseYamlFields(read(file))["policy.allow_implicit_invocation"] === "false"
       );
     };
     const halfManual = readSkills().filter((skill) => skill.manual !== codexManual(skill.id));

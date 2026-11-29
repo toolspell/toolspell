@@ -19,9 +19,8 @@ export interface Skill {
 
 const LISTED = ["name", "description", "when_to_use"] as const;
 
-/** Top-level keys of simple YAML front matter, with nested maps as `parent.child`. */
-const parseFrontMatter = (text: string): Readonly<Record<string, string>> => {
-  const block = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+/** Top-level keys of simple YAML, with nested maps as `parent.child`. */
+export const parseYamlFields = (block: string): Readonly<Record<string, string>> => {
   const fields: Record<string, string> = {};
   let key: string | undefined;
   let parent: string | undefined;
@@ -42,6 +41,9 @@ const parseFrontMatter = (text: string): Readonly<Record<string, string>> => {
   }
   return fields;
 };
+
+const parseFrontMatter = (text: string) =>
+  parseYamlFields(/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "");
 
 const unquote = (value: string) => {
   const text = value.trim();
