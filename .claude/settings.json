@@ -1,14 +1,16 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
-    "deny": [
-      "Bash(git commit *--no-verify*)",
-      "Bash(git commit -n *)",
-      "Bash(git commit * -n *)",
-      "Bash(git commit * -n)",
-      "Bash(git push *--no-verify*)",
-      "Read(//**/.env)",
-      "Read(//**/.env.*)"
+    "deny": ["Read(//**/.env)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep",
+        "hooks": [
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-guard.ts\"" }
+        ]
+      }
     ]
   }
 }

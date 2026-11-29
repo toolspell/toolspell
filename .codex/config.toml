@@ -10,3 +10,10 @@ glob_scan_max_depth = 12
 "**/.env" = "deny"
 "**/.env." = "deny"
 "**/.env.{e,ex,exa,exam,examp,exampl,[!e]*,e[!x]*,ex[!a]*,exa[!m]*,exam[!p]*,examp[!l]*,exampl[!e]*,example?*}" = "deny"
+
+[[hooks.PreToolUse]]
+matcher = "Bash"
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "node \"$(git rev-parse --show-toplevel)/scripts/agent-guard.ts\""
+timeout = 10
