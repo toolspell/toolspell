@@ -155,6 +155,7 @@ export default defineConfig({
       "toolspell/no-wall-clock-in-tests": "error",
       "toolspell/prefer-catch-tags": "error",
       "toolspell/prefer-effect-fn": "error",
+      "toolspell/require-redacted-secret-config": "error",
       "toolspell/require-suppression-reason": "error",
     },
     overrides: [

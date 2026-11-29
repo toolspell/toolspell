@@ -20,6 +20,7 @@ import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
 import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import preferEffectFn from "./rules/prefer-effect-fn.ts";
 import requireDisposableRender from "./rules/require-disposable-render.ts";
+import requireRedactedSecretConfig from "./rules/require-redacted-secret-config.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
 
 export default definePlugin({
@@ -46,6 +47,7 @@ export default definePlugin({
     "prefer-catch-tags": preferCatchTags,
     "prefer-effect-fn": preferEffectFn,
     "require-disposable-render": requireDisposableRender,
+    "require-redacted-secret-config": requireRedactedSecretConfig,
     "require-suppression-reason": requireSuppressionReason,
   },
 });
