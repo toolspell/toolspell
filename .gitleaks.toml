@@ -16,3 +16,10 @@ paths = ['''^\.repos/''']
 [[allowlists]]
 description = "The sample Sec-WebSocket-Key from RFC 6455, base64 for 'the sample nonce'"
 regexes = ['''dGhlIHNhbXBsZSBub25jZQ==''']
+
+[[rules]]
+id = "toolspell-env-file"
+description = "Env file with local secrets; only .env.example belongs in git"
+path = '''(?:^|/)\.env(?:\.[^/]*)?$'''
+[[rules.allowlists]]
+paths = ['''(?:^|/)\.env\.example$''']

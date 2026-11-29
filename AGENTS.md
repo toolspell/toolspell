@@ -36,7 +36,7 @@ reaches it the same way.
 
 The [glossary](docs/internals/glossary.md) has the full vocabulary.
 
-## Three ways to hurt yourself
+## Four ways to hurt yourself
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching
    a name, path, or worktree string. Your own agent process has this worktree's path in its argv,
@@ -49,6 +49,9 @@ The [glossary](docs/internals/glossary.md) has the full vocabulary.
 3. **Baking in origins.** Never add a server URL to the web bundle, such as a `VITE_*` variable for
    the HTTP or WebSocket origin. Dev is single-origin: Vite proxies `/api`, `/ws`, and `/health`.
    A baked localhost silently breaks every remote browser.
+4. **Standing in your own way.** A hook or deny rule applies to your own session as soon as its
+   config exists. Build and test a guard in a scratch directory with its own config, enable it in
+   the checkout last, and never route around one that blocks you; say so instead.
 
 ## Hit every surface
 
@@ -159,9 +162,14 @@ screenshots.
   that did the work.
 - UI changes need before and after images; motion or timing needs a short video. Upload evidence to
   the PR; never commit PR-only screenshots or assets.
-- Ask Codex for a second review (`@codex review`) only after a significant change since its last
-  review: new behavior, a redesign of reviewed logic, or a new change to auth, stored formats, or
-  the wire protocol. Not for fixes of review findings, rebases, docs, tests, or formatting.
+- CI and the review bots are a safety net, not your first check. Catch problems locally first with
+  `vp run check:changed`, a review of your own diff, or a local peer review by another agent, so a
+  PR does not loop through CI and bot reviews.
+- Codex reviews every push against a small limit, so collect review fixes into one push. Ask for
+  `@codex review` only after a significant change since its last review: new behavior, a redesign
+  of reviewed logic, or a change to auth, stored formats, or the wire protocol.
+- Review findings beyond the task, issue, or PR scope are not automatically this PR's work. Weigh
+  whether one matters now, defer it to the [backlog](docs/backlog.md), or ask when in doubt.
 
 ## Code Review Rules
 
