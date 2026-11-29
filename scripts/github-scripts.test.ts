@@ -369,21 +369,23 @@ describe("codex-review", () => {
       code_review: review,
       security_review: { commit_sha: null, status: null },
     })} -->\n<details>…</details>`;
-  const clean = { commit_sha: head, status: "completed", has_unresolved_findings: false };
+  const reviewed = { commit_sha: head, status: "completed", has_unresolved_findings: true };
 
   it("runs only for the bot the script reads", () => {
-    expect(read(".github/workflows/codex-review.yml")).toContain(`== '${CODEX_BOT}'`);
+    const workflow = read(".github/workflows/codex-review.yml");
+    expect(workflow.match(/user\.login == '([^']+)'/g)).toEqual([
+      `user.login == '${CODEX_BOT}'`,
+      `user.login == '${CODEX_BOT}'`,
+    ]);
   });
 
   it.each([
-    ["a clean review of the head", clean, "success"],
-    ["resolved findings", { ...clean, has_any_findings: true }, "success"],
-    ["unresolved findings", { ...clean, has_unresolved_findings: true }, "failure"],
-    ["a missing findings flag", { commit_sha: head, status: "completed" }, "failure"],
-    ["a review in progress", { ...clean, status: "in_progress" }, "pending"],
-    ["a review of an older commit", { ...clean, commit_sha: "0".repeat(40) }, "pending"],
-  ])("%s sets %s", (_, review, state) => {
-    expect(verdict(readReviewState(summary(review)), head).state).toBe(state);
+    ["a review of the head with all threads resolved", reviewed, 0, "success"],
+    ["open Codex threads", { ...reviewed, has_unresolved_findings: false }, 2, "failure"],
+    ["a review in progress", { ...reviewed, status: "in_progress" }, 0, "pending"],
+    ["a review of an older commit", { ...reviewed, commit_sha: "0".repeat(40) }, 0, "pending"],
+  ])("%s sets %s", (_, review, openThreads, state) => {
+    expect(verdict(readReviewState(summary(review)), head, openThreads).state).toBe(state);
   });
 
   it.each([
@@ -391,6 +393,6 @@ describe("codex-review", () => {
     ["broken JSON", "<!-- codex-review-state:v1 {nope} -->"],
     ["no code review", '<!-- codex-review-state:v1 {"security_review":{}} -->'],
   ])("fails on %s", (_, body) => {
-    expect(verdict(readReviewState(body), head).state).toBe("failure");
+    expect(verdict(readReviewState(body), head, 0).state).toBe("failure");
   });
 });

@@ -1,11 +1,21 @@
-// Turns the hosted Codex review into a commit status a ruleset can require: Codex itself only
-// comments and never approves. Run by codex-review.yml when the Codex bot writes a PR comment.
-// The state comes from metadata in Codex's summary comment, which OpenAI does not document;
-// anything unreadable fails the status instead of passing it.
+// Turns the hosted Codex review into a commit status a ruleset can require; Codex never approves.
+// Whether Codex reviewed the head comes from undocumented metadata in its summary comment, so
+// anything unreadable fails. Findings count until their thread is resolved, because the metadata
+// only reflects Codex's latest review.
 const CODEX_BOT = "chatgpt-codex-connector[bot]";
 const STATUS_CONTEXT = "Codex review";
 const SUMMARY_MARKER = "<!-- codex-pull-request-review-summary -->";
 const STATE = /<!-- codex-review-state:v1 (\{.*?\}) -->/;
+const THREADS = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $cursor) {
+        nodes { isResolved comments(first: 1) { nodes { author { login } } } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}`;
 
 /** The code review part of a summary comment's metadata, or undefined when unreadable. */
 function readReviewState(body) {
@@ -20,23 +30,39 @@ function readReviewState(body) {
 }
 
 /** The commit status for the PR head, given the latest review state. */
-function verdict(review, headSha) {
+function verdict(review, headSha, openThreads) {
   if (!review) return { state: "failure", description: "Codex review summary is unreadable" };
   if (review.commit_sha !== headSha) {
     return { state: "pending", description: "Waiting for Codex to review the latest commit" };
   }
   if (review.status !== "completed") return { state: "pending", description: "Codex is reviewing" };
-  if (review.has_unresolved_findings !== false) {
-    return { state: "failure", description: "Codex has unresolved findings" };
+  if (openThreads > 0) {
+    return { state: "failure", description: `Resolve ${openThreads} open Codex thread(s)` };
   }
-  return { state: "success", description: "Codex has no unresolved findings" };
+  return { state: "success", description: "Codex reviewed, no open threads" };
 }
 
-// Reads the current PR and comments instead of the event payload, so rerunning the job
-// re-evaluates after findings are resolved without a new comment.
+/** Unresolved review threads that Codex started. GraphQL logins drop the `[bot]` suffix. */
+async function countOpenThreads(github, variables) {
+  const login = CODEX_BOT.replace(/\[bot\]$/, "");
+  let open = 0;
+  let cursor = null;
+  do {
+    const { repository } = await github.graphql(THREADS, { ...variables, cursor });
+    const { nodes, pageInfo } = repository.pullRequest.reviewThreads;
+    open += nodes.filter(
+      (thread) => !thread.isResolved && thread.comments.nodes[0]?.author?.login === login,
+    ).length;
+    cursor = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+  } while (cursor);
+  return open;
+}
+
+// Reads the current PR state instead of the event payload, so rerunning the job re-evaluates
+// after threads are resolved: resolving one triggers no workflow.
 async function run({ github, context }) {
   const { owner, repo } = context.repo;
-  const pull_number = context.payload.issue.number;
+  const pull_number = (context.payload.issue ?? context.payload.pull_request).number;
   const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number });
   const comments = await github.paginate(github.rest.issues.listComments, {
     owner,
@@ -50,7 +76,8 @@ async function run({ github, context }) {
     )
     .at(-1);
   if (!summary) return;
-  const { state, description } = verdict(readReviewState(summary.body), pull.head.sha);
+  const openThreads = await countOpenThreads(github, { owner, repo, number: pull_number });
+  const { state, description } = verdict(readReviewState(summary.body), pull.head.sha, openThreads);
   await github.rest.repos.createCommitStatus({
     owner,
     repo,
