@@ -64,29 +64,38 @@ async function run({ github, context }) {
   const { owner, repo } = context.repo;
   const pull_number = (context.payload.issue ?? context.payload.pull_request).number;
   const { data: pull } = await github.rest.pulls.get({ owner, repo, pull_number });
-  const comments = await github.paginate(github.rest.issues.listComments, {
-    owner,
-    repo,
-    issue_number: pull_number,
-    per_page: 100,
-  });
-  const summary = comments
-    .filter(
-      (comment) => comment.user?.login === CODEX_BOT && comment.body?.includes(SUMMARY_MARKER),
-    )
-    .at(-1);
-  if (!summary) return;
-  const openThreads = await countOpenThreads(github, { owner, repo, number: pull_number });
-  const { state, description } = verdict(readReviewState(summary.body), pull.head.sha, openThreads);
-  await github.rest.repos.createCommitStatus({
-    owner,
-    repo,
-    sha: pull.head.sha,
-    state,
-    context: STATUS_CONTEXT,
-    description,
-    target_url: summary.html_url,
-  });
+  const setStatus = (status, target_url) =>
+    github.rest.repos.createCommitStatus({
+      owner,
+      repo,
+      sha: pull.head.sha,
+      context: STATUS_CONTEXT,
+      target_url,
+      ...status,
+    });
+  try {
+    const comments = await github.paginate(github.rest.issues.listComments, {
+      owner,
+      repo,
+      issue_number: pull_number,
+      per_page: 100,
+    });
+    const summary = comments
+      .filter(
+        (comment) => comment.user?.login === CODEX_BOT && comment.body?.includes(SUMMARY_MARKER),
+      )
+      .at(-1);
+    if (!summary) return;
+    const openThreads = await countOpenThreads(github, { owner, repo, number: pull_number });
+    await setStatus(
+      verdict(readReviewState(summary.body), pull.head.sha, openThreads),
+      summary.html_url,
+    );
+  } catch (error) {
+    // Otherwise an earlier success on this commit would stay in effect.
+    await setStatus({ state: "error", description: "Could not read the Codex review" });
+    throw error;
+  }
 }
 
 module.exports = { CODEX_BOT, readReviewState, run, verdict };

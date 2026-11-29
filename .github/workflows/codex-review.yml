@@ -14,10 +14,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: codex-review-${{ github.event.issue.number || github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   status:
     name: Codex review status
@@ -26,6 +22,10 @@ jobs:
         github.event.comment.user.login == 'chatgpt-codex-connector[bot]') ||
       (github.event_name == 'pull_request_review' &&
         github.event.review.user.login == 'chatgpt-codex-connector[bot]')
+    # Job level, so a comment that skips this job cannot cancel a running evaluation.
+    concurrency:
+      group: codex-review-${{ github.event.issue.number || github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

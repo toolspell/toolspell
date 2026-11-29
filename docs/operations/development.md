@@ -207,10 +207,11 @@ text after it steers that one review (`@codex review for the reconnect race`); o
 such as approving, are not supported. Codex never approves, so
 [`codex-review.yml`](../../.github/workflows/codex-review.yml) sets a `Codex review` commit status
 from its summary comment and its open threads. Resolving a thread starts no workflow, so rerun the
-workflow after resolving threads without a push. CodeRabbit approves once its
-findings are resolved. Claude reviews only when asked: a PR comment starting with `@claude review`
-runs [`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a
-`Claude review` status; text after the phrase narrows the focus.
+workflow after resolving threads without a push. CodeRabbit approves once its findings are resolved.
+Claude reviews only when asked: a PR comment starting with `@claude review`, from the account in the
+repository variable `CLAUDE_ALLOWED_ACTOR`, runs
+[`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a `Claude review`
+status; text after the phrase narrows the focus.
 
 ## GitHub workflows
 
