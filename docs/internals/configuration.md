@@ -18,16 +18,14 @@ is installed.
 
 ## Precedence
 
-A command-line flag beats the environment, which beats `.env`, which beats the default. An empty
-value counts as unset, so `FOO=` in the shell does not hide `.env`'s value.
+A command-line flag beats the environment, which beats `.env`, which beats the default.
 
 `.env` exists only for development. It is read from the checkout root, never the working directory,
-and a missing file is fine. Worktree setup links the main checkout's `.env`, so a value set once
-reaches every worktree. A `.env` created after setup needs `node scripts/setup-worktree.ts` again,
-and a Windows copy fallback does not follow later edits. The dev runner still sets the home, host
-and port itself, so a `TOOLSPELL_HOME` there only reaches a direct `node apps/server/src/bin.ts`
-run. An installed server, a packaged app, and the web Vite config read no `.env`: an installed build
-has no checkout, and Vite's values all come from the dev runner.
+and a missing file is fine. Worktrees link the main checkout's `.env`, so a value set once reaches
+every worktree. The dev runner still sets the home, host and port itself, so a `TOOLSPELL_HOME`
+there only reaches a direct `node apps/server/src/bin.ts` run. An installed server, a packaged app,
+and the web Vite config read no `.env`: an installed build has no checkout, and Vite's values all
+come from the dev runner.
 
 ## Secrets
 
