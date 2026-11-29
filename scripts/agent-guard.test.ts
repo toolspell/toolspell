@@ -29,6 +29,9 @@ describe("checkCommand", () => {
     'echo "ok $(git commit -n -m x)"',
     "git show HEAD:.env",
     "git diff -- .env",
+    "git reset --patch -- .env",
+    "git restore -p .env.local",
+    "git reset -qp .env",
   ])("blocks %s", (command) => {
     expect(checkCommand(command)).toBeDefined();
   });
