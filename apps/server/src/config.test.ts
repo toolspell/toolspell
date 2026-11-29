@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -70,13 +71,13 @@ describe("findCheckout", () => {
 });
 
 describe("envProvider", () => {
-  it.effect("lets the environment win over a checkout's .env, and needs no .env", () =>
+  it.effect("lets the environment win over a checkout's .env, which fills in settings only", () =>
     Effect.gen(function* () {
       const checkout = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-dotenv-"));
       const empty = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-dotenv-"));
       NodeFS.writeFileSync(
         NodePath.join(checkout, ".env"),
-        "TOOLSPELL_HOST=file\nTOOLSPELL_PORT=4000\n",
+        "TOOLSPELL_HOST=file\nTOOLSPELL_PORT=4000\nTOOLSPELL_BOOTSTRAP_FD=3\n",
       );
       const env = ConfigProvider.fromEnv({ env: { TOOLSPELL_HOST: "env" } });
       const read = Effect.fnUntraced(function* (dir: string | undefined) {
@@ -84,12 +85,13 @@ describe("envProvider", () => {
         return yield* Config.all([
           Config.String("TOOLSPELL_HOST"),
           Config.Port("TOOLSPELL_PORT").pipe(Config.withDefault(3883)),
+          Config.Int("TOOLSPELL_BOOTSTRAP_FD").pipe(Config.option, Config.map(Option.isSome)),
         ]).parse(provider);
       });
 
-      assert.deepStrictEqual(yield* read(checkout), ["env", 4000]);
-      assert.deepStrictEqual(yield* read(empty), ["env", 3883]);
-      assert.deepStrictEqual(yield* read(undefined), ["env", 3883]);
+      assert.deepStrictEqual(yield* read(checkout), ["env", 4000, false]);
+      assert.deepStrictEqual(yield* read(empty), ["env", 3883, false]);
+      assert.deepStrictEqual(yield* read(undefined), ["env", 3883, false]);
       NodeFS.rmSync(checkout, { recursive: true, force: true });
       NodeFS.rmSync(empty, { recursive: true, force: true });
     }).pipe(Effect.provide(NodeServices.layer)),

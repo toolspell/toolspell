@@ -46,6 +46,14 @@ const LAUNCH = {
 
 export const settings = toConfigs(SETTINGS);
 export const SETTING_NAMES: ReadonlyArray<string> = Object.keys(SETTINGS);
+
+const settingNames = new Set(SETTING_NAMES);
+
+/** A `.env` may fill in settings only; launch values come from the launcher alone. */
+export const settingsOnly = (provider: ConfigProvider.ConfigProvider) =>
+  ConfigProvider.make((path) =>
+    path.length === 1 && settingNames.has(String(path[0])) ? provider.load(path) : Effect.undefined,
+  );
 export const launch = toConfigs(LAUNCH);
 
 /** For plain code outside Effect: an absent value reads as `undefined`. */
@@ -61,7 +69,7 @@ export const readEnv = <A>(config: Config.Config<A>, dotEnv?: string) => {
   const provider =
     dotEnv === undefined
       ? env
-      : ConfigProvider.orElse(env, ConfigProvider.fromDotEnvContents(dotEnv));
+      : ConfigProvider.orElse(env, settingsOnly(ConfigProvider.fromDotEnvContents(dotEnv)));
   const result = Effect.runSync(Effect.result(config.parse(provider)));
   if (Result.isSuccess(result)) return result.success;
   throw new Error(`Invalid environment: ${result.failure.message}`);

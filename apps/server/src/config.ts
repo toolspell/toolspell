@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the OS account's home and the checkout are read before any Effect runtime.
+import { settingsOnly } from "@toolspell/contracts/config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -94,7 +95,7 @@ export const envProvider = Effect.fn("ServerConfig.envProvider")(function* (
   if (checkout === undefined) return env;
   const path = yield* Path.Path;
   return yield* ConfigProvider.fromDotEnv({ path: path.join(checkout, ".env") }).pipe(
-    Effect.map((dotEnv) => ConfigProvider.orElse(env, dotEnv)),
+    Effect.map((dotEnv) => ConfigProvider.orElse(env, settingsOnly(dotEnv))),
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(env)),
   );
 });
