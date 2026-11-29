@@ -30,6 +30,16 @@ describe("prepare-commit-msg", () => {
       { codex: true, state: "rebase-merge", message: "fix: a\n" },
       "fix: a\n",
     ],
+    [
+      "leaves a clean revert alone",
+      { codex: true, source: "message", state: "MERGE_MSG", message: 'Revert "fix: a"\n' },
+      'Revert "fix: a"\n',
+    ],
+    [
+      "keeps an empty message empty, so the commit aborts",
+      { codex: true, message: "\n# Please enter the commit message.\n" },
+      "\n# Please enter the commit message.\n",
+    ],
   ])("%s", (_name, { codex, source, state, message }, expected) => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-commit-msg-"));
     try {

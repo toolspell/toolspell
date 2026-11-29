@@ -1,14 +1,17 @@
 # Codex has no commit attribution setting, so credit it here. Claude Code adds its own trailer.
-# Amends, merges, squashes, rebases and cherry-picks keep the credit their message already has.
+# Amends, merges, squashes, rebases, cherry-picks and reverts keep the credit they already have.
 msg=$1
 source=${2-}
 trailer="Co-authored-by: Codex <codex@openai.com>"
 
 [ -n "${CODEX_THREAD_ID-}" ] || exit 0
 case $source in merge | squash | commit) exit 0 ;; esac
-for state in rebase-merge rebase-apply CHERRY_PICK_HEAD REVERT_HEAD; do
+# A clean revert or cherry-pick leaves only MERGE_MSG behind.
+for state in rebase-merge rebase-apply MERGE_MSG CHERRY_PICK_HEAD REVERT_HEAD; do
   [ -e "$(git rev-parse --git-path "$state")" ] && exit 0
 done
+# A trailer alone would turn an empty message, which aborts the commit, into a commit.
+[ -n "$(git stripspace --strip-comments <"$msg" 2>/dev/null)" ] || exit 0
 
 git interpret-trailers --parse "$msg" 2>/dev/null | grep -qi '<codex@openai\.com>' && exit 0
 git interpret-trailers --in-place --trailer "$trailer" "$msg" 2>/dev/null || true
