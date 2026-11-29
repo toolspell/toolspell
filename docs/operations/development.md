@@ -12,6 +12,10 @@ Recommended: the [GitHub CLI](https://cli.github.com/) with the
 The `gh-stack` skill uses it to split work into [stacked PRs](#github-workflows), which needs
 write access to the repository.
 
+To change a skill's description, set up model access for the
+[skill routing eval](../../evals/skill-routing/README.md#model-access) in `.env`. Its receipt must
+be current before a PR merges.
+
 On Windows, clone with Git's long-path support enabled. The committed dependency sources under
 `.repos/` can otherwise make checkout fail with `Filename too long`:
 
