@@ -211,7 +211,8 @@ workflow after resolving threads without a push. CodeRabbit approves once its fi
 Claude reviews only when asked: a PR comment starting with `@claude review`, from the account in the
 repository variable `CLAUDE_ALLOWED_ACTOR`, runs
 [`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a `Claude review`
-status; text after the phrase narrows the focus.
+status; text after the phrase narrows the focus. Fork PRs get no Claude review. A push during a
+review leaves no verdict, so ask again.
 
 ## GitHub workflows
 
