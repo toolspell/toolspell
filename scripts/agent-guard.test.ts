@@ -24,6 +24,11 @@ describe("checkCommand", () => {
     "node --env-file=.env.production app.js",
     "grep KEY < .env",
     "cat '.env'",
+    `printf '%s' "$(cat .env)"`,
+    'echo "`cat .env.local`"',
+    'echo "ok $(git commit -n -m x)"',
+    "git show HEAD:.env",
+    "git diff -- .env",
   ])("blocks %s", (command) => {
     expect(checkCommand(command)).toBeDefined();
   });
@@ -40,6 +45,10 @@ describe("checkCommand", () => {
     "git log -n 3",
     "cat .env.example",
     "git add .env.example",
+    "git rm --cached -- .env",
+    "git reset HEAD .env.local",
+    "git restore --staged .env",
+    `git commit -m "keep $HOME and (parens) literal"`,
     "echo .environment",
     "vp run check:changed",
   ])("allows %s", (command) => {

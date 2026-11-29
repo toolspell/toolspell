@@ -10,9 +10,23 @@ export const isEnvFile = (path: string) => {
 
 const SEPARATORS = new Set([";", "&", "|", "(", ")", "`", "<", ">", "\n"]);
 
+/** Index of the `)` or backtick that closes the substitution starting at `start`. */
+const substitutionEnd = (command: string, start: number) => {
+  if (command[start] === "`") {
+    const end = command.indexOf("`", start + 1);
+    return end < 0 ? command.length : end;
+  }
+  let depth = 0;
+  for (let i = start + 1; i < command.length; i++) {
+    if (command[i] === "(") depth++;
+    else if (command[i] === ")" && --depth === 0) return i;
+  }
+  return command.length;
+};
+
 /** Splits a shell command into simple commands of unquoted words. Good enough for a guard. */
 export const parseShell = (command: string): ReadonlyArray<ReadonlyArray<string>> => {
-  const commands: Array<Array<string>> = [];
+  const commands: Array<ReadonlyArray<string>> = [];
   let words: Array<string> = [];
   let word: string | undefined;
   const endWord = () => {
@@ -35,6 +49,12 @@ export const parseShell = (command: string): ReadonlyArray<ReadonlyArray<string>
       let value = "";
       for (i++; i < command.length && command[i] !== '"'; i++) {
         if (command[i] === "\\" && i + 1 < command.length) i++;
+        else if (command[i] === "`" || (command[i] === "$" && command[i + 1] === "(")) {
+          const end = substitutionEnd(command, i);
+          commands.push(...parseShell(command.slice(i + (command[i] === "`" ? 1 : 2), end)));
+          i = end;
+          continue;
+        }
         value += command[i];
       }
       word = (word ?? "") + value;
@@ -83,7 +103,11 @@ const SHORT_ATTACHED: Record<string, string> = { commit: "Su", push: "" };
 // git accepts any unambiguous prefix of a long option; `--no-ver` is ambiguous with --no-verbose.
 const isNoVerify = (name: string) => name.length >= 9 && "--no-verify".startsWith(name);
 
-const gitBypass = (args: ReadonlyArray<string>): string | undefined => {
+// These change the index or working tree without printing contents, so they may name env files.
+const GIT_INDEX_ONLY = new Set(["rm", "reset", "restore"]);
+
+/** Skips git's global options; returns the subcommand index, or why the options are refused. */
+const gitSubcommand = (args: ReadonlyArray<string>): number | string => {
   let i = 0;
   for (; i < args.length && args[i]!.startsWith("-"); i++) {
     const arg = args[i]!;
@@ -92,6 +116,11 @@ const gitBypass = (args: ReadonlyArray<string>): string | undefined => {
     }
     if (GIT_GLOBAL_WITH_VALUE.has(arg)) i++;
   }
+  return i;
+};
+
+const gitBypass = (args: ReadonlyArray<string>, at: number): string | undefined => {
+  let i = at;
   const subcommand = args[i];
   if (subcommand !== "commit" && subcommand !== "push") return undefined;
   const longWithValue = LONG_WITH_VALUE[subcommand]!;
@@ -124,11 +153,6 @@ const gitBypass = (args: ReadonlyArray<string>): string | undefined => {
 /** Returns why a shell command must not run, or undefined if it may. */
 export const checkCommand = (command: string): string | undefined => {
   for (const words of parseShell(command)) {
-    for (const word of words) {
-      if (word.split("=").some(isEnvFile)) {
-        return `${word} may hold secrets; only .env.example is readable`;
-      }
-    }
     let start = 0;
     while (
       start < words.length &&
@@ -136,8 +160,16 @@ export const checkCommand = (command: string): string | undefined => {
     ) {
       start++;
     }
-    if (NodePath.basename(words[start] ?? "") === "git") {
-      const reason = gitBypass(words.slice(start + 1));
+    const git =
+      NodePath.basename(words[start] ?? "") === "git" ? words.slice(start + 1) : undefined;
+    const at = git === undefined ? undefined : gitSubcommand(git);
+    if (typeof at === "string") return at;
+    if (git === undefined || at === undefined || !GIT_INDEX_ONLY.has(git[at] ?? "")) {
+      const word = words.find((w) => w.split(/[=:]/).some(isEnvFile));
+      if (word !== undefined) return `${word} may hold secrets; only .env.example is readable`;
+    }
+    if (git !== undefined && at !== undefined) {
+      const reason = gitBypass(git, at);
       if (reason !== undefined) return reason;
     }
   }
