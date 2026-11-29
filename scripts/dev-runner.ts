@@ -6,6 +6,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import { vpCommand } from "./lib/vp.ts";
 
@@ -173,7 +174,7 @@ const runningServerPort = (homeDir: string) => {
   }
 };
 
-const USAGE = `Usage: dev-runner <${Object.keys(MODES).join("|")}> [--home-dir <dir>] [--host <host>] [--background|--foreground]`;
+const USAGE = `Usage: dev-runner <${Object.keys(MODES).join("|")}> [--home-dir <dir>] [--host <host>] [--background|--foreground] [--audit-env]`;
 const VALUE_FLAGS = new Set(["--home-dir", "--host"]);
 const DESKTOP_FLAGS = new Set(["--background", "--foreground"]);
 
@@ -183,8 +184,13 @@ export const parseArgs = (argv: ReadonlyArray<string>) => {
   if (!mode || !(mode in MODES)) throw new Error(USAGE);
   const flags = new Map<string, string>();
   let desktop: "background" | "foreground" | undefined;
+  let auditEnv = false;
   for (let index = 0; index < rest.length; index += 1) {
     const name = rest[index]!;
+    if (name === "--audit-env") {
+      auditEnv = true;
+      continue;
+    }
     if (DESKTOP_FLAGS.has(name)) {
       desktop = name === "--background" ? "background" : "foreground";
       continue;
@@ -199,6 +205,7 @@ export const parseArgs = (argv: ReadonlyArray<string>) => {
     homeDir: flags.get("--home-dir"),
     host: flags.get("--host"),
     desktop,
+    auditEnv,
   };
 };
 
@@ -249,6 +256,16 @@ const main = async () => {
       : {}),
     // The desktop supervisor resolves the mode itself when no flag picked one.
     ...(args.desktop ? { TOOLSPELL_DESKTOP_MODE: args.desktop } : {}),
+    ...(args.auditEnv
+      ? {
+          NODE_OPTIONS: [
+            process.env.NODE_OPTIONS,
+            `--import=${NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "env-audit.ts")).href}`,
+          ]
+            .filter(Boolean)
+            .join(" "),
+        }
+      : {}),
   };
   // A bootstrap pipe from an outer launcher does not exist in the dev servers.
   delete env.TOOLSPELL_BOOTSTRAP_FD;
