@@ -202,6 +202,12 @@ Review bots: Macroscope reads [`.macroscope/`](../../.macroscope), CodeRabbit re
 section of [AGENTS.md](../../AGENTS.md). All three point at the rules in `docs/internals` and
 `SECURITY.md`; change a rule and the bot file that repeats it together.
 
+Codex reviews each PR on its own when it opens and on new commits. `@codex review` asks again, and
+text after it steers that one review (`@codex review for the reconnect race`); other instructions,
+such as approving, are not supported. Codex never approves, so
+[`codex-review.yml`](../../.github/workflows/codex-review.yml) turns its summary comment into a
+`Codex review` commit status. CodeRabbit approves once its findings are resolved.
+
 ## GitHub workflows
 
 `main` accepts only squash-merged PRs that pass `Check`, `PR title` and `Agent context budget`. A

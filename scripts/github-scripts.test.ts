@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { CODEX_BOT, readReviewState, verdict } from "../.github/scripts/codex-review.cjs";
 import { readLabels } from "../.github/scripts/labels.cjs";
 import {
   CLOSING_LABEL,
@@ -358,5 +359,38 @@ describe("pr-title", () => {
     ['Revert "fix: crash on reconnect"', false],
   ])("%s passes: %s", (title, passes) => {
     expect(titleProblem(title) === undefined).toBe(passes);
+  });
+});
+
+describe("codex-review", () => {
+  const head = "2564207fd6487a18a11227301a96f963006f733d";
+  const summary = (review: object) =>
+    `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({
+      code_review: review,
+      security_review: { commit_sha: null, status: null },
+    })} -->\n<details>…</details>`;
+  const clean = { commit_sha: head, status: "completed", has_unresolved_findings: false };
+
+  it("runs only for the bot the script reads", () => {
+    expect(read(".github/workflows/codex-review.yml")).toContain(`== '${CODEX_BOT}'`);
+  });
+
+  it.each([
+    ["a clean review of the head", clean, "success"],
+    ["resolved findings", { ...clean, has_any_findings: true }, "success"],
+    ["unresolved findings", { ...clean, has_unresolved_findings: true }, "failure"],
+    ["a missing findings flag", { commit_sha: head, status: "completed" }, "failure"],
+    ["a review in progress", { ...clean, status: "in_progress" }, "pending"],
+    ["a review of an older commit", { ...clean, commit_sha: "0".repeat(40) }, "pending"],
+  ])("%s sets %s", (_, review, state) => {
+    expect(verdict(readReviewState(summary(review)), head).state).toBe(state);
+  });
+
+  it.each([
+    ["no metadata", "<!-- codex-pull-request-review-summary -->"],
+    ["broken JSON", "<!-- codex-review-state:v1 {nope} -->"],
+    ["no code review", '<!-- codex-review-state:v1 {"security_review":{}} -->'],
+  ])("fails on %s", (_, body) => {
+    expect(verdict(readReviewState(body), head).state).toBe("failure");
   });
 });

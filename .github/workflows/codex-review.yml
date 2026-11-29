@@ -1,0 +1,41 @@
+# Sets the "Codex review" commit status from Codex's PR summary comment; see
+# .github/scripts/codex-review.cjs. Rerun the job to re-evaluate after resolving findings.
+#
+# issue_comment runs the default branch's workflow with a write token. Nothing from the PR is
+# checked out or run; the script only reads the PR and its comments through the API.
+name: Codex review
+
+on:
+  issue_comment:
+    types: [created, edited]
+
+permissions: {}
+
+concurrency:
+  group: codex-review-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  status:
+    name: Codex review status
+    if: github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Set Codex review status
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require("./.github/scripts/codex-review.cjs").run({ github, context });
