@@ -137,6 +137,8 @@ if (command === "optimize") {
   const everything = values.all || values.personal;
   const selected = values.skill ?? (everything ? skills.map((skill) => skill.id) : stale);
   if (selected.length === 0) {
+    const { errors } = checkReceipts(skills, receipts);
+    if (errors.length > 0) fail(`The current receipts fail the check:\n${errors.join("\n")}`);
     log(
       `Every skill's receipt in ${RECEIPTS} is current; nothing to run. Pass --all to run anyway.`,
     );
