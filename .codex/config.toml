@@ -1,0 +1,12 @@
+default_permissions = "toolspell"
+
+[permissions.toolspell]
+extends = ":workspace"
+
+[permissions.toolspell.filesystem]
+glob_scan_max_depth = 12
+
+[permissions.toolspell.filesystem.":workspace_roots"]
+"**/.env" = "deny"
+"**/.env." = "deny"
+"**/.env.{e,ex,exa,exam,examp,exampl,[!e]*,e[!x]*,ex[!a]*,exa[!m]*,exam[!p]*,examp[!l]*,exampl[!e]*,example?*}" = "deny"

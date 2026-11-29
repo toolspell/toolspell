@@ -30,12 +30,12 @@ const homeDirFlag = Flag.String("home-dir").pipe(
 );
 const webOriginFlag = Flag.String("web-origin").pipe(
   Flag.withDescription("Origin the browser opens, for printed links. Defaults to this server."),
-  Flag.withFallbackConfig(Config.String("TOOLSPELL_WEB_URL")),
+  Flag.withFallbackConfig(Config.URL("TOOLSPELL_WEB_URL").pipe(Config.map((url) => url.origin))),
   Flag.optional,
 );
 const portFlag = Flag.Int("port").pipe(
   Flag.withDescription("Port for HTTP and WebSocket."),
-  Flag.withFallbackConfig(Config.Int("TOOLSPELL_PORT")),
+  Flag.withFallbackConfig(Config.Port("TOOLSPELL_PORT")),
   Flag.withDefault(DEFAULT_PORT),
 );
 const hostFlag = Flag.String("host").pipe(

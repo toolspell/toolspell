@@ -1,0 +1,2 @@
+prefix_rule(pattern = ["git", "commit", ["--no-verify", "-n"]], decision = "forbidden")
+prefix_rule(pattern = ["git", "push", "--no-verify"], decision = "forbidden")

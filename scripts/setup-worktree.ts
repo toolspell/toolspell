@@ -162,8 +162,8 @@ const linkEnvFile = (source: string, target: string) => {
   }
 };
 
-// Worktrees link the main checkout's env files; only symlinks are replaced, so a real
-// file the worktree owns always survives.
+// Worktrees symlink the main checkout's env files so secrets live in one place, and a write from a
+// worktree lands in the main checkout. Only symlinks are replaced; a real file the worktree owns stays.
 for (const file of ENV_FILES) {
   const source = NodePath.join(projectRoot, file);
   if (!NodeFS.lstatSync(source, { throwIfNoEntry: false })?.isFile()) continue;
