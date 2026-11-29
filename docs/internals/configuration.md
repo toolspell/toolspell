@@ -48,7 +48,6 @@ no `.env`: an installed build has no checkout, and Vite's values all come from t
 
 ## Origins
 
-Never add a server origin to the web bundle, for example as a `VITE_*` variable. Dev is
-single-origin: Vite proxies `/api`, `/ws` and `/health` to the server, so a remote browser works
-the same as a local one. The web Vite config reads its ports and host from the dev runner and
-puts none of them into the bundle.
+No server origin goes into the web bundle ([AGENTS.md rule 3](../../AGENTS.md#four-ways-to-hurt-yourself)).
+The web Vite config reads its ports and host from the dev runner for its own proxy and bundles
+none of them.
