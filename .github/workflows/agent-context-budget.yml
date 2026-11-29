@@ -1,5 +1,7 @@
 # Fails when a PR raises a value in scripts/agent-context-budget.json above its base branch's (main,
-# or the layer below in a stack). agent-docs.test.ts keeps that file equal to the measured context, so the context cannot grow by editing the file.
+# or the layer below in a stack), or adds a key the base lacks, such as a new skill.
+# agent-docs.test.ts keeps that file equal to the measured context, so the context cannot grow by
+# editing the file.
 # To accept growth on purpose, a maintainer adds the agent-context-increase label.
 # Adapted from T3 Code's agent-context-budget.yml (MIT).
 name: Agent context budget
@@ -7,6 +9,8 @@ name: Agent context budget
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The queue waits for every required check; the budget was already checked on the PR.
+  merge_group:
 
 permissions:
   contents: read
@@ -15,6 +19,7 @@ permissions:
 jobs:
   budget:
     name: Agent context budget
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -40,8 +45,9 @@ jobs:
           git show "HEAD^1:$BUDGET" > "$RUNNER_TEMP/base.json"
           grown=$(jq -r --slurpfile base "$RUNNER_TEMP/base.json" '
             to_entries[]
-            | select($base[0][.key] != null and .value > $base[0][.key])
-            | "\(.key): \($base[0][.key]) -> \(.value) (+\(.value - $base[0][.key]))"
+            | if $base[0][.key] == null then "\(.key): new (+\(.value))"
+              elif .value > $base[0][.key] then "\(.key): \($base[0][.key]) -> \(.value) (+\(.value - $base[0][.key]))"
+              else empty end
           ' "$BUDGET")
           if [ -z "$grown" ]; then
             echo "Agent context is not larger than on the base branch."

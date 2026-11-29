@@ -7,6 +7,15 @@
 2. Run `vp i` from the repository root.
 3. Run `vp run dev` and open the `pairingUrl:` it prints.
 
+Recommended: the [GitHub CLI](https://cli.github.com/) with the
+[gh-stack](https://github.com/github/gh-stack) extension (`gh extension install github/gh-stack`).
+The `gh-stack` skill uses it to split work into [stacked PRs](#github-workflows), which needs
+write access to the repository.
+
+To change a skill's description, set up model access for the
+[skill routing eval](../../evals/skill-routing/README.md#model-access) in `.env`. Its receipt must
+be current before a PR merges.
+
 On Windows, clone with Git's long-path support enabled. The committed dependency sources under
 `.repos/` can otherwise make checkout fail with `Filename too long`:
 
@@ -180,7 +189,9 @@ check always runs: `AGENTS.md` and skill files stay under 300 lines, and no mark
 dash. Until GitHub CI exists there is no other gate, so it runs whole packages, not only the tests
 beside changed files.
 
-The pre-commit hook formats and lints staged files.
+The pre-commit hook formats and lints staged files. The prepare-commit-msg hook adds a Codex
+`Co-authored-by` trailer to new commits made in a Codex session (Codex has no attribution setting;
+Claude Code adds its own). GitHub carries every branch commit's co-authors into the squash commit.
 
 CI ([`ci.yml`](../../.github/workflows/ci.yml)) first decides which packages a change affects, then
 runs lint, typecheck with build, and tests side by side. One required `Check` job rolls them up, so
@@ -191,10 +202,33 @@ Review bots: Macroscope reads [`.macroscope/`](../../.macroscope), CodeRabbit re
 section of [AGENTS.md](../../AGENTS.md). All three point at the rules in `docs/internals` and
 `SECURITY.md`; change a rule and the bot file that repeats it together.
 
+Codex reviews each PR on its own when it opens and on new commits. `@codex review` asks again, and
+text after it steers that one review (`@codex review for the reconnect race`); other instructions,
+such as approving, are not supported. Codex never approves, so
+[`codex-review.yml`](../../.github/workflows/codex-review.yml) sets a `Codex review` commit status
+from its summary comment and its open threads. Resolving a thread starts no workflow, so rerun the
+workflow after resolving threads without a push. CodeRabbit approves once its findings are resolved.
+Claude reviews only when asked: a PR comment starting with `@claude review`, from the account in the
+repository variable `CLAUDE_ALLOWED_ACTOR`, runs
+[`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a `Claude review`
+status; text after the phrase narrows the focus. Fork PRs get no Claude review. A push during a
+review leaves no verdict, so ask again.
+
 ## GitHub workflows
 
-`main` accepts only squash-merged PRs that are up to date and pass `Check`, `PR title` and
-`Agent context budget`. Bring a Dependabot PR up to date with a `@dependabot rebase` comment, not
+`main` accepts only squash-merged PRs that pass `Check`, `PR title` and `Agent context budget`, and
+they land through the merge queue: `gh pr merge --squash` queues the PR, and the queue runs the
+checks again on the PR combined with `main` and the PRs ahead of it. Every required check must
+therefore also run on `merge_group`; a check that judges only the PR itself skips its job there,
+which counts as passing. Every review thread must be resolved before merging.
+
+Queue a PR only once the review bots have reviewed its head commit: GitHub does not wait for them,
+since they are not required checks. CodeRabbit reviews every push; Codex reviews when a PR opens
+and on `@codex review`, so wait for any Codex review still running on the head. A review that lands
+after queueing means pulling the PR out of the queue again.
+
+A PR need not be up to date with `main` to merge; update it when it
+conflicts or when `main` changed what it depends on. Update a Dependabot PR with a `@dependabot rebase` comment, not
 "Update branch": Dependabot stops rebasing a PR once someone else pushed to it. Every workflow that
 runs on PRs must also work for
 [stacked pull requests](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs):

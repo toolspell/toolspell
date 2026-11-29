@@ -278,8 +278,9 @@ The settings, the PR title check and the labels are checked. Each workflow below
   close"; `gh workflow run pr-limits.yml` logs the sweep. Enforce it
   (`gh variable set PR_LIMITS_ENFORCE --body true`) only once outside PRs are open, and watch one
   real run.
-- **Templates**: the issue chooser shows the bug and feature forms and the link to private
-  vulnerability reporting, and a new PR starts from the template.
+- **Templates**: the issue chooser shows the bug, feature, docs, and chore forms and the link
+  to private vulnerability reporting, each form sets its issue type, and a new PR starts from the
+  template.
 - **Review bots** (each optional): once a review bot app is installed, on a test PR that touches
   server code, a web component, and a test: CodeRabbit reviews without a summary or status comment
   and cites the `docs/internals` page for each path; Codex flags only P0 and P1 issues and follows

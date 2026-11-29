@@ -15,6 +15,8 @@ once that changes. Security reports already work, as [SECURITY.md](SECURITY.md) 
   per issue.
 - **Ideas and features** go in issues too, as a feature request. Wait for a maintainer to agree
   before you open a PR.
+- **Docs** that are wrong, missing, or unclear, and **chores** (tooling, CI, cleanup that changes
+  no behavior) have their own issue forms.
 - **Security vulnerabilities** never go in public issues or PRs. Follow
   [SECURITY.md](SECURITY.md#report-a-vulnerability).
 

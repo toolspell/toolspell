@@ -6,6 +6,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  merge_group:
 
 # One group per pull request or per commit on main, so a burst of pushes to main does not
 # cancel the runs of the commits in between.

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "verify-ui",
+    "prompt": "I changed the job list layout. Open the web app in the browser and check that it renders correctly.",
+    "expect": "test-toolspell-app",
+    "source": "The skill's scope: browser verification of a UI change."
+  },
+  {
+    "id": "pairing-recovery",
+    "prompt": "The browser lost its pairing with my dev server. Get it paired again.",
+    "expect": "test-toolspell-app",
+    "source": "The skill's scope: browser pairing recovery."
+  },
+  {
+    "id": "fixtures",
+    "prompt": "Create some realistic workspaces and jobs in my dev state so the dashboard has something to show.",
+    "expect": "test-toolspell-app",
+    "source": "The skill's scope: test fixtures, without naming the browser.",
+    "holdout": true
+  },
+  {
+    "id": "control-unit-test",
+    "prompt": "Add a unit test for the decider's job cancel command.",
+    "expect": null,
+    "source": "Control: a unit test needs no running app."
+  }
+]

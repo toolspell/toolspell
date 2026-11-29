@@ -1,0 +1,27 @@
+[
+  {
+    "id": "triage-open-prs",
+    "prompt": "Go through the open pull requests from outside contributors and close the ones that do not meet our contribution policy.",
+    "expect": "contribution-triage",
+    "source": "The skill's scope: enforcing the contribution policy."
+  },
+  {
+    "id": "dry-run",
+    "prompt": "Do a dry run of contribution triage on PR #57 and tell me what you would do, without changing anything.",
+    "expect": "contribution-triage",
+    "source": "The skill's scope: explicit dry runs."
+  },
+  {
+    "id": "eligibility",
+    "prompt": "A first-time contributor opened a PR without a linked issue. Is it eligible under our rules, and if not, handle it.",
+    "expect": "contribution-triage",
+    "source": "The skill's scope: eligibility, phrased without the word triage.",
+    "holdout": true
+  },
+  {
+    "id": "control-code-review",
+    "prompt": "Review the code in PR #57 for bugs.",
+    "expect": null,
+    "source": "Control: the description excludes a full code review."
+  }
+]

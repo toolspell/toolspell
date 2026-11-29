@@ -1,9 +1,8 @@
 # Adapted from T3 Code's bug report form (MIT).
 name: Bug report
 description: Report broken behavior, regressions, crashes, or reliability problems.
-title: "[Bug]: "
+type: Bug
 labels:
-  - bug
   - needs-triage
 body:
   - type: markdown

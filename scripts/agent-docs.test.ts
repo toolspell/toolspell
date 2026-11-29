@@ -1,32 +1,25 @@
 // Agent-facing files are read on every turn, so their size is a real cost.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { markdownFiles } from "./fix-agent-docs.ts";
+import { checkReceipts, readReceipts } from "./lib/receipts.ts";
+import { listedBytes, overlayFile, readOverlay, readSkills } from "./lib/skills.ts";
+
 const root = NodePath.dirname(import.meta.dirname);
 const MAX_AGENT_FILE_LINES = 300;
 
-const tracked = NodeChildProcess.execFileSync(
-  "git",
-  // -z keeps non-ASCII paths raw instead of quoted.
-  // Committed dependency sources follow their own upstream's rules.
-  ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "*.md", ":(exclude).repos"],
-  { cwd: root, encoding: "utf8" },
-)
-  .split("\0")
-  .filter((file) => file !== "" && NodeFS.existsSync(NodePath.join(root, file)));
+const tracked = markdownFiles();
 
 const read = (file: string) => NodeFS.readFileSync(NodePath.join(root, file), "utf8");
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
 // What loads in every session, in bytes (about 4 per token). CLAUDE.md only imports AGENTS.md.
+// A skill counts only the fields its listing shows; the body loads when the skill is used.
 const measureAlwaysLoaded = () => ({
   agentsMdBytes: bytes(read("AGENTS.md")),
-  skillDescriptionsBytes: tracked
-    .filter((file) => /^\.agents\/skills\/[^/]+\/SKILL\.md$/.test(file))
-    .map((file) => /^---\n([\s\S]*?)\n---/.exec(read(file))?.[1] ?? "")
-    .reduce((sum, frontmatter) => sum + bytes(frontmatter), 0),
+  ...Object.fromEntries(readSkills().map((skill) => [`skill:${skill.id}`, listedBytes(skill)])),
 });
 const BUDGET = "scripts/agent-context-budget.json";
 
@@ -49,8 +42,52 @@ describe("agent docs", () => {
     ).toEqual(JSON.parse(read(BUDGET)));
   });
 
+  // Codex cuts a description at 1,024 characters and the whole listing at about 8,000; Claude Code
+  // cuts name, description and when_to_use together at 1,536.
+  it("keeps the skill listing within what Claude Code and Codex show in full", () => {
+    const skills = readSkills();
+    const chars = (text = "") => [...text].length;
+    const cut = skills.filter(
+      ({ listed }) =>
+        chars(listed.description) > 1024 ||
+        chars(listed.name) + chars(listed.description) + chars(listed.when_to_use) > 1536,
+    );
+    expect(
+      cut.map(({ id }) => id),
+      "Shorten these skill descriptions",
+    ).toEqual([]);
+    const total = skills.reduce(
+      (sum, { listed }) => sum + chars(listed.name) + chars(listed.description),
+      0,
+    );
+    expect(total, "Codex drops skills from a listing over about 8,000 characters").toBeLessThan(
+      8000,
+    );
+  });
+
+  it("applies every skill description overlay", () => {
+    const stale = readSkills().filter((skill) => {
+      const overlay = readOverlay(skill.id);
+      return overlay !== undefined && overlay !== skill.listed.description;
+    });
+    expect(
+      stale.map((skill) => overlayFile(skill.id)),
+      "A skill update replaced these descriptions. Run `vp run fix:agent-docs`",
+    ).toEqual([]);
+  });
+
+  // Evals need paid models, so they run locally; this checks their committed receipts offline.
+  it("has a current skill routing eval receipt for every skill", () => {
+    const { errors, warnings } = checkReceipts(readSkills(), readReceipts());
+    for (const warning of warnings) console.warn(`Skill eval warning: ${warning}`);
+    expect(errors).toEqual([]);
+  });
+
   it("uses no em dashes in markdown", () => {
     const withDash = tracked.filter((file) => read(file).includes("—"));
-    expect(withDash, "Replace em dashes with a colon, comma or parentheses").toEqual([]);
+    expect(
+      withDash,
+      "Run `vp run fix:agent-docs`, then rewrite the em dashes it lists and check its changes",
+    ).toEqual([]);
   });
 });

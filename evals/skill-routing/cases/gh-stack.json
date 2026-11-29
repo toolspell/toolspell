@@ -1,0 +1,33 @@
+[
+  {
+    "id": "split-feature",
+    "prompt": "I finished a big feature on this branch: a schema change, an API layer and the UI. Split it into separate PRs that build on each other so they are easier to review.",
+    "expect": "gh-stack",
+    "source": "The skill's scope: splitting work into reviewable layers."
+  },
+  {
+    "id": "rebase-stack",
+    "prompt": "Rebase my stack onto the latest main and push every layer.",
+    "expect": "gh-stack",
+    "source": "The skill's scope: rebase and push of an existing stack."
+  },
+  {
+    "id": "dependent-prs",
+    "prompt": "My API pull request depends on the schema pull request below it. How do I keep both up to date when I change the schema?",
+    "expect": "gh-stack",
+    "source": "The skill's scope: dependent PRs, phrased without the word stack.",
+    "holdout": true
+  },
+  {
+    "id": "control-single-pr",
+    "prompt": "Commit my changes and open a pull request for this branch.",
+    "expect": null,
+    "source": "Control: one ordinary PR needs no stack."
+  },
+  {
+    "id": "control-new-branch",
+    "prompt": "Create a new branch called fix/login and switch to it.",
+    "expect": null,
+    "source": "Control: plain branch work."
+  }
+]

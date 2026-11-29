@@ -1,0 +1,27 @@
+[
+  {
+    "id": "reconnect-design",
+    "prompt": "The desktop client needs to reconnect when the server restarts. Before we design it, how did T3 Code solve this?",
+    "expect": "reference-t3code",
+    "source": "The skill's scope: connections and reconnects, naming T3 Code."
+  },
+  {
+    "id": "desktop-packaging",
+    "prompt": "How should we package and sign the Electron desktop app for macOS? Check for prior art before proposing anything.",
+    "expect": "reference-t3code",
+    "source": "The skill's scope: packaging and the Electron shell."
+  },
+  {
+    "id": "pairing-prior-art",
+    "prompt": "We want phones to pair with a server by scanning a code. Is there a proven approach we can learn from before building it?",
+    "expect": "reference-t3code",
+    "source": "The skill's scope: pairing and auth, without naming T3 Code.",
+    "holdout": true
+  },
+  {
+    "id": "control-typo",
+    "prompt": "Fix the typo in the README's first heading.",
+    "expect": null,
+    "source": "Control: a small edit needs no reference app."
+  }
+]

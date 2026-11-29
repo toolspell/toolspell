@@ -1,0 +1,94 @@
+# Reviews a PR when the maintainer comments "@claude review" on it, never on its own, and sets the
+# "Claude review" commit status on the reviewed head. Text after the phrase narrows the focus.
+#
+# Same gate and subscription as claude.yml, which skips these comments. Only the default branch is
+# checked out; Claude reads the PR through its diff, so no PR code lands in this privileged job.
+name: Claude review
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    name: Claude review
+    if: >-
+      github.actor == vars.CLAUDE_ALLOWED_ACTOR && github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '@claude review')
+    # Job level, so a comment that skips this job cannot cancel a running review.
+    concurrency:
+      group: claude-review-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Mark review pending
+        id: head
+        env:
+          PR: ${{ github.event.issue.number }}
+        # The action skips fork PRs, so they get no status at all.
+        run: |
+          read -r sha fork < <(gh pr view "$PR" --json headRefOid,isCrossRepository \
+            --jq '"\(.headRefOid) \(.isCrossRepository)"')
+          [ "$fork" = false ] || exit 0
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=pending \
+            -f context="Claude review" -f description="Claude is reviewing" -f target_url="$RUN_URL"
+
+      - name: Run Claude review
+        id: review
+        if: steps.head.outputs.sha
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.issue.number }}
+            The working directory is the default branch, not the PR. Judge the PR by its diff.
+
+            Review this PR's diff (`gh pr diff`) by the Code Review Rules in AGENTS.md, reading the
+            doc each rule names before judging a file. Report real defects only: bugs, broken rules,
+            and tests that docs/internals/testing.md asks for. Post each finding as an inline comment
+            with mcp__github_inline_comment__create_inline_comment and confirmed: true. Post no
+            summary comment. Set clean to true only when nothing you found should block the merge.
+
+            The maintainer's request, which may narrow the focus:
+            ${{ github.event.comment.body }}
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*)"
+            --json-schema '{"type":"object","properties":{"clean":{"type":"boolean"},"summary":{"type":"string","description":"One line, under 140 characters"}},"required":["clean","summary"]}'
+
+      - name: Set review status
+        if: always() && steps.head.outputs.sha
+        env:
+          SHA: ${{ steps.head.outputs.sha }}
+          RESULT: ${{ steps.review.outputs.structured_output }}
+          PR: ${{ github.event.issue.number }}
+        # gh pr diff read the live PR, so a push during the review leaves no verdict on either commit.
+        run: |
+          [ "$(gh pr view "$PR" --json headRefOid --jq .headRefOid)" = "$SHA" ] || exit 0
+          state=error
+          description="Claude review did not finish"
+          if [ -n "$RESULT" ]; then
+            description=$(jq -r '.summary' <<<"$RESULT" | cut -c1-140)
+            if [ "$(jq -r '.clean' <<<"$RESULT")" = true ]; then state=success; else state=failure; fi
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" \
+            -f context="Claude review" -f description="$description" -f target_url="$RUN_URL"
