@@ -147,6 +147,7 @@ const serverCommand = Command.make(
       );
       const readyFd = yield* Config.Int("TOOLSPELL_READY_FD").pipe(Config.option);
       const config = yield* configLayer(flags);
+      // oxlint-disable-next-line node/no-process-env -- Config can read env but not unset it
       yield* Effect.sync(() => LAUNCHER_ENV.forEach((name) => delete process.env[name]));
       const server = Layer.launch(
         Server.layer(FakeRunner.layer(), announceReady(readyFd)).pipe(Layer.provide(config)),

@@ -97,7 +97,7 @@ export default defineConfig({
       "pnpm-lock.yaml",
       ...GENERATED,
     ],
-    plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
+    plugins: ["eslint", "node", "oxc", "react", "unicorn", "typescript"],
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
       "./oxlint-plugin-toolspell/index.ts",
@@ -134,6 +134,7 @@ export default defineConfig({
       "eslint/no-new": "error",
       "eslint/no-unsafe-optional-chaining": "error",
       "eslint/no-unneeded-ternary": "error",
+      "node/no-process-env": "error",
       "eslint/no-shadow": "off",
       "eslint/no-await-in-loop": "off",
       "eslint/no-underscore-dangle": "off",
@@ -224,6 +225,21 @@ export default defineConfig({
         // Lint rules and dev scripts are plain Node programs, not Effect services.
         files: ["oxlint-plugin-toolspell/**", "scripts/**"],
         rules: { "toolspell/prefer-effect-fn": "off" },
+      },
+      {
+        // Build configs, dev and CI scripts, and the desktop entry points read their launch env
+        // directly. App code reads env through Effect Config.
+        files: [
+          "vite.config.ts",
+          "apps/web/vite.config.ts",
+          "apps/desktop/scripts/**",
+          "apps/desktop/src/main.ts",
+          "apps/desktop/src/backend.ts",
+          "scripts/**",
+          "evals/**",
+          ".github/scripts/**",
+        ],
+        rules: { "node/no-process-env": "off" },
       },
     ],
   },
