@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `vp run eval:skills [--skill <id>]... [--provider claude|codex]... [--samples <n>] [--personal]`,
+// `vp run eval:skills [--skill <id>... | --all] [--provider claude|codex] [--samples <n>] [--personal]`,
 // or `vp run eval:skills optimize <skill> [--variants <n>]`. See evals/skill-routing/README.md.
 // The eval shape and the sampling rule are adapted from T3 Code's evals (MIT).
 import * as NodeFS from "node:fs";
@@ -7,11 +7,19 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import {
+  checkReceipts,
+  readReceipts,
+  RECEIPTS,
+  staleSkills,
+  writeReceipts,
+} from "../../scripts/lib/receipts.ts";
 import { readSkills } from "../../scripts/lib/skills.ts";
 import { loadCases, type RoutingCase } from "./cases.ts";
 import { runClaude } from "./claude.ts";
 import { runCodex } from "./codex.ts";
 import { optimize } from "./optimize.ts";
+import { markdown, recordResults } from "./receipt.ts";
 import { skipWhenAllErrored, type ProviderId, type ProviderRun } from "./providers.ts";
 import { differences, formatResults, type Results } from "./report.ts";
 import { createRunDir, repoOverrides, type Variants } from "./workspace.ts";
@@ -23,6 +31,7 @@ const { values, positionals } = NodeUtil.parseArgs({
     provider: { type: "string", multiple: true },
     samples: { type: "string", default: "3" },
     personal: { type: "boolean", default: false },
+    all: { type: "boolean", default: false },
     variants: { type: "string", default: "4" },
   },
 });
@@ -122,14 +131,42 @@ if (command === "optimize") {
 } else if (command !== undefined) {
   fail(`Unknown command ${command}. Run without one to evaluate, or use optimize <skill>.`);
 } else {
-  const selected = values.skill ?? skills.map((skill) => skill.id);
+  const receipts = readReceipts();
+  const stale = staleSkills(skills, receipts).map((skill) => skill.id);
+  const everything = values.all || values.personal;
+  const selected = values.skill ?? (everything ? skills.map((skill) => skill.id) : stale);
+  if (selected.length === 0) {
+    log(
+      `Every skill's receipt in ${RECEIPTS} is current; nothing to run. Pass --all to run anyway.`,
+    );
+    process.exit(0);
+  }
+  const chosen = skills.filter((skill) => selected.includes(skill.id));
   const cases = selected.flatMap((id) => loadCases(id));
   const repo = await evaluate(cases, {});
   log(formatResults("Skill routing, repository instructions only:", cases, repo));
-  if (!anyRan(repo))
+  if (!anyRan(repo)) {
     fail(
       "No provider ran. At least one of Claude Code and Codex must run; see the warnings above.",
     );
+  }
+  const updated = recordResults(
+    receipts,
+    chosen,
+    cases,
+    repo,
+    new Date().toISOString().slice(0, 10),
+  );
+  writeReceipts(updated);
+  const { errors, warnings } = checkReceipts(chosen, updated);
+  log(
+    [
+      `Wrote ${RECEIPTS}. Commit it with the change, and add this to the PR description:`,
+      "",
+      markdown(updated, cases),
+      ...[...errors, ...warnings].map((line) => `WARNING ${line}`),
+    ].join("\n"),
+  );
   if (values.personal) {
     const personal = await evaluate(cases, { personal: true });
     log(formatResults("Skill routing, with your own instructions (local only):", cases, personal));

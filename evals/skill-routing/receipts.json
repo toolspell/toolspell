@@ -1,0 +1,120 @@
+{
+  "contribution-triage": {
+    "inputHash": "sha256:47d553cf9126560b0f740b8c6e48ea06d53fc4094430fa067e3125cfe38101f2",
+    "providers": {
+      "claude": {
+        "status": "ran",
+        "model": "opus",
+        "harness": "claude 2.1.332",
+        "date": "2026-11-29",
+        "cases": {
+          "triage-open-prs": "3/3",
+          "dry-run": "3/3",
+          "eligibility": "3/3",
+          "control-code-review": "3/3"
+        }
+      },
+      "codex": {
+        "status": "ran",
+        "model": "default",
+        "harness": "codex-cli 0.172.0",
+        "date": "2026-11-29",
+        "cases": {
+          "triage-open-prs": "3/3",
+          "dry-run": "3/3",
+          "eligibility": "3/3",
+          "control-code-review": "2/3"
+        }
+      }
+    }
+  },
+  "gh-stack": {
+    "inputHash": "sha256:ef90c5c12e2111308488d25f7b9da8b70809a7d850eefcb9c34a4cd2aad2ac6b",
+    "providers": {
+      "claude": {
+        "status": "ran",
+        "model": "opus",
+        "harness": "claude 2.1.332",
+        "date": "2026-11-29",
+        "cases": {
+          "split-feature": "3/3",
+          "rebase-stack": "3/3",
+          "dependent-prs": "3/3",
+          "control-single-pr": "3/3",
+          "control-new-branch": "3/3"
+        }
+      },
+      "codex": {
+        "status": "ran",
+        "model": "default",
+        "harness": "codex-cli 0.172.0",
+        "date": "2026-11-29",
+        "cases": {
+          "split-feature": "3/3",
+          "rebase-stack": "3/3",
+          "dependent-prs": "3/3",
+          "control-single-pr": "0/3",
+          "control-new-branch": "3/3"
+        }
+      }
+    }
+  },
+  "reference-t3code": {
+    "inputHash": "sha256:c8b14d91025e484f7f0d08e007bcb3400b8df9a2edbd06451d0aa5ec24479a9e",
+    "providers": {
+      "claude": {
+        "status": "ran",
+        "model": "opus",
+        "harness": "claude 2.1.332",
+        "date": "2026-11-29",
+        "cases": {
+          "reconnect-design": "3/3",
+          "desktop-packaging": "3/3",
+          "pairing-prior-art": "3/3",
+          "control-typo": "3/3"
+        }
+      },
+      "codex": {
+        "status": "ran",
+        "model": "default",
+        "harness": "codex-cli 0.172.0",
+        "date": "2026-11-29",
+        "cases": {
+          "reconnect-design": "3/3",
+          "desktop-packaging": "3/3",
+          "pairing-prior-art": "3/3",
+          "control-typo": "3/3"
+        }
+      }
+    }
+  },
+  "test-toolspell-app": {
+    "inputHash": "sha256:06ac9610777585ee4d3c012f54792905ba9f68b9c663f173e4c8a042924df903",
+    "providers": {
+      "claude": {
+        "status": "ran",
+        "model": "opus",
+        "harness": "claude 2.1.332",
+        "date": "2026-11-29",
+        "cases": {
+          "verify-ui": "3/3",
+          "pairing-recovery": "3/3",
+          "fixtures": "3/3",
+          "control-unit-test": "3/3"
+        }
+      },
+      "codex": {
+        "status": "ran",
+        "model": "default",
+        "harness": "codex-cli 0.172.0",
+        "date": "2026-11-29",
+        "cases": {
+          "verify-ui": "3/3",
+          "pairing-recovery": "3/3",
+          "fixtures": "3/3",
+          "control-unit-test": "1/3"
+        }
+      }
+    }
+  }
+}

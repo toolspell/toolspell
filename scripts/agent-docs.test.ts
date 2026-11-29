@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownFiles } from "./fix-agent-docs.ts";
+import { checkReceipts, readReceipts } from "./lib/receipts.ts";
 import { listedBytes, overlayFile, readOverlay, readSkills } from "./lib/skills.ts";
 
 const root = NodePath.dirname(import.meta.dirname);
@@ -73,6 +74,13 @@ describe("agent docs", () => {
       stale.map((skill) => overlayFile(skill.id)),
       "A skill update replaced these descriptions. Run `vp run fix:agent-docs`",
     ).toEqual([]);
+  });
+
+  // Evals need paid models, so they run locally; this checks their committed receipts offline.
+  it("has a current skill routing eval receipt for every skill", () => {
+    const { errors, warnings } = checkReceipts(readSkills(), readReceipts());
+    for (const warning of warnings) console.warn(`Skill eval warning: ${warning}`);
+    expect(errors).toEqual([]);
   });
 
   it("uses no em dashes in markdown", () => {
