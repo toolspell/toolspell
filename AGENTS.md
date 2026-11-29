@@ -162,6 +162,7 @@ screenshots.
 - Ask Codex for a second review (`@codex review`) only after a significant change since its last
   review: new behavior, a redesign of reviewed logic, or a new change to auth, stored formats, or
   the wire protocol. Not for fixes of review findings, rebases, docs, tests, or formatting.
+  Codex also reviews every push against a small limit, so collect review fixes into one push.
 
 ## Code Review Rules
 
