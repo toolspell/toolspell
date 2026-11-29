@@ -153,29 +153,34 @@ if (command === "optimize") {
   if (edited.length > 0) {
     fail(`${edited.map((skill) => skill.id).join(", ")} changed during the run; rerun the eval.`);
   }
-  const updated = recordResults(
-    receipts,
-    chosen,
-    cases,
-    repo,
-    new Date().toISOString().slice(0, 10),
-  );
-  writeReceipts(updated);
-  const { errors, warnings } = checkReceipts(chosen, updated);
-  log(
-    [
-      `Wrote ${RECEIPTS}. Commit it with the change, and add this to the PR description:`,
-      "",
-      markdown(updated, cases),
-      ...[...errors, ...warnings].map((line) => `WARNING ${line}`),
-    ].join("\n"),
-  );
-  // The receipt is written anyway, so a maintainer can waive a run no provider could make.
-  if (!anyRan(repo)) {
-    fail(
-      "No provider ran. At least one of Claude Code and Codex must run; see the warnings above. " +
-        `To accept the change anyway, set "waived" with the reason in ${RECEIPTS}.`,
+  if (values.personal) {
+    // A comparison only: the repository run here is the baseline, never a recorded result.
+    if (!anyRan(repo)) fail("No provider ran; see the warnings above.");
+  } else {
+    const updated = recordResults(
+      receipts,
+      chosen,
+      cases,
+      repo,
+      new Date().toISOString().slice(0, 10),
     );
+    writeReceipts(updated);
+    const { errors, warnings } = checkReceipts(chosen, updated);
+    log(
+      [
+        `Wrote ${RECEIPTS}. Commit it with the change, and add this to the PR description:`,
+        "",
+        markdown(updated, cases),
+        ...[...errors, ...warnings].map((line) => `WARNING ${line}`),
+      ].join("\n"),
+    );
+    // The receipt is written anyway, so a maintainer can waive a run no provider could make.
+    if (!anyRan(repo)) {
+      fail(
+        "No provider ran. At least one of Claude Code and Codex must run; see the warnings above. " +
+          `To accept the change anyway, set "waived" with the reason in ${RECEIPTS}.`,
+      );
+    }
   }
   if (values.personal) {
     const personal = await evaluate(cases, { personal: true });
