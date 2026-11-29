@@ -1,8 +1,8 @@
 # Reviews a PR when the maintainer comments "@claude review" on it, never on its own, and sets the
 # "Claude review" commit status on the reviewed head. Text after the phrase narrows the focus.
 #
-# Same gate and subscription as claude.yml, which skips these comments. The checkout is the default
-# branch; the PR head is fetched only as git data for Claude to read, never checked out or run.
+# Same gate and subscription as claude.yml, which skips these comments. Only the default branch is
+# checked out; Claude reads the PR through its diff, so no PR code lands in this privileged job.
 name: Claude review
 
 on:
@@ -38,14 +38,12 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Anonymous fetch, which works because the repository is public.
-      - name: Fetch PR head and mark review pending
+      - name: Mark review pending
         id: head
         env:
           PR: ${{ github.event.issue.number }}
         run: |
-          git fetch --no-tags --depth=1 origin "+refs/pull/$PR/head:refs/remotes/pr/head"
-          sha=$(git rev-parse pr/head)
+          sha=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state=pending \
             -f context="Claude review" -f description="Claude is reviewing" -f target_url="$RUN_URL"
@@ -59,8 +57,7 @@ jobs:
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.issue.number }}
-            The working directory is the default branch. The PR head is the git ref pr/head:
-            read its files with `git show pr/head:<path>`.
+            The working directory is the default branch, not the PR. Judge the PR by its diff.
 
             Review this PR's diff (`gh pr diff`) by the Code Review Rules in AGENTS.md, reading the
             doc each rule names before judging a file. Report real defects only: bugs, broken rules,
@@ -71,7 +68,7 @@ jobs:
             The maintainer's request, which may narrow the focus:
             ${{ github.event.comment.body }}
           claude_args: |
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git show:*)"
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*)"
             --json-schema '{"type":"object","properties":{"clean":{"type":"boolean"},"summary":{"type":"string","description":"One line, under 140 characters"}},"required":["clean","summary"]}'
 
       - name: Set review status
