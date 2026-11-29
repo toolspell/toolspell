@@ -24,7 +24,14 @@ const substitutionEnd = (command: string, start: number) => {
   }
   let depth = 0;
   for (let i = start + 1; i < command.length; i++) {
-    if (command[i] === "(") depth++;
+    if (command[i] === "\\") i++;
+    else if (command[i] === "'") {
+      const end = command.indexOf("'", i + 1);
+      if (end < 0) return command.length;
+      i = end;
+    } else if (command[i] === '"') {
+      for (i++; i < command.length && command[i] !== '"'; i++) if (command[i] === "\\") i++;
+    } else if (command[i] === "(") depth++;
     else if (command[i] === ")" && --depth === 0) return i;
   }
   return command.length;
@@ -54,6 +61,10 @@ export const parseShell = (command: string): ReadonlyArray<ReadonlyArray<string>
     } else if (char === '"') {
       let value = "";
       for (i++; i < command.length && command[i] !== '"'; i++) {
+        if (command[i] === "\\" && command[i + 1] === "\n") {
+          i++;
+          continue;
+        }
         if (command[i] === "\\" && i + 1 < command.length) i++;
         else if (command[i] === "`" || (command[i] === "$" && command[i + 1] === "(")) {
           const end = substitutionEnd(command, i);
@@ -196,7 +207,7 @@ export const checkCommand = (command: string): string | undefined => {
       if (typeof at === "string") return at;
       const reason = gitBypass(git, at);
       if (reason !== undefined) return reason;
-      if (n === 0) {
+      if (n === 0 && NodePath.basename(words[start] ?? "") === "git") {
         indexOnly = GIT_INDEX_ONLY.has(git[at] ?? "") && !git.slice(at + 1).some(isPatchMode);
       }
     }

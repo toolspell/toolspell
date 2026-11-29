@@ -39,6 +39,9 @@ describe("checkCommand", () => {
     "if git commit -n -m x; then echo ok; fi",
     "while git push --no-verify; do sleep 1; done",
     "! git commit -n -m x",
+    "env cat git rm .env",
+    'git "\\\n"commit -n -m x',
+    `echo "$(echo ")"; cat .env.local)"`,
   ])("blocks %s", (command) => {
     expect(checkCommand(command)).toBeDefined();
   });
@@ -64,6 +67,7 @@ describe("checkCommand", () => {
     `git commit -m "keep $HOME and (parens) literal"`,
     "echo .environment",
     "vp run check:changed",
+    `echo "$(echo 'unclosed)"`,
   ])("allows %s", (command) => {
     expect(checkCommand(command)).toBeUndefined();
   });
