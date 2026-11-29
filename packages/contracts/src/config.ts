@@ -45,6 +45,7 @@ const LAUNCH = {
 } satisfies Definitions;
 
 export const settings = toConfigs(SETTINGS);
+export const SETTING_NAMES: ReadonlyArray<string> = Object.keys(SETTINGS);
 export const launch = toConfigs(LAUNCH);
 
 /** For plain code outside Effect: an absent value reads as `undefined`. */
@@ -56,4 +57,29 @@ export const readEnv = <A>(config: Config.Config<A>) => {
   const result = Effect.runSync(Effect.result(config.parse(ConfigProvider.fromEnv())));
   if (Result.isSuccess(result)) return result.success;
   throw new Error(`Invalid environment: ${result.failure.message}`);
+};
+
+const SECRET_SEGMENTS = new Set([
+  "SECRET",
+  "SECRETS",
+  "TOKEN",
+  "TOKENS",
+  "PASSWORD",
+  "PASSWD",
+  "PASSPHRASE",
+  "CREDENTIAL",
+  "CREDENTIALS",
+  "APIKEY",
+  "KEY",
+]);
+
+// Names that point at a secret rather than hold one, such as TLS_KEY_FILE or AWS_ACCESS_KEY_ID.
+const REFERENCE_SUFFIXES = new Set(["FILE", "PATH", "DIR", "URL", "ID", "TTL", "FD"]);
+
+export const isSecretName = (name: string) => {
+  const segments = name.toUpperCase().split(/[_.-]/u);
+  return (
+    !REFERENCE_SUFFIXES.has(segments.at(-1) ?? "") &&
+    segments.some((segment) => SECRET_SEGMENTS.has(segment))
+  );
 };
