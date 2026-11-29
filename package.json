@@ -18,6 +18,7 @@
     "check:naming": "node scripts/check-naming.ts",
     "check:pinned": "node scripts/check-pinned.ts",
     "check:secrets": "node scripts/check-secrets.ts",
+    "eval:skills": "node --env-file-if-exists=.env evals/skill-routing/run.ts",
     "fix:agent-docs": "node scripts/fix-agent-docs.ts",
     "report:renders": "node scripts/render-metrics.ts run",
     "ready": "vp fmt --check && vp lint && vp run knip && vp run typecheck && vp run -r test",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { listedFields } from "./skills.ts";
+import { listedFields, setDescription } from "./skills.ts";
 
 describe("listedFields", () => {
   it.each([
@@ -26,5 +26,22 @@ describe("listedFields", () => {
     ],
   ] as const)("reads %s", (_case, text, fields) => {
     expect(listedFields(text)).toEqual(fields);
+  });
+});
+
+describe("setDescription", () => {
+  it.each([
+    ["a plain description", "---\nname: a\ndescription: Old.\n---\nbody", "Shorter."],
+    [
+      "a block description",
+      "---\ndescription: |\n  Old one.\n  Old two.\nmetadata:\n  x: y\nname: b\n---",
+      "Use: when asked.",
+    ],
+  ] as const)("replaces %s and keeps the rest", (_case, text, description) => {
+    const next = setDescription(text, description);
+    expect(listedFields(next).description).toBe(description);
+    expect(next.replace(/^description:.*$/m, "")).toBe(
+      text.replace(/^description:.*(\n {2}.*)*$/m, ""),
+    );
   });
 });

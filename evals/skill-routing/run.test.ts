@@ -1,0 +1,112 @@
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import { describe, expect, it } from "vite-plus/test";
+
+import { readSkills } from "../../scripts/lib/skills.ts";
+import { CASES_DIR, loadCases, parseCases } from "./cases.ts";
+import { claudeSample, codexSkillRead, verdict, type Sample } from "./grade.ts";
+import { parseVariants } from "./optimize.ts";
+
+const sample = (outcome: Sample["outcome"]): Sample => ({ outcome, detail: "" });
+
+describe("verdict", () => {
+  it.each([
+    ["two of three", ["pass", "pass", "fail"], true],
+    ["one of three", ["pass", "fail", "fail"], false],
+    ["half", ["pass", "fail"], false],
+    ["errored samples left out", ["pass", "error", "error"], true],
+    ["nothing graded", ["error", "error"], false],
+  ] as const)("judges %s", (_case, outcomes, ok) => {
+    expect(verdict(outcomes.map(sample)).ok).toBe(ok);
+  });
+});
+
+describe("codexSkillRead", () => {
+  const command = (text: string) => ({
+    type: "item.started",
+    item: { id: "item_1", type: "command_execution", command: text, status: "in_progress" },
+  });
+
+  it.each([
+    [
+      "a read of a SKILL.md",
+      command("sed -n '1,200p' .agents/skills/gh-stack/SKILL.md"),
+      "gh-stack",
+    ],
+    [
+      "an absolute path",
+      command("cat /x/repo/.agents/skills/test-toolspell-app/SKILL.md"),
+      "test-toolspell-app",
+    ],
+    ["a listing of the skills folder", command("ls .agents/skills"), undefined],
+    [
+      "the agent only naming the file",
+      {
+        type: "item.completed",
+        item: { type: "agent_message", text: ".agents/skills/gh-stack/SKILL.md" },
+      },
+      undefined,
+    ],
+    ["another event", { type: "turn.completed" }, undefined],
+  ])("reads %s", (_case, event, skill) => {
+    expect(codexSkillRead(event)).toBe(skill);
+  });
+});
+
+describe("claudeSample", () => {
+  it.each([
+    ["every grader passed", { error: null, graders: [{ passed: true }] }, "pass"],
+    [
+      "the turn cap is still graded",
+      { error: "Reached maximum number of turns (3)", graders: [{ passed: false }] },
+      "fail",
+    ],
+    ["an API error is not graded", { error: "exit 1: overloaded", graders: [] }, "error"],
+  ] as const)("scores a run where %s", (_case, run, outcome) => {
+    expect(claudeSample(run).outcome).toBe(outcome);
+  });
+});
+
+describe("parseVariants", () => {
+  it("keeps shorter strings without em dashes, shortest first", () => {
+    const reply =
+      'Here you go: ["Medium length one.", "Short.", "Has — a dash.", "x".repeat(99), 3]';
+    expect(
+      parseVariants(reply.replace('"x".repeat(99)', `"${"x".repeat(99)}"`), "y".repeat(40)),
+    ).toEqual(["Short.", "Medium length one."]);
+  });
+
+  it("returns nothing for a reply without an array", () => {
+    expect(parseVariants("I could not do that.", "anything")).toEqual([]);
+  });
+});
+
+describe("cases", () => {
+  it("covers every repository skill, with a control and a holdout", () => {
+    const skills = readSkills().map((skill) => skill.id);
+    const files = NodeFS.readdirSync(CASES_DIR).map((file) => NodePath.basename(file, ".json"));
+    expect(files.toSorted()).toEqual(skills);
+    for (const skill of skills) {
+      const cases = loadCases(skill);
+      expect(
+        cases.some((entry) => entry.expect === skill),
+        `${skill} needs a positive case`,
+      ).toBe(true);
+      expect(
+        cases.some((entry) => entry.expect === null),
+        `${skill} needs a control`,
+      ).toBe(true);
+      expect(
+        cases.some((entry) => entry.holdout),
+        `${skill} needs a holdout`,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects a case that expects an unknown shape", () => {
+    expect(() =>
+      parseCases("x", '[{"id": "Bad Id", "prompt": "p", "expect": null, "source": "s"}]'),
+    ).toThrow();
+  });
+});

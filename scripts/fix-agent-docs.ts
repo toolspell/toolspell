@@ -1,9 +1,12 @@
 // Replaces em dashes in markdown where a fixed rule reads right, and lists the rest for a rewrite.
 // Models that read em dashes start writing them, so third-party skills get the same treatment.
+// Also reapplies skill description overlays, which a third-party skill's update overwrites.
 // `vp run fix:agent-docs`; safe to rerun, for example after a skill update.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+
+import { readOverlay, readSkills, setDescription } from "./lib/skills.ts";
 
 const root = NodePath.dirname(import.meta.dirname);
 
@@ -29,6 +32,12 @@ export const fixEmDashes = (text: string): string =>
   RULES.reduce((fixed, [pattern, replacement]) => fixed.replace(pattern, replacement), text);
 
 if (import.meta.main) {
+  for (const skill of readSkills()) {
+    const overlay = readOverlay(skill.id);
+    if (overlay === undefined || skill.listed.description === overlay) continue;
+    const path = NodePath.join(root, skill.file);
+    NodeFS.writeFileSync(path, setDescription(NodeFS.readFileSync(path, "utf8"), overlay));
+  }
   const leftovers = markdownFiles().flatMap((file) => {
     const path = NodePath.join(root, file);
     const text = NodeFS.readFileSync(path, "utf8");

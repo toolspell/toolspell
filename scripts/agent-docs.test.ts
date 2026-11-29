@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownFiles } from "./fix-agent-docs.ts";
-import { listedBytes, readSkills } from "./lib/skills.ts";
+import { listedBytes, overlayFile, readOverlay, readSkills } from "./lib/skills.ts";
 
 const root = NodePath.dirname(import.meta.dirname);
 const MAX_AGENT_FILE_LINES = 300;
@@ -62,6 +62,17 @@ describe("agent docs", () => {
     expect(total, "Codex drops skills from a listing over about 8,000 characters").toBeLessThan(
       8000,
     );
+  });
+
+  it("applies every skill description overlay", () => {
+    const stale = readSkills().filter((skill) => {
+      const overlay = readOverlay(skill.id);
+      return overlay !== undefined && overlay !== skill.listed.description;
+    });
+    expect(
+      stale.map((skill) => overlayFile(skill.id)),
+      "A skill update replaced these descriptions. Run `vp run fix:agent-docs`",
+    ).toEqual([]);
   });
 
   it("uses no em dashes in markdown", () => {

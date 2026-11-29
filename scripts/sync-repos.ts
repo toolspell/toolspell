@@ -54,7 +54,7 @@ export const REPOS: ReadonlyArray<ReferenceRepo> = [
     // A reference for problems T3 Code already solved, not a template. See its reference-t3code skill.
     id: "t3code",
     repository: "https://github.com/pingdotgg/t3code.git",
-    commit: "1c3f0ee88fc75440e173704cf45eae4d15f2cf95",
+    commit: "be0e8a5f1658a9e40fa1ebdd41c8b413fa0492d1",
     // Only readable source: no nested references, dependency patches, vendored native code,
     // media, binaries or recorded fixtures.
     exclude: [

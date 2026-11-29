@@ -36,6 +36,9 @@
     "oxlint-plugin-toolspell": {
       "entry": ["index.ts", "rules/*.test.ts"],
     },
+    "evals": {
+      "entry": ["*/run.ts", "**/*.test.ts"],
+    },
     "scripts": {
       "entry": ["*.ts", "lib/*.test.ts"],
     },
