@@ -202,8 +202,9 @@ section of [AGENTS.md](../../AGENTS.md). All three point at the rules in `docs/i
 
 ## GitHub workflows
 
-`main` accepts only squash-merged PRs that are up to date and pass `Check`, `PR title` and
-`Agent context budget`. Bring a Dependabot PR up to date with a `@dependabot rebase` comment, not
+`main` accepts only squash-merged PRs that pass `Check`, `PR title` and `Agent context budget`. A
+PR need not be up to date with `main` to merge; update it when it conflicts or when `main` changed
+what it depends on. Update a Dependabot PR with a `@dependabot rebase` comment, not
 "Update branch": Dependabot stops rebasing a PR once someone else pushed to it. Every workflow that
 runs on PRs must also work for
 [stacked pull requests](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs):
