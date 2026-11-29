@@ -202,6 +202,18 @@ Review bots: Macroscope reads [`.macroscope/`](../../.macroscope), CodeRabbit re
 section of [AGENTS.md](../../AGENTS.md). All three point at the rules in `docs/internals` and
 `SECURITY.md`; change a rule and the bot file that repeats it together.
 
+Codex reviews each PR on its own when it opens and on new commits. `@codex review` asks again, and
+text after it steers that one review (`@codex review for the reconnect race`); other instructions,
+such as approving, are not supported. Codex never approves, so
+[`codex-review.yml`](../../.github/workflows/codex-review.yml) sets a `Codex review` commit status
+from its summary comment and its open threads. Resolving a thread starts no workflow, so rerun the
+workflow after resolving threads without a push. CodeRabbit approves once its findings are resolved.
+Claude reviews only when asked: a PR comment starting with `@claude review`, from the account in the
+repository variable `CLAUDE_ALLOWED_ACTOR`, runs
+[`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a `Claude review`
+status; text after the phrase narrows the focus. Fork PRs get no Claude review. A push during a
+review leaves no verdict, so ask again.
+
 ## GitHub workflows
 
 `main` accepts only squash-merged PRs that pass `Check`, `PR title` and `Agent context budget`. A

@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { CODEX_BOT, readReviewState, verdict } from "../.github/scripts/codex-review.cjs";
 import { readLabels } from "../.github/scripts/labels.cjs";
 import {
   CLOSING_LABEL,
@@ -358,5 +359,40 @@ describe("pr-title", () => {
     ['Revert "fix: crash on reconnect"', false],
   ])("%s passes: %s", (title, passes) => {
     expect(titleProblem(title) === undefined).toBe(passes);
+  });
+});
+
+describe("codex-review", () => {
+  const head = "2564207fd6487a18a11227301a96f963006f733d";
+  const summary = (review: object) =>
+    `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({
+      code_review: review,
+      security_review: { commit_sha: null, status: null },
+    })} -->\n<details>…</details>`;
+  const reviewed = { commit_sha: head, status: "completed", has_unresolved_findings: true };
+
+  it("runs only for the bot the script reads", () => {
+    const workflow = read(".github/workflows/codex-review.yml");
+    expect(workflow.match(/user\.login == '([^']+)'/g)).toEqual([
+      `user.login == '${CODEX_BOT}'`,
+      `user.login == '${CODEX_BOT}'`,
+    ]);
+  });
+
+  it.each([
+    ["a review of the head with all threads resolved", reviewed, 0, "success"],
+    ["open Codex threads", { ...reviewed, has_unresolved_findings: false }, 2, "failure"],
+    ["a review in progress", { ...reviewed, status: "in_progress" }, 0, "pending"],
+    ["a review of an older commit", { ...reviewed, commit_sha: "0".repeat(40) }, 0, "pending"],
+  ])("%s sets %s", (_, review, openThreads, state) => {
+    expect(verdict(readReviewState(summary(review)), head, openThreads).state).toBe(state);
+  });
+
+  it.each([
+    ["no metadata", "<!-- codex-pull-request-review-summary -->"],
+    ["broken JSON", "<!-- codex-review-state:v1 {nope} -->"],
+    ["no code review", '<!-- codex-review-state:v1 {"security_review":{}} -->'],
+  ])("fails on %s", (_, body) => {
+    expect(verdict(readReviewState(body), head, 0).state).toBe("failure");
   });
 });
