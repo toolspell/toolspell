@@ -131,10 +131,16 @@ const SHORT_ATTACHED: Record<string, string> = { commit: "Su", push: "" };
 const isNoVerify = (name: string) => name.length >= 9 && "--no-verify".startsWith(name);
 
 // These change the index or working tree without printing contents, so they may name env files.
-// Patch mode (`-p`, `--patch`) prints diffs, so it loses the exemption.
+// Patch mode prints diffs and --pathspec-from-file echoes lines it reads, so both lose the exemption.
 const GIT_INDEX_ONLY = new Set(["rm", "reset", "restore"]);
-const isPatchMode = (arg: string) =>
-  (arg.length >= 4 && "--patch".startsWith(arg)) || /^-[^-]*p/.test(arg);
+const readsContent = (arg: string) => {
+  const name = arg.split("=")[0]!;
+  return (
+    (name.length >= 4 && "--patch".startsWith(name)) ||
+    (name.length >= 4 && "--pathspec-from-file".startsWith(name)) ||
+    /^-[^-]*p/.test(arg)
+  );
+};
 
 /** Skips git's global options; returns the subcommand index, or why the options are refused. */
 const gitSubcommand = (args: ReadonlyArray<string>): number | string => {
@@ -208,7 +214,7 @@ export const checkCommand = (command: string): string | undefined => {
       const reason = gitBypass(git, at);
       if (reason !== undefined) return reason;
       if (n === 0 && NodePath.basename(words[start] ?? "") === "git") {
-        indexOnly = GIT_INDEX_ONLY.has(git[at] ?? "") && !git.slice(at + 1).some(isPatchMode);
+        indexOnly = GIT_INDEX_ONLY.has(git[at] ?? "") && !git.slice(at + 1).some(readsContent);
       }
     }
     const word = indexOnly ? undefined : words.find((w) => w.split(/[=:]/).some(isEnvFile));

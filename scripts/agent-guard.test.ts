@@ -40,6 +40,9 @@ describe("checkCommand", () => {
     "while git push --no-verify; do sleep 1; done",
     "! git commit -n -m x",
     "env cat git rm .env",
+    `echo "$(printf ')'; cat .env.local)"`,
+    "git restore --pathspec-from-file=.env.local",
+    "git rm --pathspec-from-file .env",
     'git "\\\n"commit -n -m x',
     `echo "$(echo ")"; cat .env.local)"`,
   ])("blocks %s", (command) => {
