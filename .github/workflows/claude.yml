@@ -1,4 +1,5 @@
-# Runs Claude Code when the maintainer mentions @claude in an issue, a PR, or a review.
+# Runs Claude Code when the maintainer mentions @claude in an issue, a PR, or a review. A PR
+# comment starting with "@claude review" goes to claude-review.yml instead.
 #
 # It runs on the maintainer's Claude subscription (secret CLAUDE_CODE_OAUTH_TOKEN, from
 # `claude setup-token`), so only the account named in the repository variable CLAUDE_ALLOWED_ACTOR
@@ -26,7 +27,8 @@ jobs:
     name: Claude
     if: >-
       github.actor == vars.CLAUDE_ALLOWED_ACTOR && (
-        (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') &&
+          !(github.event.issue.pull_request && startsWith(github.event.comment.body, '@claude review'))) ||
         (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
         (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
         (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))

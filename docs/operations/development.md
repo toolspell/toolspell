@@ -205,8 +205,12 @@ section of [AGENTS.md](../../AGENTS.md). All three point at the rules in `docs/i
 Codex reviews each PR on its own when it opens and on new commits. `@codex review` asks again, and
 text after it steers that one review (`@codex review for the reconnect race`); other instructions,
 such as approving, are not supported. Codex never approves, so
-[`codex-review.yml`](../../.github/workflows/codex-review.yml) turns its summary comment into a
-`Codex review` commit status. CodeRabbit approves once its findings are resolved.
+[`codex-review.yml`](../../.github/workflows/codex-review.yml) sets a `Codex review` commit status
+from its summary comment and its open threads. Resolving a thread starts no workflow, so rerun the
+workflow after resolving threads without a push. CodeRabbit approves once its
+findings are resolved. Claude reviews only when asked: a PR comment starting with `@claude review`
+runs [`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a
+`Claude review` status; text after the phrase narrows the focus.
 
 ## GitHub workflows
 
