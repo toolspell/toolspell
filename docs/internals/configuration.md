@@ -41,7 +41,10 @@ come from the dev runner.
   the dev runner's per-run `TOOLSPELL_DEV_WEB_SECRET`, a dev-only value the desktop app deletes
   from its environment before it starts the server.
 - Launchers pass on the environment they inherited, so a secret exported in the shell reaches
-  every process they start.
+  every process they start. The dev runner is the exception: it withholds secret-shaped variables
+  that no config declares from the dev servers, using the lint rule's name matching. It removes
+  only those names, not everything outside an allowlist, because tools rely on variables no list
+  would anticipate (`NODE_OPTIONS`, proxies, certificates, locale).
 - **Dev secrets** are a maintainer's keys for working on Toolspell, such as the eval's model
   access. They live in the gitignored `.env`, never in the repository.
   **User secrets** are what a person gives a running Toolspell to do its work. They belong to the

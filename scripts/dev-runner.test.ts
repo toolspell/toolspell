@@ -8,6 +8,7 @@ import {
   type DevPorts,
   type PortProbes,
   type WebPortBusy,
+  undeclaredSecrets,
 } from "./dev-runner.ts";
 
 describe("offsetFor", () => {
@@ -29,13 +30,50 @@ describe("offsetFor", () => {
       host: undefined,
       desktop: undefined,
       auditEnv: false,
+      keepSecretEnv: false,
     });
     assert.deepStrictEqual(
-      parseArgs(["dev:desktop", "--foreground", "--host", "h", "--background", "--audit-env"]),
-      { mode: "dev:desktop", homeDir: undefined, host: "h", desktop: "background", auditEnv: true },
+      parseArgs([
+        "dev:desktop",
+        "--foreground",
+        "--host",
+        "h",
+        "--background",
+        "--audit-env",
+        "--keep-secret-env",
+      ]),
+      {
+        mode: "dev:desktop",
+        homeDir: undefined,
+        host: "h",
+        desktop: "background",
+        auditEnv: true,
+        keepSecretEnv: true,
+      },
     );
     assert.throws(() => parseArgs(["dev", "--help"]));
     assert.throws(() => parseArgs(["dev", "--home-dir"]));
+  });
+});
+
+describe("undeclaredSecrets", () => {
+  it("names secret-shaped vars that no Toolspell config declares, and nothing else", () => {
+    const env = {
+      GITHUB_TOKEN: "x",
+      AWS_SECRET_ACCESS_KEY: "x",
+      ANTHROPIC_API_KEY: "x",
+      TOOLSPELL_DEV_WEB_SECRET: "x",
+      SSL_KEY_FILE: "/k",
+      SSH_AUTH_SOCK: "/s",
+      NODE_OPTIONS: "--x",
+      KEYCHAIN_PATH: "/k",
+      PATH: "/bin",
+    };
+    assert.deepStrictEqual(undeclaredSecrets(env), [
+      "ANTHROPIC_API_KEY",
+      "AWS_SECRET_ACCESS_KEY",
+      "GITHUB_TOKEN",
+    ]);
   });
 });
 
