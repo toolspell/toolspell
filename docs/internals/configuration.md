@@ -12,8 +12,9 @@ Toolspell's environment variables are defined once, in
 Each process reads its environment in one place: the server in
 [`bin.ts`](../../apps/server/src/bin.ts), desktop main in
 [`env.ts`](../../apps/desktop/src/env.ts), scripts in [`lib/env.ts`](../../scripts/lib/env.ts).
-`node/no-process-env` fails lint elsewhere, except in dev and CI scripts: they pass their
-environment on to tools, and worktree setup runs before any dependency is installed.
+`node/no-process-env` fails lint outside these modules and the root Vite config, except in dev and
+CI scripts: they pass their environment on to tools, and worktree setup runs before any dependency
+is installed.
 
 ## Precedence
 
@@ -21,7 +22,8 @@ A command-line flag beats the environment, which beats `.env`, which beats the d
 
 `.env` exists only for development. It is read from the checkout root, never the working
 directory, and a missing file is fine. Worktrees link the main checkout's `.env`, so a value set
-once reaches every worktree. An installed server, a packaged app, and the web Vite config read
+once reaches every worktree. The dev runner still sets the home, host and port itself, so a
+`TOOLSPELL_HOME` there only reaches a direct `node apps/server/src/bin.ts` run. An installed server, a packaged app, and the web Vite config read
 no `.env`: an installed build has no checkout, and Vite's values all come from the dev runner.
 
 ## Secrets
