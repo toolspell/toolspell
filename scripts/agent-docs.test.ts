@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownFiles } from "./fix-agent-docs.ts";
+import { listedBytes, readSkills } from "./lib/skills.ts";
 
 const root = NodePath.dirname(import.meta.dirname);
 const MAX_AGENT_FILE_LINES = 300;
@@ -14,12 +15,10 @@ const read = (file: string) => NodeFS.readFileSync(NodePath.join(root, file), "u
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
 // What loads in every session, in bytes (about 4 per token). CLAUDE.md only imports AGENTS.md.
+// A skill counts only the fields its listing shows; the body loads when the skill is used.
 const measureAlwaysLoaded = () => ({
   agentsMdBytes: bytes(read("AGENTS.md")),
-  skillDescriptionsBytes: tracked
-    .filter((file) => /^\.agents\/skills\/[^/]+\/SKILL\.md$/.test(file))
-    .map((file) => /^---\n([\s\S]*?)\n---/.exec(read(file))?.[1] ?? "")
-    .reduce((sum, frontmatter) => sum + bytes(frontmatter), 0),
+  ...Object.fromEntries(readSkills().map((skill) => [`skill:${skill.id}`, listedBytes(skill)])),
 });
 const BUDGET = "scripts/agent-context-budget.json";
 
@@ -40,6 +39,29 @@ describe("agent docs", () => {
       measureAlwaysLoaded(),
       `Update ${BUDGET} in the same commit; growth needs the maintainer's OK`,
     ).toEqual(JSON.parse(read(BUDGET)));
+  });
+
+  // Codex cuts a description at 1,024 characters and the whole listing at about 8,000; Claude Code
+  // cuts name, description and when_to_use together at 1,536.
+  it("keeps the skill listing within what Claude Code and Codex show in full", () => {
+    const skills = readSkills();
+    const chars = (text = "") => [...text].length;
+    const cut = skills.filter(
+      ({ listed }) =>
+        chars(listed.description) > 1024 ||
+        chars(listed.name) + chars(listed.description) + chars(listed.when_to_use) > 1536,
+    );
+    expect(
+      cut.map(({ id }) => id),
+      "Shorten these skill descriptions",
+    ).toEqual([]);
+    const total = skills.reduce(
+      (sum, { listed }) => sum + chars(listed.name) + chars(listed.description),
+      0,
+    );
+    expect(total, "Codex drops skills from a listing over about 8,000 characters").toBeLessThan(
+      8000,
+    );
   });
 
   it("uses no em dashes in markdown", () => {
