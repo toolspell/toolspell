@@ -7,6 +7,11 @@
 2. Run `vp i` from the repository root.
 3. Run `vp run dev` and open the `pairingUrl:` it prints.
 
+Recommended: the [GitHub CLI](https://cli.github.com/) with the
+[gh-stack](https://github.com/github/gh-stack) extension (`gh extension install github/gh-stack`).
+The `gh-stack` skill uses it to split work into [stacked PRs](#github-workflows), which needs
+write access to the repository.
+
 On Windows, clone with Git's long-path support enabled. The committed dependency sources under
 `.repos/` can otherwise make checkout fail with `Filename too long`:
 

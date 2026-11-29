@@ -1,21 +1,14 @@
 // Agent-facing files are read on every turn, so their size is a real cost.
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
+import { markdownFiles } from "./fix-agent-docs.ts";
+
 const root = NodePath.dirname(import.meta.dirname);
 const MAX_AGENT_FILE_LINES = 300;
 
-const tracked = NodeChildProcess.execFileSync(
-  "git",
-  // -z keeps non-ASCII paths raw instead of quoted.
-  // Committed dependency sources follow their own upstream's rules.
-  ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "*.md", ":(exclude).repos"],
-  { cwd: root, encoding: "utf8" },
-)
-  .split("\0")
-  .filter((file) => file !== "" && NodeFS.existsSync(NodePath.join(root, file)));
+const tracked = markdownFiles();
 
 const read = (file: string) => NodeFS.readFileSync(NodePath.join(root, file), "utf8");
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
@@ -51,6 +44,9 @@ describe("agent docs", () => {
 
   it("uses no em dashes in markdown", () => {
     const withDash = tracked.filter((file) => read(file).includes("—"));
-    expect(withDash, "Replace em dashes with a colon, comma or parentheses").toEqual([]);
+    expect(
+      withDash,
+      "Run `vp run fix:agent-docs`, then rewrite the em dashes it lists and check its changes",
+    ).toEqual([]);
   });
 });
