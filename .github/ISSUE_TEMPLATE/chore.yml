@@ -1,0 +1,40 @@
+name: Chore
+description: Propose maintenance that changes no behavior, such as tooling, CI, dependencies, or cleanup.
+type: Chore
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first and keep the request to one change. A chore changes no
+        behavior users see; a change in behavior is a bug report or feature request.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What costs time or breaks today, and how often.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change you suggest.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - apps/web
+        - apps/server
+        - apps/desktop
+        - packages/contracts or packages/client-runtime
+        - Build or CI
+        - Dependencies
+        - Not sure

@@ -1,0 +1,33 @@
+name: Docs
+description: Report documentation that is wrong, missing, or unclear.
+type: Docs
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first and keep the report to one page or topic.
+
+  - type: input
+    id: location
+    attributes:
+      label: Where
+      description: A link to the page or the file path, with the section if it is a long page.
+      placeholder: docs/user/getting-started.md, "Pair a browser"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is wrong, missing, or unclear, and what you were trying to do.
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested change
+      description: What the docs should say instead, if you know.
