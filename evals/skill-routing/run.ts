@@ -175,6 +175,9 @@ if (command === "optimize") {
       ].join("\n"),
     );
     // The receipt is written anyway, so a maintainer can waive a run no provider could make.
+    if (errors.length > 0 && anyRan(repo)) {
+      fail("The receipt check fails; see the warnings above. The agent-docs test will fail too.");
+    }
     if (!anyRan(repo)) {
       fail(
         "No provider ran. At least one of Claude Code and Codex must run; see the warnings above. " +
