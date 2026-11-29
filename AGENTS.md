@@ -12,31 +12,28 @@ reaches it the same way.
   that makes the correct behavior unsurprising.
 - Measure twice, cut once, and yagni. Fight scope creep. Honor the developer's intent in a minimal
   and realistic way.
-- Treat this file as good defaults, not hard rules. The developer's preferences override it.
-- You may be running inside a live Toolspell or T3 Code instance, controlled remotely. Be careful
-  with data, dev servers, and processes that may belong to the session you run in.
+- Treat this file as good defaults, not hard rules; the developer's preferences override it. If a
+  rule fights the task in front of you, say so loudly and get a human sign-off before breaking it.
 - Performance is a feature. Watch what crosses the socket, what re-renders, and what animates.
+- Security matters, but do not over-index on it for dev-only or maintainer-only features. Before a
+  security audit or triaging a report, read [SECURITY.md](SECURITY.md).
 - The name is one word: Toolspell in text people read, `toolspell` in commands, packages,
-  folders, and identifiers, never `TS`. The short form `tspell` only where
-  [Naming](docs/internals/naming.md) allows it, marked with `naming-allow: <reason>`;
-  `vp run check:naming` enforces it in the commit hook, `check:changed`, and CI.
+  folders, and identifiers, never `TS`. `vp run check:naming` enforces
+  [Naming](docs/internals/naming.md).
 
 ## Glossary
 
 - **you**: the agent reading this file. **we** and **maintainers**: the people building Toolspell.
 - **user**: the person using Toolspell. **client**: the web or desktop UI.
 - **environment**: one running Toolspell server and the machine, files, and state it owns.
-- **Toolspell home**: the base data directory; runtime state lives in its `userdata` directory.
 - **workspace** and **job**: the placeholder domain. A workspace owns jobs; a runner executes a job.
-- **command**: a request to change state. **event**: a fact the server decided and stored.
-- **decider**: the pure function that turns a command and current records into events and effects.
-- **projection**: a read model built from events, the records clients see.
-- **outbox**: side effects queued in the same transaction as the events that caused them.
-- **runner**: the adapter that executes a job against an outside system.
 
 The [glossary](docs/internals/glossary.md) has the full vocabulary.
 
 ## Four ways to hurt yourself
+
+You may be running inside a live Toolspell or T3 Code instance, controlled remotely. Be careful
+with data, dev servers, and processes that may belong to the session you run in.
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching
    a name, path, or worktree string. Your own agent process has this worktree's path in its argv,
@@ -77,33 +74,27 @@ Before calling work done, say which of these applied:
 
 ## Dev servers
 
+[Development](docs/operations/development.md) covers dev processes, ports, homes, and pairing.
+
 - `vp` wraps the toolchain (Vite, Vitest, Oxlint, Oxfmt, pnpm). `vp <command>` runs a built-in;
   `vp run <script>` runs a `package.json` script. `vp i` installs.
-- Worktree setup runs in the background from `t3.json`. While `.toolspell/setup-running` names a
-  live PID, wait for it and do not run `vp i`. It ends with `.toolspell/setup-done` or
-  `.toolspell/setup-failed` (with the error tail). With no marker at all, run `vp i` yourself.
-- `vp run dev` starts server and web; `dev:server`, `dev:web`, and `dev:desktop` start parts. State
-  always lives in the checkout's gitignored `.toolspell`, never in `~/.toolspell`; so does
-  `node apps/server/src/bin.ts` run from a checkout. `--home-dir` picks another directory;
-  `--host <host>` exposes Vite to other devices (the server stays on loopback behind Vite's proxy).
-- Start the desktop app as `vp run dev:desktop --background`. Always pass the flag: a terminal on
-  stdin (Codex runs commands in one) can otherwise look like a person launching it. In the
-  background it has no window on screen and no Dock icon, and it never takes focus from the
-  maintainer, who works on the same machine. Drive and screenshot it over CDP with the
-  [test-toolspell-app](.agents/skills/test-toolspell-app/SKILL.md) skill. Never pass `--foreground`
-  on your own; ask the maintainer first, and only when a visible window is needed or clearly
-  benefits the task.
-- Ports derive from the checkout path and stay stable across restarts. Read the real ones from the
-  `[dev-runner]` line, since occupied ports shift.
-- The server prints a `pairingUrl:` line with admin scopes at startup. Open the full URL once in an
-  unpaired browser. For a fresh link, run `node apps/server/src/bin.ts pair --admin` while the dev
-  server runs; it finds the server through its home and prints a link for its web origin.
+- Worktree setup runs in the background. While `.toolspell/setup-running` names a live PID, wait
+  for it and do not run `vp i`. It ends with `.toolspell/setup-done` or `.toolspell/setup-failed`
+  (with the error tail); with no marker at all, run `vp i` yourself.
+- `vp run dev` starts server and web. State lives in the checkout's gitignored `.toolspell`, never
+  in `~/.toolspell`; so does `node apps/server/src/bin.ts` run from a checkout. `--host <host>`
+  exposes Vite to other devices. Read the real ports from the `[dev-runner]` line. The server
+  prints a one-time admin `pairingUrl:` line: open the full URL once in an unpaired browser.
+  `node apps/server/src/bin.ts pair --admin` prints a fresh one.
+- Start the desktop app only as `vp run dev:desktop --background`: it runs with no window or Dock
+  icon, and you drive it over CDP with the
+  [test-toolspell-app](.agents/skills/test-toolspell-app/SKILL.md) skill. Never pass
+  `--foreground` without asking the maintainer, who works on the same screen.
+- Run dev servers and builds from your own shell, never detached (`nohup`, `setsid`, `tmux`,
+  `systemd-run`) unless the user asks; detached servers run for weeks and fill memory.
 - When you are done, stop what you started, by the PID or task you tracked (rule 1). `vp` does not
-  pass SIGTERM on, so signalling the `vp run dev` PID alone leaves Vite and the server running; the
-  dev runner signals its whole process group.
-- Run dev servers and builds from your own shell so they end with your session. Do not detach them
-  with `nohup`, `setsid`, `tmux`, or `systemd-run` unless the user asks. Detached servers run for
-  weeks and fill memory.
+  pass SIGTERM on, so signalling the `vp run dev` PID alone leaves Vite and the server running;
+  the dev runner signals its whole process group.
 - Need a second checkout? `git worktree add` it next to this one, not in `/tmp`. Remove it when done.
 
 ## Test data
@@ -128,8 +119,7 @@ screenshots.
   the repository root.
 - **Do not run repo-wide checks** (`vp run ready`, `vp run -r test`) unless asked. CI runs the
   full suites on every PR; `main` changes only through a squash-merged PR.
-- Before you write or review a test, read [Testing](docs/internals/testing.md). It is the one
-  home of the test rules; the short version:
+- Before you write or review a test, read [Testing](docs/internals/testing.md). The short version:
   - Test behavior that can break, at the lowest layer that fails on `main`. Extend an existing case
     or table before you add one. Backend behavior changes ship with focused tests.
   - A logic, data, state, or protocol bug gets a failing test first; a purely visual bug gets
@@ -139,10 +129,9 @@ screenshots.
   - Web browser tests render with `await using screen = await render(...)`. Lint enforces the
     mechanical rules (`toolspell/*` test rules).
 - Dependencies use exact versions (`1.2.3`, never `^` or `~`); shared ones live in the pnpm
-  catalog. `pnpm add` saves them exact, `vp run check:pinned` enforces it, and pnpm installs a
-  version only once it is a day old.
-- Never commit a secret. The commit hook and CI scan with gitleaks (`vp run check:secrets`, rules in
-  `.gitleaks.toml`); a deliberate fake secret carries `gitleaks:allow` on its line, with the reason.
+  catalog. pnpm installs a version only once it is a day old.
+- Never commit a secret. A deliberate fake secret carries `gitleaks:allow` on its line, with the
+  reason.
 - To enforce a rule mechanically, pick the guard by what it reads: a rule in
   `oxlint-plugin-toolspell` for a pattern inside one JS or TS file; a script or test for a check
   across several files, for files Oxlint does not read (Markdown, YAML, HTML, JSON), or for whether
@@ -183,28 +172,22 @@ Review each changed file against the doc that owns its rules, and read that doc 
 
 ## Documentation
 
-Most code changes do not need a documentation change. Agents can read the code.
+Most code changes need no doc change; agents can read the code.
 
-- `AGENTS.md` and the skill descriptions load in every session. Add a rule only if it changes
-  behavior often, and put details behind a link. Their size in bytes is budgeted in
-  `scripts/agent-context-budget.json`: a change updates it in the same commit, and growth needs the
-  maintainer's OK. A changed skill description or eval case needs a fresh
-  [skill eval](evals/README.md) receipt.
-
-- `docs/internals/` is for architectural decisions and their reasons, constraints that span
-  components, and implementation traps that are hard to discover from the source. Before adding a
-  paragraph, ask what a maintainer would get wrong without it. If reading the relevant code answers
-  the question, leave it out.
-- Do not document every feature, enumerate fields or methods, narrate control flow, maintain file
-  catalogs, or append PR summaries. Types, tests, and code already record the implementation.
-- A local reason the code can't show goes in a short nearby code comment. Use an internal doc when
-  the reasoning crosses boundaries. Link to the relevant source instead of copying it.
-- When a documented decision or constraint changes, rewrite or remove the affected text. Do not
-  append another account of the new behavior. A new page needs a distinct, durable reason to exist.
-- `docs/user/` helps users accomplish tasks, in the product's voice, without implementation
-  details. `docs/operations/` holds maintainer setup and debugging procedures.
-- No em dashes in markdown. Use a colon, comma, or parentheses. The agent-docs check enforces it,
-  and keeps `AGENTS.md` and skill files under 300 lines.
+- `AGENTS.md` and skill descriptions load in every session. Add a rule only if it changes behavior
+  often, and put details behind a link. Their bytes are budgeted in
+  `scripts/agent-context-budget.json`; growth needs the maintainer's OK. A changed skill
+  description or eval case needs a fresh [skill eval](evals/README.md) receipt.
+- `docs/internals/`: decisions and their reasons, cross-component constraints, traps the source
+  hides. Ask what a maintainer would get wrong without it; if the code answers that, leave it out.
+  A reason local to one spot goes in a code comment.
+- `docs/user/`: tasks, in the product's voice, without implementation details.
+  `docs/operations/`: maintainer setup and debugging.
+- Never document features, fields, control flow, file catalogs, or PR summaries; types, tests, and
+  code already record them. Link to source instead of copying it.
+- When a documented decision changes, rewrite or remove the old text instead of appending. A new
+  page needs a distinct, durable reason.
+- No em dashes in markdown. Use a colon, comma, or parentheses.
 
 ## Plans and work artifacts
 
@@ -242,8 +225,7 @@ Architecture and its constraints: [overview](docs/internals/overview.md).
 - `.reference-apps/<app>`: other products to learn from, gitignored. Before designing something
   another product has likely solved, use that app's `reference-<app>` skill, and fetch an app
   only when the task needs it. Read it there, never from another checkout of it on this machine,
-  which may be a fork or at another commit. Adopt an approach when it fits Toolspell's size, never
-  the app's feature scope or names, and credit adapted files.
+  which may be a fork or at another commit.
 
 ## Taste
 
@@ -251,30 +233,20 @@ Architecture and its constraints: [overview](docs/internals/overview.md).
 - Server features are services; transports stay thin. An RPC handler or HTTP route decodes input,
   calls one service method, and maps errors.
 - Client mutations go through runtime functions in `packages/client-runtime`. Views read atoms.
-- `apps/web/src/components/ui` exports own their look. Pick a `variant` or `size`; do not restyle
-  one with `className`. Layout classes belong on the parent. `shadcn/no-restyle` fails lint on
-  violations. See [Web UI](docs/internals/web-ui.md).
+- `apps/web/src/components/ui` exports own their look: pick a `variant` or `size`, put layout
+  classes on the parent (`shadcn/no-restyle`; [Web UI](docs/internals/web-ui.md)).
 - Reusable Effect functions use `Effect.fn("Service.operation")` with a stable span name, not a
-  function wrapping `Effect.gen`. Keep `Effect.gen` for inline programs and layer construction.
-  Use `Effect.fnUntraced` only when spans would be too frequent, and say why nearby.
+  function wrapping `Effect.gen` (`toolspell/prefer-effect-fn`).
 - Inferred types over annotations. `any` is the enemy.
 - Default to no comment. Write one only for a constraint, an external quirk, or an invariant the
-  code can't show, in one line where you can and four at most. Don't restate names or signatures,
-  narrate steps, record history, or explain the fix you just made; the PR carries that.
-  `toolspell/no-low-value-comments` enforces the length cap and the mechanical cases.
+  code can't show, in one line where you can and four at most. Don't restate names, narrate
+  steps, record history, or explain the fix you just made; the PR carries that
+  (`toolspell/no-low-value-comments`).
 - React effects are for synchronizing with something outside React. Derive in render and act in
-  handlers instead of syncing state. `toolspell/no-unreasoned-state-sync` reports every effect; one
-  that stays says why with
+  handlers instead of syncing state. One that stays says why with
   `// oxlint-disable-next-line toolspell/no-unreasoned-state-sync -- <why>`.
-- React Compiler memoizes `apps/web`. No `useMemo` or `useCallback`; no `try` with `finally` in
+- React Compiler memoizes `apps/web`: no `useMemo`, `useCallback`, or `try` with `finally` in
   components. The coverage test fails on any skipped function.
 - Users notice a dropped frame, a lying spinner, and a stale label. No continuously repainting
   animations or `transition-all`, and reduced motion holds
   ([Motion](docs/internals/web-ui.md#motion)).
-- If a rule here fights the task in front of you, say so loudly and get a human sign-off before
-  breaking it.
-
-## Tips
-
-- Security matters, but do not over-index on it for dev-only or maintainer-only features.
-- Before a security audit or triaging a report, read [SECURITY.md](SECURITY.md).
