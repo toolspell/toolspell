@@ -127,8 +127,10 @@ export const runClaude = async (options: ProviderRun): Promise<ProviderResult> =
     };
   }
   const parsed = JSON.parse(NodeFS.readFileSync(json, "utf8")) as EvalJson;
-  if (parsed.partial === true && parsed.partialReason === "auth_failed") {
-    return { status: "skipped", reason: "Claude Code could not authenticate." };
+  // A partial suite, such as one stopped by the cost ceiling, is no complete evaluation.
+  if (parsed.partial === true) {
+    const reason = parsed.partialReason ?? "unknown";
+    return { status: "skipped", reason: `claude plugin eval stopped early (${reason}).` };
   }
   const samples: Record<string, ReadonlyArray<Sample>> = {};
   for (const entry of parsed.cases ?? [])

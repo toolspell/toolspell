@@ -22,11 +22,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export const parseCases = (skill: string, json: string): ReadonlyArray<RoutingCase> => {
   const entries: unknown = JSON.parse(json);
   if (!Array.isArray(entries)) throw new Error(`cases/${skill}.json must hold an array.`);
+  const seen = new Set<string>();
   return entries.map((entry, index) => {
     const where = `cases/${skill}.json[${index}]`;
     if (!isRecord(entry)) throw new Error(`${where} must be an object.`);
     const { id, prompt, expect, source, holdout } = entry;
     if (typeof id !== "string" || !/^[a-z0-9-]+$/.test(id)) throw new Error(`${where}.id`);
+    if (seen.has(id)) throw new Error(`${where}.id repeats ${id}.`);
+    seen.add(id);
     if (typeof prompt !== "string" || prompt.trim() === "") throw new Error(`${where}.prompt`);
     if (expect !== null && typeof expect !== "string") throw new Error(`${where}.expect`);
     if (typeof source !== "string" || source === "") throw new Error(`${where}.source`);

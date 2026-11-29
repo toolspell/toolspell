@@ -41,7 +41,19 @@ const parseFrontMatter = (text: string): Readonly<Record<string, string>> => {
   return fields;
 };
 
-const unquote = (value: string) => value.trim().replace(/^(["'])(.*)\1$/, "$2");
+const unquote = (value: string) => {
+  const text = value.trim();
+  // setDescription writes double-quoted values as JSON strings, which YAML reads the same way.
+  if (/^".*"$/.test(text)) {
+    try {
+      return JSON.parse(text) as string;
+    } catch {
+      return text.slice(1, -1);
+    }
+  }
+  if (/^'.*'$/.test(text)) return text.slice(1, -1).replaceAll("''", "'");
+  return text;
+};
 
 export const listedFields = (text: string): Readonly<Record<string, string>> => {
   const fields = parseFrontMatter(text);
@@ -78,7 +90,7 @@ export const setDescription = (text: string, description: string): string => {
   const plain = /^[\w(][^#]*$/.test(description) && !description.includes(": ");
   const value = plain ? description : JSON.stringify(description);
   lines.splice(start, (end === -1 ? lines.length : end) - start, `description: ${value}`);
-  return text.replace(block, lines.join("\n"));
+  return text.replace(block, () => lines.join("\n"));
 };
 
 // A shorter description for a third-party skill lives here, since an update rewrites its SKILL.md.

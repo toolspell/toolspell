@@ -23,8 +23,10 @@ runs the graders' unit tests, and checks the receipts that local runs commit.
 A change to text an eval covers must ship with a fresh receipt. The eval writes it; the
 `agent-docs` test fails when a receipt is missing, belongs to older text, or shows a case that
 passed before and fails now. The receipt holds a content hash, not a commit, so squash merges and
-stack rebases keep it valid. When no run is possible, a maintainer can set `waived` with the reason
-in the receipt; the check then only warns.
+stack rebases keep it valid. When no provider can run, the eval still writes the receipt for the
+current text, with every provider skipped, and fails. A maintainer can then set `waived` with the
+reason in that receipt; the check only warns. A waiver covers that text only: the next change
+needs a new run.
 
 ## Rules for cases
 

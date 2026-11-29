@@ -9,6 +9,7 @@ import * as NodeUtil from "node:util";
 
 import {
   checkReceipts,
+  inputHash,
   readReceipts,
   RECEIPTS,
   staleSkills,
@@ -142,13 +143,15 @@ if (command === "optimize") {
     process.exit(0);
   }
   const chosen = skills.filter((skill) => selected.includes(skill.id));
+  const hashes = new Map(chosen.map((skill) => [skill.id, inputHash(skill)]));
   const cases = selected.flatMap((id) => loadCases(id));
   const repo = await evaluate(cases, {});
   log(formatResults("Skill routing, repository instructions only:", cases, repo));
-  if (!anyRan(repo)) {
-    fail(
-      "No provider ran. At least one of Claude Code and Codex must run; see the warnings above.",
-    );
+  const edited = readSkills().filter(
+    (skill) => hashes.has(skill.id) && inputHash(skill) !== hashes.get(skill.id),
+  );
+  if (edited.length > 0) {
+    fail(`${edited.map((skill) => skill.id).join(", ")} changed during the run; rerun the eval.`);
   }
   const updated = recordResults(
     receipts,
@@ -167,6 +170,13 @@ if (command === "optimize") {
       ...[...errors, ...warnings].map((line) => `WARNING ${line}`),
     ].join("\n"),
   );
+  // The receipt is written anyway, so a maintainer can waive a run no provider could make.
+  if (!anyRan(repo)) {
+    fail(
+      "No provider ran. At least one of Claude Code and Codex must run; see the warnings above. " +
+        `To accept the change anyway, set "waived" with the reason in ${RECEIPTS}.`,
+    );
+  }
   if (values.personal) {
     const personal = await evaluate(cases, { personal: true });
     log(formatResults("Skill routing, with your own instructions (local only):", cases, personal));

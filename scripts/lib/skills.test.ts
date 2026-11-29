@@ -32,6 +32,8 @@ describe("listedFields", () => {
 describe("setDescription", () => {
   it.each([
     ["a plain description", "---\nname: a\ndescription: Old.\n---\nbody", "Shorter."],
+    ["quotes", "---\nname: a\ndescription: Old.\n---", 'Use: inspect "stack".'],
+    ["replacement tokens", "---\nname: a\ndescription: Old.\n---", "Use $$ and $& as text."],
     [
       "a block description",
       "---\ndescription: |\n  Old one.\n  Old two.\nmetadata:\n  x: y\nname: b\n---",

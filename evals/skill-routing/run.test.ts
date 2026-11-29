@@ -124,6 +124,11 @@ describe("cases", () => {
     }
   });
 
+  it("rejects a repeated case id", () => {
+    const entry = '{"id": "a", "prompt": "p", "expect": null, "source": "s"}';
+    expect(() => parseCases("x", `[${entry}, ${entry}]`)).toThrow("repeats");
+  });
+
   it("rejects a case that expects an unknown shape", () => {
     expect(() =>
       parseCases("x", '[{"id": "Bad Id", "prompt": "p", "expect": null, "source": "s"}]'),
