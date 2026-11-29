@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - evals
   - oxlint-plugin-toolspell
   - scripts
 

@@ -7,6 +7,15 @@
 2. Run `vp i` from the repository root.
 3. Run `vp run dev` and open the `pairingUrl:` it prints.
 
+Recommended: the [GitHub CLI](https://cli.github.com/) with the
+[gh-stack](https://github.com/github/gh-stack) extension (`gh extension install github/gh-stack`).
+The `gh-stack` skill uses it to split work into [stacked PRs](#github-workflows), which needs
+write access to the repository.
+
+To change a skill's description, set up model access for the
+[skill routing eval](../../evals/skill-routing/README.md#model-access) in `.env`. Its receipt must
+be current before a PR merges.
+
 On Windows, clone with Git's long-path support enabled. The committed dependency sources under
 `.repos/` can otherwise make checkout fail with `Filename too long`:
 
@@ -195,8 +204,9 @@ section of [AGENTS.md](../../AGENTS.md). All three point at the rules in `docs/i
 
 ## GitHub workflows
 
-`main` accepts only squash-merged PRs that are up to date and pass `Check`, `PR title` and
-`Agent context budget`. Bring a Dependabot PR up to date with a `@dependabot rebase` comment, not
+`main` accepts only squash-merged PRs that pass `Check`, `PR title` and `Agent context budget`. A
+PR need not be up to date with `main` to merge; update it when it conflicts or when `main` changed
+what it depends on. Update a Dependabot PR with a `@dependabot rebase` comment, not
 "Update branch": Dependabot stops rebasing a PR once someone else pushed to it. Every workflow that
 runs on PRs must also work for
 [stacked pull requests](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs):
