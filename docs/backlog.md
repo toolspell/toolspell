@@ -105,8 +105,9 @@ where they move.
   Linux a stray `TOOLSPELL_BOOTSTRAP_FD` hits one of Node's own fds); no copy-on-write for the
   state directory on btrfs; warn when the pnpm store is on another filesystem; a bootstrap-fd read that treats a
   missing fd as "no token"; Cmd versus Ctrl helpers once the web app has shortcuts.
-- **Dependabot npm updates**: version updates need a `cooldown` of at least a day (pnpm's
-  `minimumReleaseAge`) and must keep exact versions; check how they handle the pnpm catalog first.
+- **First Dependabot npm PR**: before merging it, check that versions stay exact, that
+  `pnpm-workspace.yaml` and `pnpm-lock.yaml` change together, and that no transitive version is
+  younger than a day (`minimumReleaseAge`); if one is, narrow the groups or add an exclude.
 - **GitHub, once pushed**: the contribution workflows have their own checklist below. Once CI runs
   the full suites, `check:changed` can go back to tests beside changes plus T3 Code's map of
   cross-file guards (it runs every test of the affected packages while it is the only gate).
