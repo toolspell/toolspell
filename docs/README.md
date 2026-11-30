@@ -22,6 +22,7 @@ Follow the [documentation rules](../AGENTS.md#documentation) before adding one.
 - [Glossary](./internals/glossary.md)
 - [Effect services](./internals/effect-services.md)
 - [Environment auth](./internals/environment-auth.md)
+- [Configuration](./internals/configuration.md)
 - [Connection runtime](./internals/connection-runtime.md)
 - [Runners](./internals/runners.md)
 - [Web UI](./internals/web-ui.md)
