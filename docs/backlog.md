@@ -282,11 +282,6 @@ The settings, the PR title check and the labels are checked. Each workflow below
   close"; `gh workflow run pr-limits.yml` logs the sweep. Enforce it
   (`gh variable set PR_LIMITS_ENFORCE --body true`) only once outside PRs are open, and watch one
   real run.
-- **Issue labels** (#62): after the label rename merges, the sync run reports only the planned
-  renames and additions, and issues and PRs keep their renamed labels. On a test issue, Effort xs
-  adds `issue:quick-win` and Watch out `Yes` removes it; the stale comment comes with
-  `issue:triage:stale`, and the closed issue carries `issue:auto-closed`. A manual label sync on a
-  branch changes nothing.
 - **Templates**: the issue chooser shows the bug, feature, docs, and chore forms and the link
   to private vulnerability reporting, each form sets its issue type, and a new PR starts from the
   template.
