@@ -257,8 +257,9 @@ checks of every queued PR, so keep it rare.
 
 ### Labels
 
-[`.github/labels.json`](../../.github/labels.json) defines every label and what it means. To change
-one:
+[`.github/labels.json`](../../.github/labels.json) defines every label and what it means. Issue
+fields (Priority, Effort, Watch out, Value) are defined only in the organization settings, under
+Planning, Issue fields; `quick-win.cjs` reads Effort and Watch out by name. To change a label:
 
 1. Edit `.github/labels.json` in a PR. Rename with a `from` key naming the old label, never a
    delete plus an add: the sync then renames it, so it stays on existing issues and PRs. If the new

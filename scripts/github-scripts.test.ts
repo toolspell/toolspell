@@ -22,6 +22,8 @@ import {
   sumNumstat,
 } from "../.github/scripts/pr-size.cjs";
 import { titleProblem } from "../.github/scripts/pr-title.cjs";
+import { QUICK_WIN_LABEL, SNOOZED_LABEL, isQuickWin } from "../.github/scripts/quick-win.cjs";
+import { TRIAGE_LABEL, run as wakeSnoozed } from "../.github/scripts/snooze.cjs";
 import {
   LABELS,
   closesOnOpen,
@@ -89,6 +91,9 @@ describe("labels.json", () => {
       KEEP_OPEN_LABEL,
       REBASE_LABEL,
       ...SIZES.map((size) => size.label),
+      QUICK_WIN_LABEL,
+      SNOOZED_LABEL,
+      TRIAGE_LABEL,
       ...templates,
       ...stale,
       budget?.[1],
@@ -99,6 +104,7 @@ describe("labels.json", () => {
     expect(stale).toEqual([
       "issue:triage:accepted",
       "issue:triage:keep-open",
+      "issue:triage:snoozed",
       "issue:triage:stale",
       "issue:auto-closed",
     ]);
@@ -452,6 +458,91 @@ describe("pr-title", () => {
     ['Revert "fix: crash on reconnect"', false],
   ])("%s passes: %s", (title, passes) => {
     expect(titleProblem(title) === undefined).toBe(passes);
+  });
+});
+
+describe("quick-win", () => {
+  it.each([
+    { effort: "xs", watchOut: undefined, labels: [], quick: true },
+    { effort: "s", watchOut: "Nothing special", labels: [], quick: true },
+    { effort: "m", watchOut: undefined, labels: [], quick: false },
+    { effort: undefined, watchOut: undefined, labels: [], quick: false },
+    { effort: "xs", watchOut: "Yes", labels: [], quick: false },
+    { effort: "s", watchOut: undefined, labels: [SNOOZED_LABEL], quick: false },
+  ])(
+    "Effort $effort, Watch out $watchOut, $labels: $quick",
+    ({ effort, watchOut, labels, quick }) => {
+      const fields = {
+        ...(effort && { Effort: effort }),
+        ...(watchOut && { "Watch out": watchOut }),
+      };
+      expect(isQuickWin(new Set(labels), fields)).toBe(quick);
+    },
+  );
+});
+
+describe("snooze", () => {
+  const now = Date.parse("2026-12-31T12:00:00Z");
+  const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  const issue = (number: number, snoozes: ReadonlyArray<number>, effort?: string) => ({
+    number,
+    labels: { nodes: [{ name: SNOOZED_LABEL }] },
+    issueFieldValues: {
+      nodes: effort ? [{ name: effort, field: { name: "Effort" } }] : [],
+    },
+    timelineItems: {
+      nodes: [
+        { createdAt: daysAgo(40), label: { name: "issue:triage:needed" } },
+        ...snoozes.map((days) => ({ createdAt: daysAgo(days), label: { name: SNOOZED_LABEL } })),
+      ],
+    },
+  });
+
+  it("wakes issues snoozed 30 or more days ago, counting from the last snooze", async () => {
+    const pages = [
+      [issue(1, [30], "xs"), issue(2, [29])],
+      [issue(3, [60, 10]), issue(4, []), issue(5, [45])],
+    ];
+    const calls: Array<string> = [];
+    const github = {
+      graphql: async (_query: string, { cursor }: { cursor: string | null }) => {
+        const index = cursor === null ? 0 : Number(cursor);
+        return {
+          repository: {
+            issues: {
+              nodes: pages[index],
+              pageInfo: { hasNextPage: index + 1 < pages.length, endCursor: String(index + 1) },
+            },
+          },
+        };
+      },
+      rest: {
+        issues: {
+          removeLabel: async ({ issue_number, name }: { issue_number: number; name: string }) => {
+            calls.push(`#${issue_number} -${name}`);
+          },
+          addLabels: async ({
+            issue_number,
+            labels,
+          }: {
+            issue_number: number;
+            labels: string[];
+          }) => {
+            calls.push(`#${issue_number} +${labels.join(",")}`);
+          },
+        },
+      },
+    };
+    const core = { info: () => {}, warning: (message: string) => calls.push(message) };
+    await wakeSnoozed({ github, context, core, now });
+    expect(calls).toEqual([
+      `#1 -${SNOOZED_LABEL}`,
+      `#1 +${TRIAGE_LABEL}`,
+      `#1 +${QUICK_WIN_LABEL}`,
+      "#4: no snooze event found, left snoozed",
+      `#5 -${SNOOZED_LABEL}`,
+      `#5 +${TRIAGE_LABEL}`,
+    ]);
   });
 });
 

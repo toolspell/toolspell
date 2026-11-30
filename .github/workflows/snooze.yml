@@ -1,0 +1,34 @@
+# Once a day, sends issues snoozed 30 or more days ago back to triage. See
+# .github/scripts/snooze.cjs.
+name: Wake snoozed issues
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  wake:
+    name: Wake snoozed issues
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: snooze
+      cancel-in-progress: false
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Wake snoozed issues
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require("./.github/scripts/snooze.cjs").run({ github, context, core });

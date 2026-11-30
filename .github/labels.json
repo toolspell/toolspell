@@ -28,6 +28,11 @@
     "description": "A maintainer keeps this open. Blocks auto-close."
   },
   {
+    "name": "issue:triage:snoozed",
+    "color": "c5def5",
+    "description": "Not now, relevant later. Blocks auto-close. Goes back to triage after 30 days."
+  },
+  {
     "name": "issue:auto-closed",
     "color": "cfd3d7",
     "description": "Closed by the stale workflow after 14 days without activity."
@@ -36,6 +41,11 @@
     "name": "issue:plan:complete",
     "color": "0e8a16",
     "description": "The issue contains a complete plan for implementation."
+  },
+  {
+    "name": "issue:quick-win",
+    "color": "1a7f37",
+    "description": "Set by a workflow: Effort xs or s, Watch out not Yes, not snoozed."
   },
   {
     "name": "vouch:trusted",

@@ -245,6 +245,11 @@ where they move.
 - **shellcheck for local actionlint**: GitHub's runners have shellcheck, so CI's actionlint also
   checks `run:` scripts; `check:changed` does that only where shellcheck is installed. A pinned
   shellcheck in `scripts/lib/tools.ts` would close the gap.
+- **Which issues agents may work on**: an agent rule for `issue:triage:accepted`, such as working
+  only on accepted issues unless the maintainer names one. Decide before agents pick issues on
+  their own.
+- **How to use `pr:needs-update`**: who sets it, what the author does, and whether a workflow
+  clears it after a push. Decide at the first PR that needs it.
 - **Required approvals once a second maintainer exists**: the `main` ruleset requires 0 approvals,
   because every PR is opened under the only maintainer's account and GitHub does not let an author
   approve their own PR. With a second person with write access, require 1 approval. Decide
@@ -277,6 +282,11 @@ The settings, the PR title check and the labels are checked. Each workflow below
   close"; `gh workflow run pr-limits.yml` logs the sweep. Enforce it
   (`gh variable set PR_LIMITS_ENFORCE --body true`) only once outside PRs are open, and watch one
   real run.
+- **Issue labels** (#62): after the label rename merges, the sync run reports only the planned
+  renames and additions, and issues and PRs keep their renamed labels. On a test issue, Effort xs
+  adds `issue:quick-win` and Watch out `Yes` removes it; the stale comment comes with
+  `issue:triage:stale`, and the closed issue carries `issue:auto-closed`. A manual label sync on a
+  branch changes nothing.
 - **Templates**: the issue chooser shows the bug, feature, docs, and chore forms and the link
   to private vulnerability reporting, each form sets its issue type, and a new PR starts from the
   template.
