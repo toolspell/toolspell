@@ -82,6 +82,9 @@ restarts its server. The desktop app's dev profile and its `logs/server.log` liv
   process the mode starts, Electron included. It logs `[env-audit]` lines naming each env var a
   file or dependency reads, once each, never values. Effect's `ConfigProvider` copies the whole
   environment once, so `Config` reads show as `effect copied the environment`.
+- The dev servers do not get secret-shaped env vars that no Toolspell config declares, such as an
+  agent's or a cloud CLI's token. The runner names the ones it withheld, never their values.
+  `--keep-secret-env` passes them on, for a dev server that really needs one.
 
 ## Desktop in the background
 

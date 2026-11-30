@@ -8,6 +8,8 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { CONFIG_NAMES, isSecretName } from "@toolspell/contracts/config";
+
 import { devRunnerEnv } from "./lib/env.ts";
 import { vpCommand } from "./lib/vp.ts";
 
@@ -171,7 +173,7 @@ const runningServerPort = (homeDir: string) => {
   }
 };
 
-const USAGE = `Usage: dev-runner <${Object.keys(MODES).join("|")}> [--home-dir <dir>] [--host <host>] [--background|--foreground] [--audit-env]`;
+const USAGE = `Usage: dev-runner <${Object.keys(MODES).join("|")}> [--home-dir <dir>] [--host <host>] [--background|--foreground] [--audit-env] [--keep-secret-env]`;
 const VALUE_FLAGS = new Set(["--home-dir", "--host"]);
 const DESKTOP_FLAGS = new Set(["--background", "--foreground"]);
 
@@ -182,10 +184,15 @@ export const parseArgs = (argv: ReadonlyArray<string>) => {
   const flags = new Map<string, string>();
   let desktop: "background" | "foreground" | undefined;
   let auditEnv = false;
+  let keepSecretEnv = false;
   for (let index = 0; index < rest.length; index += 1) {
     const name = rest[index]!;
     if (name === "--audit-env") {
       auditEnv = true;
+      continue;
+    }
+    if (name === "--keep-secret-env") {
+      keepSecretEnv = true;
       continue;
     }
     if (DESKTOP_FLAGS.has(name)) {
@@ -203,8 +210,15 @@ export const parseArgs = (argv: ReadonlyArray<string>) => {
     host: flags.get("--host"),
     desktop,
     auditEnv,
+    keepSecretEnv,
   };
 };
+
+/** Secret-shaped names no Toolspell config declares, such as an agent's or a cloud CLI's token. */
+export const undeclaredSecrets = (env: NodeJS.ProcessEnv) =>
+  Object.keys(env)
+    .filter((name) => isSecretName(name) && !CONFIG_NAMES.has(name))
+    .sort();
 
 const main = async () => {
   const args = parseArgs(process.argv.slice(2));
@@ -268,6 +282,14 @@ const main = async () => {
   };
   // A bootstrap pipe from an outer launcher does not exist in the dev servers.
   delete env.TOOLSPELL_BOOTSTRAP_FD;
+  // The dev servers need none of them, and a dev server is code under change.
+  const withheld = args.keepSecretEnv ? [] : undeclaredSecrets(env);
+  for (const name of withheld) delete env[name];
+  if (withheld.length > 0) {
+    process.stdout.write(
+      `[dev-runner] not passing secret-shaped env vars to the dev servers: ${withheld.join(", ")} (--keep-secret-env passes them)\n`,
+    );
+  }
 
   process.stdout.write(
     `[dev-runner] mode=${args.mode} serverPort=${serverPort} webPort=${webPort}${isDesktop ? ` cdpPort=${cdpPort}` : ""} homeDir=${homeDir}\n`,

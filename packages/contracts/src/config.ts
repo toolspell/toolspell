@@ -55,6 +55,10 @@ export const settingsOnly = (provider: ConfigProvider.ConfigProvider) =>
     path.length === 1 && settingNames.has(String(path[0])) ? provider.load(path) : Effect.undefined,
   );
 export const launch = toConfigs(LAUNCH);
+export const CONFIG_NAMES: ReadonlySet<string> = new Set([
+  ...SETTING_NAMES,
+  ...Object.keys(LAUNCH),
+]);
 
 /** For plain code outside Effect: an absent value reads as `undefined`. */
 export const optional = <A>(config: Config.Config<A>) =>
