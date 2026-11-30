@@ -216,8 +216,8 @@ Codex replies that the limit is reached, stop waiting for its review. `@codex re
 and text after it steers that one review (`@codex review for the reconnect race`); other
 instructions, such as approving, are not supported. Codex never approves, so
 [`codex-review.yml`](../../.github/workflows/codex-review.yml) would set a `Codex review` commit
-status from its summary comment and its open threads. It is disabled for now (see the
-[backlog](../backlog.md)). CodeRabbit approves once its findings are resolved.
+status from its summary comment and its open threads. It is disabled for now. CodeRabbit approves
+once its findings are resolved.
 Claude reviews only when asked: a PR comment starting with `@claude review`, from the account in the
 repository variable `CLAUDE_ALLOWED_ACTOR`, runs
 [`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a `Claude review`

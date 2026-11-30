@@ -7,7 +7,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const OPEN_LIMIT = 3;
 const CONFLICT_IDLE_MS = 7 * 24 * HOUR_MS;
 const NOTICE_MS = 72 * HOUR_MS;
-// A first run meets the whole backlog. These keep one run from flooding watchers or GitHub's
+// A first run meets every open PR at once. These keep one run from flooding watchers or GitHub's
 // limit on how fast a token may comment.
 const MAX_REQUESTS_PER_RUN = 100;
 const MAX_CLOSES_PER_RUN = 50;

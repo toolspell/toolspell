@@ -48,7 +48,7 @@ reviving the job.
 - **Processes and environment.** Spawn through Effect's `ChildProcess`, which kills the whole tree,
   also on Windows. Do not pass Toolspell's own variables (such as `ELECTRON_RUN_AS_NODE`) to child
   processes. A desktop app launched from Finder or the Start menu has a minimal `PATH`, so a tool
-  found in development can be missing in the installed app (see the [backlog](../backlog.md)).
+  found in development can be missing in the installed app.
   Test a symlinked working directory, such as macOS `/tmp`.
 
 ## Several runners
