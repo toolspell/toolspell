@@ -4,7 +4,7 @@ name: Quick win
 
 on:
   issues:
-    types: [field_added, field_removed, labeled, unlabeled, reopened]
+    types: [field_added, field_removed, labeled, unlabeled, reopened, closed]
 
 permissions: {}
 

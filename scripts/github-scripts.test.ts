@@ -463,20 +463,21 @@ describe("pr-title", () => {
 
 describe("quick-win", () => {
   it.each([
-    { effort: "xs", watchOut: undefined, labels: [], quick: true },
-    { effort: "s", watchOut: "Nothing special", labels: [], quick: true },
-    { effort: "m", watchOut: undefined, labels: [], quick: false },
-    { effort: undefined, watchOut: undefined, labels: [], quick: false },
-    { effort: "xs", watchOut: "Yes", labels: [], quick: false },
-    { effort: "s", watchOut: undefined, labels: [SNOOZED_LABEL], quick: false },
+    { open: true, effort: "xs", watchOut: undefined, labels: [], quick: true },
+    { open: true, effort: "s", watchOut: "Nothing special", labels: [], quick: true },
+    { open: true, effort: "m", watchOut: undefined, labels: [], quick: false },
+    { open: true, effort: undefined, watchOut: undefined, labels: [], quick: false },
+    { open: true, effort: "xs", watchOut: "Yes", labels: [], quick: false },
+    { open: true, effort: "s", watchOut: undefined, labels: [SNOOZED_LABEL], quick: false },
+    { open: false, effort: "xs", watchOut: undefined, labels: [], quick: false },
   ])(
-    "Effort $effort, Watch out $watchOut, $labels: $quick",
-    ({ effort, watchOut, labels, quick }) => {
+    "open $open, Effort $effort, Watch out $watchOut, $labels: $quick",
+    ({ open, effort, watchOut, labels, quick }) => {
       const fields = {
         ...(effort && { Effort: effort }),
         ...(watchOut && { "Watch out": watchOut }),
       };
-      expect(isQuickWin(new Set(labels), fields)).toBe(quick);
+      expect(isQuickWin(open, new Set(labels), fields)).toBe(quick);
     },
   );
 });
@@ -486,6 +487,7 @@ describe("snooze", () => {
   const daysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
   const issue = (number: number, snoozes: ReadonlyArray<number>, effort?: string) => ({
     number,
+    state: "OPEN",
     labels: { nodes: [{ name: SNOOZED_LABEL }] },
     issueFieldValues: {
       nodes: effort ? [{ name: effort, field: { name: "Effort" } }] : [],

@@ -45,7 +45,7 @@
   {
     "name": "issue:quick-win",
     "color": "1a7f37",
-    "description": "Set by a workflow: Effort xs or s, Watch out not Yes, not snoozed."
+    "description": "Set by a workflow: open, Effort xs or s, Watch out not Yes, not snoozed."
   },
   {
     "name": "vouch:trusted",

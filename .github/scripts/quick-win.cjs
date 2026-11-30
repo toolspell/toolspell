@@ -8,6 +8,7 @@ const QUICK_EFFORTS = new Set(["xs", "s"]);
 // Spread into an issue query, as in ISSUE_QUERY.
 const ISSUE_FIELDS = `
   number
+  state
   labels(first: 100) { nodes { name } }
   issueFieldValues(first: 20) {
     nodes {
@@ -31,14 +32,17 @@ function fieldsOf(issue) {
 }
 
 // Watch out blocks only on "Yes": empty and "Nothing special" both qualify.
-function isQuickWin(labels, fields) {
+function isQuickWin(open, labels, fields) {
   return (
-    QUICK_EFFORTS.has(fields.Effort) && fields["Watch out"] !== "Yes" && !labels.has(SNOOZED_LABEL)
+    open &&
+    QUICK_EFFORTS.has(fields.Effort) &&
+    fields["Watch out"] !== "Yes" &&
+    !labels.has(SNOOZED_LABEL)
   );
 }
 
 async function syncQuickWin({ github, context, core, issue, labels }) {
-  const want = isQuickWin(labels, fieldsOf(issue));
+  const want = isQuickWin(issue.state === "OPEN", labels, fieldsOf(issue));
   if (want === labels.has(QUICK_WIN_LABEL)) return;
   const target = { ...context.repo, issue_number: issue.number };
   if (want) {
