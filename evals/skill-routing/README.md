@@ -1,9 +1,10 @@
 # Skill routing
 
 An agent sees only each skill's name and description (and Claude Code's `when_to_use`) before it
-decides to load one. This eval checks that decision for every skill in `.agents/skills`: each case
-is a prompt and the skill an agent should load, or none for a control. Claude models run in Claude
-Code, GPT models in Codex, each on the harness's latest model unless set otherwise.
+decides to load one. This eval checks that decision for every skill in `.agents/skills` an agent
+may load on its own: each case is a prompt and the skill an agent should load, or none for a
+control. Claude models run in Claude Code, GPT models in Codex, each on the harness's latest model
+unless set otherwise.
 
 ## Run
 
@@ -66,8 +67,9 @@ with `metadata.github-repo`) keeps its suggestion in `.agents/skill-overlays/<sk
 ## Add a case
 
 Add an entry to `cases/<skill>.json`: `id`, `prompt`, `expect` (the skill, or `null`), `source`,
-and `holdout: true` for a case `optimize` must not see. Every skill needs a positive case, a
-control and a holdout. Run `vp run eval:skills --skill <skill>` and commit the receipt.
+and `holdout: true` for a case `optimize` must not see. Every skill an agent may load on its own
+needs a positive case, a control and a holdout; a manual skill (`disable-model-invocation: true`)
+has no cases. Run `vp run eval:skills --skill <skill>` and commit the receipt.
 
 ## Cost
 

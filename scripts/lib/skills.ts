@@ -13,13 +13,14 @@ export interface Skill {
   readonly listed: Readonly<Record<string, string>>;
   /** Where a third-party skill came from; `gh skill update` rewrites it from there. */
   readonly upstream: string | undefined;
+  /** Only a person invokes it, so no agent routes to it and it has no routing eval. */
+  readonly manual: boolean;
 }
 
 const LISTED = ["name", "description", "when_to_use"] as const;
 
-/** Top-level keys of simple YAML front matter, with nested maps as `parent.child`. */
-const parseFrontMatter = (text: string): Readonly<Record<string, string>> => {
-  const block = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+/** Top-level keys of simple YAML, with nested maps as `parent.child`. */
+export const parseYamlFields = (block: string): Readonly<Record<string, string>> => {
   const fields: Record<string, string> = {};
   let key: string | undefined;
   let parent: string | undefined;
@@ -40,6 +41,9 @@ const parseFrontMatter = (text: string): Readonly<Record<string, string>> => {
   }
   return fields;
 };
+
+const parseFrontMatter = (text: string) =>
+  parseYamlFields(/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "");
 
 const unquote = (value: string) => {
   const text = value.trim();
@@ -68,14 +72,26 @@ export const readSkills = (): ReadonlyArray<Skill> =>
     .filter((file) => NodeFS.existsSync(NodePath.join(root, file)))
     .map((file) => {
       const text = NodeFS.readFileSync(NodePath.join(root, file), "utf8");
+      const fields = parseFrontMatter(text);
       return {
         id: NodePath.basename(NodePath.dirname(file)),
         file,
         listed: listedFields(text),
-        upstream: parseFrontMatter(text)["metadata.github-repo"],
+        upstream: fields["metadata.github-repo"],
+        manual: fields["disable-model-invocation"] === "true",
       };
     })
     .toSorted((a, b) => a.id.localeCompare(b.id));
+
+/** Why each id gets no routing eval: a manual skill, or no skill by that name. */
+export const unroutable = (ids: ReadonlyArray<string>, skills: ReadonlyArray<Skill>) =>
+  ids.flatMap((id) => {
+    const skill = skills.find((entry) => entry.id === id);
+    if (skill === undefined) return [`${id}: no such skill.`];
+    return skill.manual
+      ? [`${id} is manual: no agent routes to it, so it has no routing eval.`]
+      : [];
+  });
 
 export const listedBytes = (skill: Skill) =>
   Object.values(skill.listed).reduce((sum, value) => sum + Buffer.byteLength(value, "utf8"), 0);

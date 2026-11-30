@@ -8,6 +8,7 @@ const skill: Skill = {
   file: ".agents/skills/no-cases-skill/SKILL.md",
   listed: { name: "no-cases-skill", description: "Does things." },
   upstream: undefined,
+  manual: false,
 };
 const ran = (cases: Record<string, string>, before?: Record<string, string>) =>
   ({

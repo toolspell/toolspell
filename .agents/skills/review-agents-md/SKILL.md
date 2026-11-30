@@ -1,0 +1,50 @@
+---
+name: review-agents-md
+description: Audit AGENTS.md for bloat and lost rules.
+disable-model-invocation: true
+---
+
+# Review AGENTS.md
+
+A safety net the maintainer runs from time to time. It checks AGENTS.md against
+[Agent context](../../../docs/internals/agent-context.md). A small change or none is the expected
+result; there is no byte target.
+
+## Ground rules
+
+- Read-only until the maintainer says go. Keep drafts outside the worktree.
+- Project context only, as Agent context describes. Judge as if personal instructions did not
+  exist.
+- Every keep, cut, or move follows Agent context. A guard alone never justifies a cut.
+
+## Steps
+
+1. Read Agent context, AGENTS.md, `scripts/agent-context-budget.json`, and
+   `git log -p -- AGENTS.md` since the last audit (ask the maintainer if unclear). Lines added
+   since then come first, but the whole file is in scope.
+2. Before judging a line, check:
+   - why it was added (`git log -S'<phrase>' -- AGENTS.md`);
+   - whether a guard covers it, where that guard runs, and what its message says (read the rule
+     or script, not its name);
+   - whether the linked doc or skill really covers it;
+   - how T3 Code's AGENTS.md treats that kind of rule (the reference-t3code skill).
+3. Classify each candidate: keep, shorten, move (name the home), or cut. A move or cut names, with
+   file and line, where the rule survives and what takes an agent there when it needs it.
+4. Degradation pass: for every cut, what an agent now does wrong, what catches it, and when.
+   Restore what nothing catches in time.
+5. Draft the complete file outside the worktree. Measure bytes and lines per section.
+6. Check the draft against the review standard below and correct it.
+7. Report and stop: a table per section (bytes before and after, action, why it is safe), the
+   degradations found, and a link to the full draft. Each change is a proposal as Agent context
+   describes.
+8. Only on the maintainer's go: apply on a branch from `main`, update the budget file in the same
+   commit, and run `vp run check:changed`. Open a PR only if asked.
+
+## Review standard
+
+- Treat every "covered by" claim as unproven until a file and line show it.
+- Rank degradations by what an agent would get wrong, how often, and how late it is caught.
+- Flag invented policy: every criterion traces to AGENTS.md, repo practice, or a maintainer
+  statement.
+- Flag overreach: changes beyond what the audit needs.
+- Say so when the approach itself is wrong, and stop instead of polishing it.

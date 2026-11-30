@@ -103,8 +103,10 @@ describe("parseVariants", () => {
 });
 
 describe("cases", () => {
-  it("covers every repository skill, with a control and a holdout", () => {
-    const skills = readSkills().map((skill) => skill.id);
+  it("covers every skill an agent may load, with a control and a holdout", () => {
+    const skills = readSkills()
+      .filter((skill) => !skill.manual)
+      .map((skill) => skill.id);
     const files = NodeFS.readdirSync(CASES_DIR).map((file) => NodePath.basename(file, ".json"));
     expect(files.toSorted()).toEqual(skills);
     for (const skill of skills) {
