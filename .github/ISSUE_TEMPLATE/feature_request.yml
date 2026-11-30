@@ -1,6 +1,7 @@
 name: Feature request
 description: Propose an improvement or new capability. Wait for a maintainer to agree before you open a PR.
 type: Feature
+title: "feat(<scope>): <summary>"
 labels:
   - issue:triage:needed
 body:
@@ -46,3 +47,38 @@ body:
         - Build or CI
         - Docs
         - Not sure
+
+  - type: dropdown
+    id: effort
+    attributes:
+      label: Size
+      description: How large the work looks to you. Triage sets the Effort field from it.
+      options:
+        - Not sure
+        - "xs: a few lines"
+        - "s: under a day"
+        - "m: a few days"
+        - "l: about a week"
+        - "xl: several weeks"
+        - "xxl: needs splitting"
+
+  - type: dropdown
+    id: value
+    attributes:
+      label: Value
+      description: Where the main value of doing this lands.
+      options:
+        - Not sure
+        - User experience
+        - Product
+        - Technical quality
+        - Security
+        - Human processes
+        - Agent processes
+        - Cost & speed
+
+  - type: textarea
+    id: watch-out
+    attributes:
+      label: Watch out
+      description: Anything specific to be especially careful about. Leave empty if nothing.

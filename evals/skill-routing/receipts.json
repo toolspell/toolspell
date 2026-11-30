@@ -34,6 +34,28 @@
       }
     }
   },
+  "file-issue": {
+    "inputHash": "sha256:558dd26a382ba66ef32fca54bcae60c76d3f916ac7fc5e4f9c1bb0be402c6259",
+    "providers": {
+      "claude": {
+        "status": "ran",
+        "model": "opus",
+        "harness": "claude 2.1.332",
+        "date": "2026-11-30",
+        "cases": {
+          "file-bug": "3/3",
+          "defer-to-issue": "2/3",
+          "track-idea": "2/3",
+          "control-comment": "3/3",
+          "control-read": "3/3"
+        }
+      },
+      "codex": {
+        "status": "skipped",
+        "reason": "Set TOOLSPELL_EVAL_CODEX_PROXY_URL and TOOLSPELL_EVAL_CODEX_PROXY_KEY, or TOOLSPELL_EVAL_CODEX_API_KEY, in .env."
+      }
+    }
+  },
   "gh-stack": {
     "inputHash": "sha256:4c682303a1272868f03709ce14115a6988cd1040df06c402132267fc88f091a8",
     "providers": {

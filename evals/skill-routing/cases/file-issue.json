@@ -1,0 +1,33 @@
+[
+  {
+    "id": "file-bug",
+    "prompt": "The job list flickers every time the WebSocket reconnects. Open an issue for it so we do not forget.",
+    "expect": "file-issue",
+    "source": "#44 and #46: issues opened without a conventional commit scope, renamed by hand."
+  },
+  {
+    "id": "defer-to-issue",
+    "prompt": "That review finding is out of scope for this PR. File it as a GitHub issue instead.",
+    "expect": "file-issue",
+    "source": "The skill's scope: deferring work into a new issue."
+  },
+  {
+    "id": "track-idea",
+    "prompt": "Write up the idea about pausing off-screen spinners as a feature request on GitHub.",
+    "expect": "file-issue",
+    "source": "The skill's scope: a feature request phrased without the word issue.",
+    "holdout": true
+  },
+  {
+    "id": "control-comment",
+    "prompt": "Reply on issue 42 that the fix landed in main.",
+    "expect": null,
+    "source": "Control: commenting on an existing issue is not filing one."
+  },
+  {
+    "id": "control-read",
+    "prompt": "What does issue 62 ask for? Summarize it.",
+    "expect": null,
+    "source": "Control: reading an issue."
+  }
+]
