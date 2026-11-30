@@ -5,9 +5,12 @@ import * as NodeURL from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
+import { launch, optional, readEnv, settings } from "@toolspell/contracts/config";
 import { DEV_WEB_PROOF_PATH } from "@toolspell/contracts/desktop";
 import react from "@vitejs/plugin-react";
+import * as Config from "effect/Config";
 import * as Hash from "effect/Hash";
+import * as Redacted from "effect/Redacted";
 import { defineConfig, mergeConfig, type Plugin } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
@@ -22,7 +25,16 @@ const { projects: _rootTestProjects, ...baseTestConfig } = rootTestConfig ?? {};
 // Dev is single-origin: the browser only talks to Vite, which proxies these to the
 // server. Never bake a server URL into the bundle; remote browsers would break.
 const PROXIED_PREFIXES = ["/api", "/ws", "/health"];
-const serverPort = process.env.TOOLSPELL_PORT ?? "3883";
+
+const env = readEnv(
+  Config.all({
+    serverPort: settings.TOOLSPELL_PORT.pipe(Config.withDefault(3883)),
+    webPort: Config.Port("PORT").pipe(Config.withDefault(5733)),
+    webHost: optional(launch.TOOLSPELL_WEB_HOST),
+    devWebSecret: optional(launch.TOOLSPELL_DEV_WEB_SECRET),
+    renderReportDir: optional(launch.TOOLSPELL_RENDER_REPORT_DIR),
+  }),
+);
 
 const unitTestProject = {
   extends: true,
@@ -59,6 +71,8 @@ const browserTestProject = {
       "cn",
       "lucide-react",
       "effect/Cause",
+      "effect/Config",
+      "effect/ConfigProvider",
       "effect/Context",
       "effect/Effect",
       "effect/encoding/Hex",
@@ -67,6 +81,7 @@ const browserTestProject = {
       "effect/persistence/KeyValueStore",
       "effect/Predicate",
       "effect/Record",
+      "effect/Result",
       "effect/Schedule",
       "effect/Schema",
       "effect/SchemaGetter",
@@ -124,8 +139,9 @@ const renderScenariosProject = {
       commands: {
         ...browserTestProject.test.browser.commands,
         writeRenderReport: async (_context, scenario: string, json: string) => {
-          const directory = process.env.TOOLSPELL_RENDER_REPORT_DIR;
-          if (directory) await NodeFSP.writeFile(`${directory}/${scenario}.json`, json);
+          const directory = env.renderReportDir;
+          if (directory !== undefined)
+            await NodeFSP.writeFile(`${directory}/${scenario}.json`, json);
         },
       },
     },
@@ -139,13 +155,13 @@ function devProofPlugin(): Plugin {
     name: "toolspell:dev-proof",
     apply: "serve",
     configureServer(server) {
-      const secret = process.env.TOOLSPELL_DEV_WEB_SECRET;
-      if (!secret) return;
+      const secret = env.devWebSecret;
+      if (secret === undefined) return;
       server.middlewares.use(DEV_WEB_PROOF_PATH, (request, response) => {
         const query = new URL(request.url ?? "/", "http://vite").searchParams;
         response.setHeader("cache-control", "no-store");
         response.end(
-          NodeCrypto.createHmac("sha256", secret)
+          NodeCrypto.createHmac("sha256", Redacted.value(secret))
             .update(query.get("challenge") ?? "")
             .digest("base64url"),
         );
@@ -192,15 +208,15 @@ const appConfig = mergeConfig(
       alias: { "~": new URL("./src", import.meta.url).pathname },
     },
     server: {
-      port: Number(process.env.PORT ?? 5733),
+      port: env.webPort,
       strictPort: true,
       // The dev runner sets the host: --host for other devices, 127.0.0.1 for the desktop window.
       // The server stays on loopback.
-      ...(process.env.TOOLSPELL_WEB_HOST ? { host: process.env.TOOLSPELL_WEB_HOST } : {}),
+      ...(env.webHost === undefined ? {} : { host: env.webHost }),
       proxy: Object.fromEntries(
         PROXIED_PREFIXES.map((prefix) => [
           prefix,
-          { target: `http://127.0.0.1:${serverPort}`, ws: prefix === "/ws" },
+          { target: `http://127.0.0.1:${env.serverPort}`, ws: prefix === "/ws" },
         ]),
       ),
     },

@@ -8,6 +8,7 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { devRunnerEnv } from "./lib/env.ts";
 import { vpCommand } from "./lib/vp.ts";
 
 const BASE_SERVER_PORT = 24100;
@@ -26,16 +27,12 @@ type Mode = keyof typeof MODES;
 
 const checkout = NodePath.dirname(import.meta.dirname);
 
-export const offsetFor = (env: NodeJS.ProcessEnv, checkoutPath: string): number => {
-  const explicit = env.TOOLSPELL_PORT_OFFSET?.trim();
-  if (explicit) {
-    const offset = Number(explicit);
-    if (!Number.isInteger(offset) || offset < 0) {
-      throw new Error(`TOOLSPELL_PORT_OFFSET must be a non-negative integer, got ${explicit}.`);
-    }
-    return offset;
-  }
-  const seed = env.TOOLSPELL_DEV_INSTANCE?.trim() || checkoutPath;
+export const offsetFor = (
+  env: { readonly portOffset?: number | undefined; readonly devInstance?: string | undefined },
+  checkoutPath: string,
+): number => {
+  if (env.portOffset !== undefined) return env.portOffset;
+  const seed = env.devInstance ?? checkoutPath;
   const hash = NodeCrypto.createHash("sha256").update(seed).digest().readUInt32BE(0);
   return (hash % MAX_OFFSET) + 1;
 };
@@ -216,7 +213,7 @@ const main = async () => {
   const running = args.mode === "dev:web" ? runningServerPort(homeDir) : undefined;
   const ports = await resolvePorts(
     args.mode,
-    offsetFor(process.env, checkout),
+    offsetFor(devRunnerEnv(), checkout),
     (port) => isPortFree(port),
     running,
   );
@@ -242,6 +239,8 @@ const main = async () => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     TOOLSPELL_HOME: homeDir,
+    // Browsers only talk to Vite, so the server stays on loopback whatever the shell sets.
+    TOOLSPELL_HOST: "127.0.0.1",
     TOOLSPELL_PORT: String(serverPort),
     TOOLSPELL_WEB_URL: `http://${webHost && webHost !== "0.0.0.0" ? webHost : "localhost"}:${webPort}`,
     PORT: String(webPort),

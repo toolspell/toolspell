@@ -7,6 +7,10 @@
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
+  "dependencies": {
+    "@toolspell/contracts": "workspace:*",
+    "effect": "catalog:"
+  },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",

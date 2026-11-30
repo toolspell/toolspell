@@ -1,7 +1,7 @@
 import { defineConfig } from "vite-plus";
 
-// Electron loads CommonJS main and preload scripts. Workspace packages are bundled
-// in; electron and Node built-ins stay external.
+// Electron loads CommonJS main and preload scripts. Workspace packages and Effect are
+// bundled in, so the app needs no node_modules; electron and Node built-ins stay external.
 const electronBundle = (entry: string, clean: boolean) => ({
   entry: [entry],
   format: "cjs" as const,
@@ -11,7 +11,7 @@ const electronBundle = (entry: string, clean: boolean) => ({
   dts: false,
   sourcemap: true,
   clean,
-  deps: { neverBundle: ["electron"], alwaysBundle: [/^@toolspell\//] },
+  deps: { neverBundle: ["electron"], alwaysBundle: [/^@toolspell\//, /^effect(\/|$)/] },
 });
 
 export default defineConfig({

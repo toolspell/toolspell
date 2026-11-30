@@ -1,0 +1,59 @@
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+const HttpUrl = Schema.URL.check(
+  Schema.makeFilter(
+    (url) =>
+      url.protocol === "http:" || url.protocol === "https:" || "Expected an http or https URL",
+  ),
+);
+
+type Definitions = Record<string, (name: string) => Config.Config<unknown>>;
+
+const toConfigs = <D extends Definitions>(definitions: D) =>
+  Object.fromEntries(Object.entries(definitions).map(([name, define]) => [name, define(name)])) as {
+    readonly [Name in keyof D]: ReturnType<D[Name]>;
+  };
+
+/** What a person may set. `.env.example` lists exactly these. */
+const SETTINGS = {
+  TOOLSPELL_HOME: Config.String,
+  TOOLSPELL_HOST: Config.String,
+  TOOLSPELL_PORT: Config.Port,
+  TOOLSPELL_WEB_URL: (name: string) => Config.schema(HttpUrl, name),
+  TOOLSPELL_PORT_OFFSET: (name: string) =>
+    Config.schema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), name),
+  TOOLSPELL_DEV_INSTANCE: Config.String,
+  TOOLSPELL_TOOLS_DIR: Config.String,
+} satisfies Definitions;
+
+/** What a launcher sets for the one process it starts. Nobody sets these by hand. */
+const LAUNCH = {
+  TOOLSPELL_BOOTSTRAP_FD: Config.Int,
+  TOOLSPELL_READY_FD: Config.Int,
+  TOOLSPELL_EXIT_WITH_STDIN: Config.Boolean,
+  TOOLSPELL_DESKTOP_EXIT_WITH_STDIN: Config.Boolean,
+  TOOLSPELL_DESKTOP_MODE: Config.String,
+  TOOLSPELL_DESKTOP_CDP_PORT: Config.Port,
+  TOOLSPELL_DEV_WEB_SECRET: Config.Redacted,
+  TOOLSPELL_WEB_HOST: Config.String,
+  TOOLSPELL_RENDER_REPORT_DIR: Config.String,
+} satisfies Definitions;
+
+export const settings = toConfigs(SETTINGS);
+export const launch = toConfigs(LAUNCH);
+
+/** For plain code outside Effect: an absent value reads as `undefined`. */
+export const optional = <A>(config: Config.Config<A>) =>
+  config.pipe(Config.option, Config.map(Option.getOrUndefined));
+
+/** Reads env once, outside Effect. A bad value throws one readable error. */
+export const readEnv = <A>(config: Config.Config<A>) => {
+  const result = Effect.runSync(Effect.result(config.parse(ConfigProvider.fromEnv())));
+  if (Result.isSuccess(result)) return result.success;
+  throw new Error(`Invalid environment: ${result.failure.message}`);
+};
