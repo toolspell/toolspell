@@ -42,6 +42,7 @@ const LAUNCH = {
   TOOLSPELL_DEV_WEB_SECRET: Config.Redacted,
   TOOLSPELL_WEB_HOST: Config.String,
   TOOLSPELL_RENDER_REPORT_DIR: Config.String,
+  TOOLSPELL_CACHED_TESTS: Config.String,
 } satisfies Definitions;
 
 export const settings = toConfigs(SETTINGS);

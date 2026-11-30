@@ -1,5 +1,5 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
-import { isSecretName } from "@toolspell/contracts/config";
+import { isSecretName } from "@toolspell/shared/config";
 import * as Option from "effect/Option";
 
 import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";

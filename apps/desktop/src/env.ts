@@ -1,4 +1,4 @@
-import { launch, optional, readEnv, settings } from "@toolspell/contracts/config";
+import { launch, optional, readEnv, settings } from "@toolspell/shared/config";
 import { app } from "electron";
 import * as Config from "effect/Config";
 import * as NodeFS from "node:fs";

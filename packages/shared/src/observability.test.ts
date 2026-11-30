@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import * as TraceFile from "./TraceFile.ts";
+import { makeLocalFileTracer } from "./observability.ts";
 
-describe("trace file", () => {
+describe("local file tracer", () => {
   it.effect("rotates by size, keeps every file within the limit, and drops the oldest", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -17,10 +17,10 @@ describe("trace file", () => {
 
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const tracer = yield* TraceFile.make({
+          const tracer = yield* makeLocalFileTracer({
             filePath,
             maxBytes,
-            backups: 2,
+            maxFiles: 2,
             batchWindow: "1 hour",
           });
           yield* Effect.forEach(

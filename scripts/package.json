@@ -8,12 +8,13 @@
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@toolspell/contracts": "workspace:*",
+    "@toolspell/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
+    "typescript-legacy": "npm:typescript@6.0.3",
     "vite-plus": "catalog:"
   }
 }

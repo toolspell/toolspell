@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeTty from "node:tty";
 import * as NodeURL from "node:url";
 
-import { launch as launchConfig, optional, readEnv } from "@toolspell/contracts/config";
+import { launch as launchConfig, optional, readEnv } from "@toolspell/shared/config";
 
 import { LAUNCH_MODE_ENV, resolveLaunchMode } from "../src/launchMode.ts";
 

@@ -2,7 +2,7 @@ import * as NodeStream from "node:stream";
 
 import { assert, describe, it } from "@effect/vitest";
 
-import { checkReadySignal, devWebProof, readFirstLine } from "./readiness.ts";
+import { checkReadySignal, readFirstLine } from "./readiness.ts";
 
 describe("readFirstLine", () => {
   it("joins a line split across chunks and ignores what follows it", async () => {
@@ -31,14 +31,5 @@ describe("checkReadySignal", () => {
     { line: "ready", ok: false },
   ])("accepts $line: $ok", ({ line, ok }) => {
     assert.strictEqual(checkReadySignal(line, expected).ok, ok);
-  });
-});
-
-describe("devWebProof", () => {
-  it("depends on both the secret and the challenge, so an old answer cannot be replayed", () => {
-    const proof = devWebProof("secret", "challenge");
-    assert.strictEqual(devWebProof("secret", "challenge"), proof);
-    assert.notStrictEqual(devWebProof("other", "challenge"), proof);
-    assert.notStrictEqual(devWebProof("secret", "other"), proof);
   });
 });

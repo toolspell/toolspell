@@ -8,7 +8,7 @@ import {
   formatSecretToken,
   SECRET_TOKEN_BYTES,
   type SecretTokenType,
-} from "@toolspell/contracts/secretToken";
+} from "@toolspell/shared/secretToken";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";

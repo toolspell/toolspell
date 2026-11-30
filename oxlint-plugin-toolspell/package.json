@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@oxlint/plugins": "catalog:",
-    "@toolspell/contracts": "workspace:*",
+    "@toolspell/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

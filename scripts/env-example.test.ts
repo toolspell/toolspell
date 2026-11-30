@@ -1,7 +1,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { isSecretName, SETTING_NAMES } from "@toolspell/contracts/config";
+import { isSecretName, SETTING_NAMES } from "@toolspell/shared/config";
 import { expect, it } from "vite-plus/test";
 
 const entries = NodeFS.readFileSync(
@@ -15,10 +15,10 @@ const entries = NodeFS.readFileSync(
     return { name: line.slice(0, separator).trim(), value: line.slice(separator + 1).trim() };
   });
 
-it(".env.example lists exactly the settings in @toolspell/contracts/config", () => {
+it(".env.example lists exactly the settings in @toolspell/shared/config", () => {
   expect(
     entries.map((entry) => entry.name).sort(),
-    "Add or remove the setting in both .env.example and @toolspell/contracts/config.",
+    "Add or remove the setting in both .env.example and @toolspell/shared/config.",
   ).toEqual([...SETTING_NAMES].sort());
 });
 

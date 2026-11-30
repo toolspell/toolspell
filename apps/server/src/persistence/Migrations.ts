@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-// Append new migrations; never edit one that has shipped. The key order is the run order.
+// Until the first release, edit `0001_initial` in place; after it, append new migrations and never
+// edit a shipped one. The key order is the run order.
 export const migrations = {
   "0001_initial": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;

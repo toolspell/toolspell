@@ -1,12 +1,12 @@
 // @effect-diagnostics nodeBuiltinImport:off - the lock is a native SQLite handle held for the server's lifetime.
 // Adapted from T3 Code's apps/server/src/serverOwnership.ts (MIT).
 import { SERVER_EXIT_CODE_HOME_IN_USE } from "@toolspell/contracts/desktop";
+import { homeLockPath, isSqliteBusy } from "@toolspell/shared/runtimeState";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { ServerConfig } from "../config.ts";
@@ -30,36 +30,9 @@ class HomeLockError extends Schema.TaggedError<HomeLockError>()("HomeLockError",
   }
 }
 
-const SQLITE_BUSY = 5;
-
-const isBusy = (cause: unknown) =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "errcode" in cause &&
-  cause.errcode === SQLITE_BUSY;
-
-const lockFile = (stateDir: string) => NodePath.join(stateDir, "server.lock.sqlite");
-
-// How long taking the lock waits for a passing reader such as `isHeld`. A server that holds the
-// lock never lets go, so a second server still fails, just this much later.
+// How long taking the lock waits for a passing reader such as `isHomeLockHeld`. A server that holds
+// the lock never lets go, so a second server still fails, just this much later.
 const BUSY_WAIT_MS = 1000;
-
-/**
- * Whether a server holds this home's lock. The read-only open never creates the file, and its read
- * lock lasts one statement; a server starting in that moment waits it out (`BUSY_WAIT_MS`).
- */
-export const isHeld = (stateDir: string) => {
-  let db: NodeSqlite.DatabaseSync | undefined;
-  try {
-    db = new NodeSqlite.DatabaseSync(lockFile(stateDir), { readOnly: true });
-    db.exec("SELECT 1 FROM sqlite_schema");
-    return false;
-  } catch (cause) {
-    return isBusy(cause);
-  } finally {
-    db?.close();
-  }
-};
 
 /**
  * One server per home. Two would both run the outbox and start every job twice. The lock is an
@@ -71,7 +44,7 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig;
     if (config.databasePath === ":memory:") return;
-    const lockPath = lockFile(config.stateDir);
+    const lockPath = homeLockPath(config.stateDir);
     yield* Effect.acquireRelease(
       Effect.try({
         try: () => {
@@ -86,7 +59,7 @@ export const layer = Layer.effectDiscard(
           }
         },
         catch: (cause) =>
-          isBusy(cause)
+          isSqliteBusy(cause)
             ? new HomeInUseError({ stateDir: config.stateDir })
             : new HomeLockError({ lockPath, cause }),
       }),

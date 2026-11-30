@@ -5,6 +5,11 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeStream from "node:stream";
 
 import { DEV_WEB_PROOF_PATH } from "@toolspell/contracts/desktop";
+import * as DevWebProof from "@toolspell/shared/devWebProof";
+import * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 const MAX_SIGNAL_BYTES = 4_096;
 const POLL_MS = 100;
@@ -48,9 +53,7 @@ export const checkReadySignal = (line: string, expectedOrigin: string): ReadySig
   return { ok: true, origin };
 };
 
-/** Mirrored by the proof plugin in apps/web/vite.config.ts. */
-export const devWebProof = (secret: string, challenge: string) =>
-  NodeCrypto.createHmac("sha256", secret).update(challenge).digest("base64url");
+const macLayer = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -61,10 +64,11 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export const waitForDevWeb = async (origin: string, secret: string, timeoutMs: number) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const challenge = NodeCrypto.randomBytes(16).toString("base64url");
+    const challenge = NodeCrypto.randomBytes(16).toString("hex");
     let answer: string;
     try {
-      const response = await fetch(`${origin}${DEV_WEB_PROOF_PATH}?challenge=${challenge}`, {
+      const query = `${DevWebProof.DEV_WEB_CHALLENGE_PARAM}=${challenge}`;
+      const response = await fetch(`${origin}${DEV_WEB_PROOF_PATH}?${query}`, {
         redirect: "error",
         signal: AbortSignal.timeout(1_000),
       });
@@ -74,7 +78,10 @@ export const waitForDevWeb = async (origin: string, secret: string, timeoutMs: n
       await sleep(POLL_MS);
       continue;
     }
-    return answer === devWebProof(secret, challenge) ? ("ready" as const) : ("foreign" as const);
+    const valid = await Effect.runPromise(
+      DevWebProof.isValid(secret, challenge, answer).pipe(Effect.provide(macLayer)),
+    );
+    return valid ? ("ready" as const) : ("foreign" as const);
   }
   return "timeout" as const;
 };
