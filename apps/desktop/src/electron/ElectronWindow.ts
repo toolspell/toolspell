@@ -28,7 +28,12 @@ export class ElectronWindowCreateError extends Schema.TaggedError<ElectronWindow
 class ElectronWindowOperationError extends Schema.TaggedError<ElectronWindowOperationError>()(
   "ElectronWindowOperationError",
   {
-    operation: Schema.Literals(["list-windows", "inspect-window", "destroy-window"]),
+    operation: Schema.Literals([
+      "list-windows",
+      "inspect-window",
+      "destroy-window",
+      "list-displays",
+    ]),
     windowId: Schema.NullOr(Schema.Number),
     cause: Schema.Defect(),
   },
@@ -51,6 +56,11 @@ export class ElectronWindow extends Context.Service<
     /** Forgets `window` if it is still the main one. */
     readonly clearMain: (window: Electron.BrowserWindow) => Effect.Effect<void>;
     readonly destroyAll: Effect.Effect<void>;
+    /** The bounds of every connected display. */
+    readonly displays: Effect.Effect<
+      ReadonlyArray<Electron.Rectangle>,
+      ElectronWindowOperationError
+    >;
   }
 >()("@toolspell/desktop/electron/ElectronWindow") {}
 
@@ -110,6 +120,11 @@ const make = Effect.gen(function* () {
         });
       }
     }).pipe(Effect.orDie, Effect.withSpan("ElectronWindow.destroyAll")),
+    displays: Effect.try({
+      try: () => Electron.screen.getAllDisplays().map((display) => display.bounds),
+      catch: (cause) =>
+        new ElectronWindowOperationError({ operation: "list-displays", windowId: null, cause }),
+    }),
   });
 });
 

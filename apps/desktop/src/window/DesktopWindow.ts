@@ -7,6 +7,7 @@ import type * as Mac from "effect/crypto/Mac";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -31,6 +32,7 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import { contextMenuTemplate } from "./contextMenu.ts";
+import { normalBoundsOnWindowDisplay, resolveInitialMainWindowBounds } from "./mainWindowBounds.ts";
 
 /** --background and --muted-foreground in apps/web/src/styles.css, as hex. */
 const COLORS = {
@@ -40,6 +42,8 @@ const COLORS = {
 const ERR_ABORTED = -3;
 const RENDERER_RELOAD_DELAY = Duration.millis(500);
 const RECOVERABLE_RENDERER_EXITS = new Set(["crashed", "oom", "killed", "abnormal-exit"]);
+/** A drag or resize sends a stream of events; the bounds are saved once it settles. */
+const BOUNDS_SAVE_DEBOUNCE = Duration.millis(500);
 
 const { logInfo, logWarning } = makeComponentLogger("desktop-window");
 
@@ -74,6 +78,8 @@ export class DesktopWindow extends Context.Service<
     readonly setTheme: (
       source: DesktopThemeSource,
     ) => Effect.Effect<void, ElectronTheme.ElectronThemeSetSourceError>;
+    /** Saves the main window's bounds now, before a quit destroys it. */
+    readonly flushMainWindowBounds: Effect.Effect<void>;
   }
 >()("@toolspell/desktop/window/DesktopWindow") {}
 
@@ -93,6 +99,13 @@ a{color:inherit;border:1px solid currentColor;border-radius:6px;padding:6px 14px
 const STARTUP_PAGE = localPage("Starting Toolspell…");
 
 const decodeExternalUrl = Schema.decodeUnknownOption(DesktopExternalUrl);
+
+interface SavedBounds {
+  readonly bounds: DesktopAppSettings.DesktopWindowBounds;
+  readonly isMaximized: boolean;
+}
+
+const sameBounds = Schema.toEquivalence(DesktopAppSettings.DesktopWindowBounds);
 
 const isLocalPage = (url: string) => url.startsWith("data:");
 
@@ -138,6 +151,7 @@ const make = Effect.gen(function* () {
   const { background } = environment;
   const mainWindowMutex = yield* Semaphore.make(1);
   const opened = yield* Ref.make(false);
+  const flushBounds = yield* Ref.make<Effect.Effect<void>>(Effect.void);
 
   const windowBackground = Effect.map(
     electronTheme.shouldUseDarkColors,
@@ -237,12 +251,132 @@ const make = Effect.gen(function* () {
       window.focus();
     });
 
+  const readDisplays = electronWindow.displays.pipe(
+    Effect.catchTags({
+      ElectronWindowOperationError: (error) =>
+        Effect.as(
+          logWarning("Could not read the connected displays.", { error }),
+          [] as ReadonlyArray<Electron.Rectangle>,
+        ),
+    }),
+  );
+
+  /**
+   * Saves the window's bounds once the person moves or resizes it, after the move settles, and
+   * on close. Until then nothing is written: not the default size, not the window manager's own
+   * placement at the first show, and not over saved bounds the window could not open at, so a
+   * display that comes back gets the window back. Returns what to run once the window shows.
+   */
+  const trackBounds = Effect.fn("DesktopWindow.trackBounds")(function* (
+    window: Electron.BrowserWindow,
+    saved: DesktopAppSettings.DesktopSettings,
+  ) {
+    const run = Effect.runForkWith(yield* Effect.context<never>());
+    // Undefined until the window shows; the bounds it shows at are not the person's change.
+    let shownAt: Option.Option<SavedBounds> | undefined;
+    let changed = false;
+    let last = Option.none<SavedBounds>();
+    let debounce: Fiber.Fiber<void> | undefined;
+    let write: Fiber.Fiber<void> | undefined;
+
+    const read = Effect.gen(function* () {
+      if (window.isDestroyed()) return Option.none<SavedBounds>();
+      // A minimized window reports stale bounds on some platforms (macOS: the frame before a
+      // move; Windows: -32000), so it keeps the bounds seen before it was minimized.
+      if (window.isMinimized()) return last;
+      const isMaximized = window.isMaximized();
+      const bounds =
+        isMaximized || window.isFullScreen()
+          ? normalBoundsOnWindowDisplay(
+              window.getNormalBounds(),
+              window.getBounds(),
+              yield* readDisplays,
+            )
+          : window.getBounds();
+      last = Option.map(
+        DesktopAppSettings.decodeMainWindowBounds({
+          x: Math.round(bounds.x),
+          y: Math.round(bounds.y),
+          width: Math.round(bounds.width),
+          height: Math.round(bounds.height),
+        }),
+        (valid) => ({ bounds: valid, isMaximized }),
+      );
+      return last;
+    });
+
+    const save = Effect.gen(function* () {
+      if (!changed) return;
+      const state = yield* read;
+      if (Option.isNone(state)) return;
+      write = yield* desktopSettings
+        .setMainWindowBounds(state.value.bounds, state.value.isMaximized)
+        .pipe(
+          Effect.asVoid,
+          Effect.catch((error) => logWarning("Could not save the window's bounds.", { error })),
+          Effect.forkDetach,
+        );
+    });
+    const cancelDebounce = Effect.suspend(() => {
+      const fiber = debounce;
+      debounce = undefined;
+      return fiber === undefined ? Effect.void : Fiber.interrupt(fiber);
+    });
+    const schedule = Effect.gen(function* () {
+      if (shownAt === undefined) return;
+      const state = yield* read;
+      if (Option.isNone(state)) return;
+      const asShown = Option.exists(
+        shownAt,
+        (at) =>
+          sameBounds(state.value.bounds, at.bounds) && state.value.isMaximized === at.isMaximized,
+      );
+      if (!changed && asShown) return;
+      changed = true;
+      yield* cancelDebounce;
+      debounce = yield* Effect.sleep(BOUNDS_SAVE_DEBOUNCE).pipe(
+        Effect.andThen(save),
+        Effect.forkDetach,
+      );
+    });
+    const flush = cancelDebounce.pipe(
+      Effect.andThen(save),
+      Effect.andThen(Effect.suspend(() => (write === undefined ? Effect.void : Fiber.join(write)))),
+    );
+
+    window.on("resize", () => run(schedule));
+    window.on("move", () => run(schedule));
+    window.on("maximize", () => run(schedule));
+    window.on("unmaximize", () => run(schedule));
+    window.on("close", () => run(flush));
+    yield* Ref.set(flushBounds, flush);
+    return Effect.gen(function* () {
+      if (shownAt !== undefined) return;
+      // A maximize asked for at the show may land after it.
+      shownAt = Option.map(yield* read, (state) => ({
+        ...state,
+        isMaximized: saved.mainWindowMaximized,
+      }));
+    });
+  });
+
   const createMain = Effect.gen(function* () {
     // Electron calls back outside any fiber; the caller's context keeps the run's log annotations.
     const run = Effect.runForkWith(yield* Effect.context<never>());
+    const settings = yield* desktopSettings.get;
+    const initialBounds = resolveInitialMainWindowBounds(
+      settings.mainWindowBounds,
+      yield* readDisplays,
+    );
+    if (settings.mainWindowBounds !== null && initialBounds !== settings.mainWindowBounds) {
+      yield* logWarning(
+        "The saved window bounds fit no connected display; opening at the default size.",
+      );
+    }
     const window = yield* electronWindow.create({
-      width: 1200,
-      height: 800,
+      ...initialBounds,
+      minWidth: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.width,
+      minHeight: DesktopAppSettings.MIN_MAIN_WINDOW_SIZE.height,
       title: "Toolspell",
       ...Option.match(environment.devIcons, {
         onNone: () => ({}),
@@ -263,11 +397,15 @@ const make = Effect.gen(function* () {
     });
     const contents = window.webContents;
 
+    // A hidden window has no bounds of the person's to keep.
+    const trackFromShow = background ? Effect.void : yield* trackBounds(window, settings);
     let shown = false;
     const revealOnce = () => {
       if (shown || window.isDestroyed()) return;
       shown = true;
+      if (settings.mainWindowMaximized) window.maximize();
       window.show();
+      run(trackFromShow);
     };
     if (!background) {
       window.once("ready-to-show", revealOnce);
@@ -403,6 +541,9 @@ const make = Effect.gen(function* () {
         .setTheme(source)
         .pipe(Effect.catch((error) => logWarning("Could not remember the theme.", { error })));
     }),
+    flushMainWindowBounds: Effect.flatten(Ref.get(flushBounds)).pipe(
+      Effect.withSpan("DesktopWindow.flushMainWindowBounds"),
+    ),
   });
 });
 

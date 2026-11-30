@@ -1,4 +1,8 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/app/DesktopObservability.ts.
+// @effect-diagnostics nodeBuiltinImport:off - The exit event allows only synchronous writes.
+import * as NodeFS from "node:fs";
+
+import * as HostProcess from "@toolspell/shared/HostProcess";
 import { makeRotatingFileSink } from "@toolspell/shared/logging";
 import { type LocalFileTracerOptions, makeLocalFileTracer } from "@toolspell/shared/observability";
 import type * as Cause from "effect/Cause";
@@ -64,7 +68,8 @@ export interface LogFileOptions {
 
 /**
  * One logfmt line per entry, appended in batches. Closing the scope writes what is still
- * buffered, so a quit that waits for the app's scope loses no line.
+ * buffered, so a quit that waits for the app's scope loses no line; an exit that skips the quit
+ * writes it synchronously in the process's exit event.
  */
 export const makeFileLogger = Effect.fn("DesktopObservability.makeFileLogger")(function* (
   options: LogFileOptions,
@@ -74,12 +79,52 @@ export const makeFileLogger = Effect.fn("DesktopObservability.makeFileLogger")(f
   FileSystem.FileSystem | Path.Path | Scope.Scope
 > {
   const sink = yield* makeRotatingFileSink(options).pipe(Effect.option);
-  return yield* Logger.batched(Logger.formatLogFmt, {
-    window: LOG_BATCH_WINDOW,
-    flush: (lines) =>
-      sink._tag === "None"
-        ? Effect.void
-        : sink.value.write(encoder.encode(`${lines.join("\n")}\n`)).pipe(Effect.ignore),
+  let buffered: Array<string> = [];
+  // Lines a write has taken but not finished; an exit during that write still owes them.
+  let inFlight: string | undefined;
+  const take = () => {
+    const lines = buffered;
+    buffered = [];
+    return lines.length === 0 ? undefined : `${lines.join("\n")}\n`;
+  };
+  const flush = Effect.uninterruptible(
+    Effect.suspend(() => {
+      const text = take();
+      if (text === undefined || sink._tag === "None") return Effect.void;
+      inFlight = text;
+      return sink.value.write(encoder.encode(text)).pipe(
+        Effect.ignore,
+        Effect.ensuring(
+          Effect.sync(() => {
+            inFlight = undefined;
+          }),
+        ),
+      );
+    }),
+  );
+  const flusher = yield* Effect.sleep(LOG_BATCH_WINDOW).pipe(
+    Effect.andThen(flush),
+    Effect.forever,
+    Effect.forkDetach,
+  );
+  yield* Effect.addFinalizer(() => Effect.andThen(Fiber.interrupt(flusher), flush));
+  // Nothing async completes in the exit event; past the rotating sink, as its last lines. An
+  // in-flight write may have partly landed, so its lines can repeat, but none are lost.
+  const flushSync = () => {
+    const text = (inFlight ?? "") + (take() ?? "");
+    inFlight = undefined;
+    if (text === "" || sink._tag === "None") return;
+    try {
+      NodeFS.appendFileSync(options.filePath, text);
+    } catch {}
+  };
+  const processEvents = yield* HostProcess.Events;
+  yield* Effect.acquireRelease(
+    Effect.sync(() => processEvents.on("exit", flushSync)),
+    () => Effect.sync(() => processEvents.removeListener("exit", flushSync)),
+  );
+  return Logger.map(Logger.formatLogFmt, (line) => {
+    buffered.push(line);
   });
 });
 

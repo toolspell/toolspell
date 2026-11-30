@@ -1,8 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off - a real SQLite lock stands in for another server.
+// @effect-diagnostics nodeBuiltinImport:off - a real SQLite lock stands in for another server, and a plain emitter for the process's signals.
+import * as NodeEvents from "node:events";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@toolspell/shared/HostProcess";
 import * as Net from "@toolspell/shared/Net";
 import { homeLockPath, homeStateDir } from "@toolspell/shared/runtimeState";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -25,6 +27,7 @@ import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronSession from "../electron/ElectronSession.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
@@ -87,6 +90,7 @@ const layerDesktop = ({
         Layer.succeed(DesktopWindow.DesktopWindow, {
           ...unused(DesktopWindow.DesktopWindow),
           ensureMain: Effect.void,
+          flushMainWindowBounds: Effect.void,
         }),
         DesktopAppSettings.layerTest(),
         DesktopIpc.layerTest({ invoke: new Map(), sync: new Map() }),
@@ -121,7 +125,9 @@ const layerDesktop = ({
           ...unused(ElectronWindow.ElectronWindow),
           destroyAll: Effect.sync(() => calls.push("destroy windows")),
         }),
+        Layer.succeed(ElectronShell.ElectronShell, unused(ElectronShell.ElectronShell)),
         Layer.succeed(Net.NetService, unused(Net.NetService)),
+        Layer.succeed(HostProcess.Events, new NodeEvents.EventEmitter()),
         SecureRandom.layerWebCrypto,
         Logger.layer(
           [

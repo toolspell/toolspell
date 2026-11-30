@@ -5,7 +5,6 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import type * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
@@ -81,11 +80,14 @@ const layerApp = (
       }),
     ),
     Layer.provide(
-      Layer.succeed(DesktopState.DesktopState, {
-        quitting: Ref.makeUnsafe(false),
-        origins: Ref.makeUnsafe(Option.some({ server: APP_ORIGIN, web: APP_ORIGIN })),
-        pairingToken: Ref.makeUnsafe(Option.none<Redacted.Redacted<string>>()),
-      }),
+      Layer.effect(
+        DesktopState.DesktopState,
+        Effect.gen(function* () {
+          const state = yield* DesktopState.DesktopState;
+          yield* Ref.set(state.origins, Option.some({ server: APP_ORIGIN, web: APP_ORIGIN }));
+          return state;
+        }),
+      ).pipe(Layer.provide(DesktopState.layer)),
     ),
   );
 

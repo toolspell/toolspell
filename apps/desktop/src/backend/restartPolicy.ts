@@ -1,4 +1,4 @@
-// When to restart the server and reload a crashed window, and when to stop and ask.
+// When to restart the server and reload a crashed window, and when to show that it keeps failing.
 // Adapted from T3 Code's apps/desktop/src/backend/DesktopBackendManager.ts and
 // apps/desktop/src/window/DesktopWindow.ts (MIT).
 import { SERVER_EXIT_CODE_HOME_IN_USE } from "@toolspell/contracts/desktop";
@@ -7,7 +7,7 @@ const FIRST_RESTART_DELAY_MS = 500;
 const MAX_RESTART_DELAY_MS = 10_000;
 /** A run that answered this long was healthy, so its exit starts a new streak. */
 const HEALTHY_RUN_MS = 60_000;
-const FAILURES_PER_PROMPT = 3;
+const FAILURES_BEFORE_REPORT = 3;
 
 const RENDERER_RELOADS = 3;
 const RENDERER_RELOAD_WINDOW_MS = 60_000;
@@ -25,8 +25,8 @@ export type RestartDecision =
       /** Consecutive failures, this one included. */
       readonly failures: number;
       readonly delayMs: number;
-      /** Ask the user before this restart, so a broken server does not retry unseen. */
-      readonly askFirst: boolean;
+      /** Show the failure (the startup recovery window), so a broken server does not retry unseen. */
+      readonly reportFailure: boolean;
     };
 
 export const decideRestart = (failures: number, exit: ServerExit): RestartDecision => {
@@ -37,7 +37,7 @@ export const decideRestart = (failures: number, exit: ServerExit): RestartDecisi
     kind: "restart",
     failures: streak,
     delayMs: Math.min(FIRST_RESTART_DELAY_MS * 2 ** (streak - 1), MAX_RESTART_DELAY_MS),
-    askFirst: streak % FAILURES_PER_PROMPT === 0,
+    reportFailure: streak >= FAILURES_BEFORE_REPORT,
   };
 };
 

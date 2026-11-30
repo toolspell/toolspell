@@ -134,18 +134,17 @@ interface Recorded {
   readonly ready: Queue.Queue<Redacted.Redacted<string>>;
   readonly exits: Queue.Queue<void>;
   readonly fatal: Deferred.Deferred<DesktopBackendManager.DesktopBackendFatalError>;
-  readonly asked: Queue.Queue<number>;
+  readonly failures: Queue.Queue<DesktopBackendManager.BackendStartupFailure>;
   readonly output: Array<string>;
 }
 
-/** Runs `body` against a manager started on a fake spawner, answering prompts with `keepTrying`. */
+/** Runs `body` against a manager started on a fake spawner. */
 const withManager = <A, E>(
   body: (
     recorded: Recorded,
     manager: DesktopBackendManager.DesktopBackendManager["Service"],
   ) => Effect.Effect<A, E>,
   options: SpawnerOptions & {
-    readonly keepTrying?: boolean;
     /** The app's ready work never finishes, like a window waiting for dev:desktop's Vite. */
     readonly readyHangs?: boolean;
   } = {},
@@ -156,7 +155,7 @@ const withManager = <A, E>(
       ready: yield* Queue.unbounded<Redacted.Redacted<string>>(),
       exits: yield* Queue.unbounded<void>(),
       fatal: yield* Deferred.make<DesktopBackendManager.DesktopBackendFatalError>(),
-      asked: yield* Queue.unbounded<number>(),
+      failures: yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>(),
       output: [],
     };
     const decoder = new TextDecoder();
@@ -172,7 +171,7 @@ const withManager = <A, E>(
             path: "/logs/server.log",
             write: (stream, chunk) =>
               Effect.sync(() => recorded.output.push(`${stream}: ${decoder.decode(chunk)}`)),
-            tail: Effect.succeed(""),
+            tail: Effect.succeed("listen EADDRINUSE"),
           }),
           SecureRandom.layerWebCrypto,
         ).pipe(Layer.provideMerge(NodeServices.layer)),
@@ -188,8 +187,7 @@ const withManager = <A, E>(
           ),
         onExit: Queue.offer(recorded.exits, undefined).pipe(Effect.asVoid),
         onFatal: (error) => Deferred.succeed(recorded.fatal, error).pipe(Effect.asVoid),
-        keepTrying: (failures) =>
-          Queue.offer(recorded.asked, failures).pipe(Effect.as(options.keepTrying ?? true)),
+        onStartupFailure: (failure) => Queue.offer(recorded.failures, failure).pipe(Effect.asVoid),
       });
       return yield* body(recorded, manager);
     }).pipe(Effect.provide(layer));
@@ -304,40 +302,60 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
-  it.effect("restarts a run that exits before ready, backing off and asking every third time", () =>
-    withManager((recorded) =>
-      Effect.gen(function* () {
-        for (const [failures, delayMs] of [
-          [1, 500],
-          [2, 1_000],
-          [3, 2_000],
-          [4, 4_000],
-        ] as const) {
-          const server = yield* Queue.take(recorded.spawned);
-          yield* server.exit(1);
-          yield* noSpawnAfter(recorded, Duration.millis(delayMs - 1));
-          assert.deepStrictEqual(yield* Queue.clear(recorded.asked), failures === 3 ? [3] : []);
-          yield* TestClock.adjust(Duration.millis(1));
-        }
-        assert.isTrue(Option.isSome(yield* Queue.poll(recorded.spawned)));
-        assert.isFalse(yield* Deferred.isDone(recorded.fatal));
-        assert.strictEqual(yield* Queue.size(recorded.exits), 0);
-      }),
-    ),
+  it.effect(
+    "restarts a run that exits before ready, backing off and reporting from the third",
+    () =>
+      withManager((recorded) =>
+        Effect.gen(function* () {
+          for (const [failures, delayMs] of [
+            [1, 500],
+            [2, 1_000],
+            [3, 2_000],
+            [4, 4_000],
+          ] as const) {
+            const server = yield* Queue.take(recorded.spawned);
+            yield* server.exit(1);
+            yield* noSpawnAfter(recorded, Duration.millis(delayMs - 1));
+            assert.deepStrictEqual(
+              yield* Queue.clear(recorded.failures),
+              failures >= 3
+                ? [
+                    {
+                      afterStart: false,
+                      reason: "The server could not start (code 1).",
+                      output: "listen EADDRINUSE",
+                    },
+                  ]
+                : [],
+            );
+            yield* TestClock.adjust(Duration.millis(1));
+          }
+          assert.isTrue(Option.isSome(yield* Queue.poll(recorded.spawned)));
+          assert.isFalse(yield* Deferred.isDone(recorded.fatal));
+          assert.strictEqual(yield* Queue.size(recorded.exits), 0);
+        }),
+      ),
   );
 
-  it.effect("stops restarting when the person quits at the prompt", () =>
-    withManager(
-      (recorded) =>
-        Effect.gen(function* () {
-          for (let run = 0; run < 3; run += 1) {
-            yield* (yield* Queue.take(recorded.spawned)).exit(1);
-            yield* TestClock.adjust(Duration.seconds(1));
-          }
-          assert.deepStrictEqual(yield* Queue.clear(recorded.asked), [3]);
-          yield* noSpawnAfter(recorded, Duration.minutes(1));
-        }),
-      { keepTrying: false },
+  it.effect("reports a server that keeps stopping after it started as such", () =>
+    withManager((recorded) =>
+      Effect.gen(function* () {
+        for (const delayMs of [500, 1_000, 2_000]) {
+          const server = yield* Queue.take(recorded.spawned);
+          yield* server.signal(`{"origin":"${ORIGIN}"}\n`);
+          yield* Queue.take(recorded.ready);
+          yield* server.exit(1);
+          yield* Queue.take(recorded.exits);
+          yield* TestClock.adjust(Duration.millis(delayMs));
+        }
+        assert.deepStrictEqual(yield* Queue.clear(recorded.failures), [
+          {
+            afterStart: true,
+            reason: "The server stopped after starting (code 1).",
+            output: "listen EADDRINUSE",
+          },
+        ]);
+      }),
     ),
   );
 

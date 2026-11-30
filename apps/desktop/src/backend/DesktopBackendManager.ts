@@ -79,6 +79,14 @@ export type DesktopBackendFatalError =
   | DesktopBackendHomeInUseError
   | DesktopBackendSupervisorError;
 
+export interface BackendStartupFailure {
+  /** The last run signalled ready before it exited: the server starts, then stops. */
+  readonly afterStart: boolean;
+  readonly reason: string;
+  /** Tail of the server's stdout and stderr. */
+  readonly output: string;
+}
+
 export interface DesktopBackendStartInput {
   readonly port: number;
   /** Each run that signals readiness gets a fresh one-time pairing token. */
@@ -86,8 +94,8 @@ export interface DesktopBackendStartInput {
   /** The run that signalled readiness ended, by exiting or by a stop. */
   readonly onExit: Effect.Effect<void>;
   readonly onFatal: (error: DesktopBackendFatalError) => Effect.Effect<void>;
-  /** Asked after repeated failures, before the next restart; whether to keep trying. */
-  readonly keepTrying: (failures: number) => Effect.Effect<boolean>;
+  /** After repeated failures in a row, before or after ready; restarts go on until a stop. */
+  readonly onStartupFailure: (failure: BackendStartupFailure) => Effect.Effect<void>;
 }
 
 export class DesktopBackendManager extends Context.Service<
@@ -321,7 +329,16 @@ const make = Effect.gen(function* () {
         exit: outcome.reason,
         delayMs: decision.delayMs,
       });
-      if (decision.askFirst && !(yield* input.keepTrying(failures))) return;
+      if (decision.reportFailure) {
+        const afterStart = outcome.answeredForMs !== undefined;
+        yield* input.onStartupFailure({
+          afterStart,
+          reason: afterStart
+            ? `The server stopped after starting (${outcome.reason}).`
+            : `The server could not start (${outcome.reason}).`,
+          output: yield* output.tail,
+        });
+      }
       yield* Effect.sleep(Duration.millis(decision.delayMs));
     }
   });
