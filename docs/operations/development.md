@@ -261,7 +261,9 @@ checks of every queued PR, so keep it rare.
 one:
 
 1. Edit `.github/labels.json` in a PR. Rename with a `from` key naming the old label, never a
-   delete plus an add: the sync then renames it, so it stays on existing issues and PRs.
+   delete plus an add: the sync then renames it, so it stays on existing issues and PRs. If the new
+   name already exists, the sync deletes the old label instead, which removes it from every issue
+   and PR that still carries it.
 2. Update every place that uses the name in the same PR. The label test in
    `scripts/github-scripts.test.ts` fails otherwise.
 3. Never create, rename or delete a label with `gh label`, the API or the GitHub UI, and never run
