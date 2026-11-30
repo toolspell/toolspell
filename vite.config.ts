@@ -242,7 +242,6 @@ export default defineConfig({
         files: [
           "vite.config.ts",
           "apps/desktop/scripts/**",
-          "apps/desktop/src/env.ts",
           "scripts/**",
           "evals/**",
           ".github/scripts/**",

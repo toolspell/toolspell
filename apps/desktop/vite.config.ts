@@ -11,7 +11,10 @@ const electronBundle = (entry: string, clean: boolean) => ({
   dts: false,
   sourcemap: true,
   clean,
-  deps: { neverBundle: ["electron"], alwaysBundle: [/^@toolspell\//, /^effect(\/|$)/] },
+  deps: {
+    neverBundle: ["electron"],
+    alwaysBundle: [/^@toolspell\//, /^@effect\//, /^effect(\/|$)/],
+  },
 });
 
 export default defineConfig({

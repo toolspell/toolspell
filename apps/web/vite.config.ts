@@ -153,7 +153,7 @@ const renderScenariosProject = {
 } satisfies TestProjectInlineConfiguration;
 
 // dev:desktop's window loads this server only after it answers a fresh challenge with the dev
-// runner's secret, the proof apps/desktop/src/readiness.ts checks.
+// runner's secret, the proof apps/desktop/src/backend/readiness.ts checks.
 function devProofPlugin(): Plugin {
   return {
     name: "toolspell:dev-proof",

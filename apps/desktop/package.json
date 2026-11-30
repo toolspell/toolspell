@@ -13,6 +13,7 @@
     "verify:preload": "node scripts/verify-preload-bundle.ts"
   },
   "dependencies": {
+    "@effect/platform-node": "catalog:",
     "@toolspell/contracts": "workspace:*",
     "@toolspell/shared": "workspace:*",
     "effect": "catalog:"

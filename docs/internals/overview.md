@@ -96,7 +96,7 @@ once it listens and holds the token, and the window loads nothing and sends no r
 origin until the current run has said so. In `dev:desktop` the window loads Vite instead, which
 binds `127.0.0.1` (`localhost` binds one address family and leaves the other free) and answers a
 fresh challenge with a secret the dev runner gives it and the app
-([`readiness.ts`](../../apps/desktop/src/readiness.ts)).
+([`readiness.ts`](../../apps/desktop/src/backend/readiness.ts)).
 
 The server's stdin is the app's lifeline: closing it is how quit asks the server to stop, and it
 closes by itself when the app dies, even by SIGKILL, so finalizers run and the home lock is

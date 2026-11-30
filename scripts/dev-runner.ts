@@ -263,7 +263,7 @@ const main = async () => {
     ...(isDesktop
       ? {
           TOOLSPELL_DESKTOP_CDP_PORT: String(cdpPort),
-          // Vite answers the desktop's challenges with it (apps/desktop/src/readiness.ts).
+          // Vite answers proveDevWeb's challenges with it (apps/desktop/src/backend/readiness.ts).
           TOOLSPELL_DEV_WEB_SECRET: NodeCrypto.randomBytes(32).toString("base64url"),
         }
       : {}),

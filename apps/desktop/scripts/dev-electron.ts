@@ -1,5 +1,8 @@
 // Rebuilds the main and preload bundles on change and restarts Electron with the new ones.
 // Adapted from T3 Code's apps/desktop/scripts/dev-electron.mjs (MIT).
+// @effect-diagnostics nodeBuiltinImport:off - a plain Node dev script that spawns and watches processes, not Effect code.
+// @effect-diagnostics globalTimers:off - a plain Node dev script that spawns and watches processes, not Effect code.
+// @effect-diagnostics globalDate:off - a plain Node dev script that spawns and watches processes, not Effect code.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
@@ -9,7 +12,7 @@ import * as NodeURL from "node:url";
 
 import { launch as launchConfig, optional, readEnv } from "@toolspell/shared/config";
 
-import { LAUNCH_MODE_ENV, resolveLaunchMode } from "../src/launchMode.ts";
+import { LAUNCH_MODE_ENV, resolveLaunchMode } from "../src/app/DesktopLaunchMode.ts";
 
 const desktopDir = NodePath.dirname(import.meta.dirname);
 const outDir = NodePath.join(desktopDir, "dist-electron");

@@ -49,8 +49,8 @@ another setup runs in that worktree.
 
 Web changes reload in place. Server changes restart the server, which fails jobs that were running
 (restart recovery). Desktop main-process and preload changes rebuild and restart Electron, which
-restarts its server. The desktop app's dev profile and its `logs/server.log` live in
-`.toolspell/desktop`.
+restarts its server. The desktop app's dev profile and its logs (`logs/desktop.log` for the app,
+`logs/server.log` for its server's output) live in `.toolspell/desktop`.
 
 ## State and ports
 
@@ -82,6 +82,10 @@ restarts its server. The desktop app's dev profile and its `logs/server.log` liv
   process the mode starts, Electron included. It logs `[env-audit]` lines naming each env var a
   file or dependency reads, once each, never values. Effect's `ConfigProvider` copies the whole
   environment once, so `Config` reads show as `effect copied the environment`.
+- `vp run profile:startup [mode] [flags]` runs a mode (`dev` unless one is named, such as
+  `dev:desktop`) with [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs) preloaded
+  the same way. For its first 20 seconds each process records a CPU profile and a module load
+  timeline (Chrome trace format) in `.toolspell/startup-profiles/<time>/`.
 - The dev servers do not get secret-shaped env vars that no Toolspell config declares, such as an
   agent's or a cloud CLI's token. The runner names the ones it withheld, never their values.
   `--keep-secret-env` passes them on, for a dev server that really needs one.
