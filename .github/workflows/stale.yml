@@ -26,7 +26,7 @@ jobs:
           days-before-issue-close: 7
           days-before-pr-stale: -1
           days-before-pr-close: -1
-          exempt-issue-labels: issue:triage:accepted,issue:triage:keep-open
+          exempt-issue-labels: issue:triage:accepted,issue:triage:keep-open,issue:triage:snoozed
           stale-issue-label: issue:triage:stale
           stale-issue-message: >-
             This issue had no activity for 7 days. It closes in 7 days unless someone replies.

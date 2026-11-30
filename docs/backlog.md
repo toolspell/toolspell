@@ -245,6 +245,11 @@ where they move.
 - **shellcheck for local actionlint**: GitHub's runners have shellcheck, so CI's actionlint also
   checks `run:` scripts; `check:changed` does that only where shellcheck is installed. A pinned
   shellcheck in `scripts/lib/tools.ts` would close the gap.
+- **Which issues agents may work on**: an agent rule for `issue:triage:accepted`, such as working
+  only on accepted issues unless the maintainer names one. Decide before agents pick issues on
+  their own.
+- **How to use `pr:needs-update`**: who sets it, what the author does, and whether a workflow
+  clears it after a push. Decide at the first PR that needs it.
 - **Required approvals once a second maintainer exists**: the `main` ruleset requires 0 approvals,
   because every PR is opened under the only maintainer's account and GitHub does not let an author
   approve their own PR. With a second person with write access, require 1 approval. Decide

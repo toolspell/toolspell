@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/quick-win.yml:
+    ignore:
+      # GitHub documents these issue field events; actionlint 1.7.12 predates them.
+      - 'invalid activity type "field_(added|removed)" for "issues" Webhook event'

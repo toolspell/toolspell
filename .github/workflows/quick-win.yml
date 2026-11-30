@@ -1,0 +1,35 @@
+# Sets or removes issue:quick-win when an issue's fields or labels change. See
+# .github/scripts/quick-win.cjs.
+name: Quick win
+
+on:
+  issues:
+    types: [field_added, field_removed, labeled, unlabeled, reopened, closed]
+
+permissions: {}
+
+jobs:
+  label:
+    name: Label quick wins
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    # Each run reads the issue's current state, so the last one wins.
+    concurrency:
+      group: quick-win-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout trusted scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Sync quick-win label
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            await require("./.github/scripts/quick-win.cjs").run({ github, context, core });
