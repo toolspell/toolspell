@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import type { DesktopThemeSource } from "@toolspell/contracts/desktop";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -26,6 +27,7 @@ import * as ElectronSession from "../electron/ElectronSession.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
 const WEB = "http://127.0.0.1:4000";
@@ -126,10 +128,20 @@ const layerDesktopWindow = (input: {
           ...unused(ElectronShell.ElectronShell),
           openExternal: (url) => record(`open ${url}`),
         }),
-        Layer.succeed(ElectronTheme.ElectronTheme, {
-          ...unused(ElectronTheme.ElectronTheme),
-          shouldUseDarkColors: Effect.succeed(false),
-        }),
+        Layer.effect(
+          ElectronTheme.ElectronTheme,
+          Effect.gen(function* () {
+            const source = yield* Ref.make<DesktopThemeSource>("system");
+            return ElectronTheme.ElectronTheme.of({
+              ...unused(ElectronTheme.ElectronTheme),
+              source: Ref.get(source),
+              setSource: (next) =>
+                Ref.set(source, next).pipe(Effect.andThen(record(`theme ${next}`))),
+              shouldUseDarkColors: Effect.succeed(false),
+            });
+          }),
+        ),
+        DesktopAppSettings.layerTest(),
         Layer.succeed(HttpClient.HttpClient, unused(HttpClient.HttpClient)),
         Layer.succeed(Mac.Mac, unused(Mac.Mac)),
         Layer.succeed(SecureRandom.SecureRandom, unused(SecureRandom.SecureRandom)),
@@ -150,10 +162,11 @@ const openMain = (input: { readonly background: boolean; readonly url?: string }
     const state = Context.get(context, DesktopState.DesktopState);
     yield* Ref.set(state.origins, Option.some({ server: WEB, web: WEB }));
     const desktopWindow = Context.get(context, DesktopWindow.DesktopWindow);
+    const settings = Context.get(context, DesktopAppSettings.DesktopAppSettings);
     // Its callbacks run with the context that opened it, as the program does with its logger.
     yield* Effect.provide(desktopWindow.ensureMain, context);
     yield* Queue.take(events); // the startup page
-    return { ...fake, events, desktopWindow };
+    return { ...fake, events, desktopWindow, settings };
   });
 
 const drain = (events: Queue.Queue<string>) => Queue.clear(events);
@@ -216,6 +229,18 @@ describe("DesktopWindow", () => {
           "log Blocked a redirect.",
           ...(isMainFrame ? ["load local page"] : []),
         ]);
+      }),
+    ),
+  );
+
+  it.effect("setTheme applies a changed theme and remembers it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({ background: false });
+        yield* main.desktopWindow.setTheme("dark");
+        yield* main.desktopWindow.setTheme("dark");
+        assert.deepStrictEqual(yield* drain(main.events), ["theme dark"]);
+        assert.strictEqual((yield* main.settings.get).theme, "dark");
       }),
     ),
   );

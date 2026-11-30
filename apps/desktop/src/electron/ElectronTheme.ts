@@ -1,5 +1,6 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/electron/ElectronTheme.ts.
 import type { DesktopThemeSource } from "@toolspell/contracts/desktop";
+import * as DesktopIpcSchemas from "@toolspell/contracts/desktopIpc";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +12,7 @@ import * as Electron from "electron";
 export class ElectronThemeSetSourceError extends Schema.TaggedError<ElectronThemeSetSourceError>()(
   "ElectronThemeSetSourceError",
   {
-    source: Schema.Literals(["system", "light", "dark"]),
+    source: DesktopIpcSchemas.DesktopThemeSource,
     cause: Schema.Defect(),
   },
 ) {

@@ -6,9 +6,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
-
-import * as Electron from "electron";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
@@ -18,7 +15,7 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronSession from "../electron/ElectronSession.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { DESKTOP_IPC, isTrustedSender, parseExternalUrl, parseThemeSource } from "../ipc.ts";
+import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
@@ -35,32 +32,12 @@ const { logInfo: logStartupInfo, logError: logStartupError } =
   DesktopObservability.makeComponentLogger("desktop-startup");
 const { logWarning, logError } = DesktopObservability.makeComponentLogger("desktop-app");
 
-export class DesktopBridgeUntrustedSenderError extends Schema.TaggedError<DesktopBridgeUntrustedSenderError>()(
-  "DesktopBridgeUntrustedSenderError",
-  { channel: Schema.String },
-) {
-  override get message(): string {
-    return "Only the Toolspell window may use the desktop bridge.";
-  }
-}
-
 export class DesktopDevelopmentPortRequiredError extends Schema.TaggedError<DesktopDevelopmentPortRequiredError>()(
   "DesktopDevelopmentPortRequiredError",
   {},
 ) {
   override get message(): string {
     return "TOOLSPELL_PORT is missing; start the app with vp run dev:desktop.";
-  }
-}
-
-export class DesktopBridgeInvalidArgumentError extends Schema.TaggedError<DesktopBridgeInvalidArgumentError>()(
-  "DesktopBridgeInvalidArgumentError",
-  { channel: Schema.Literals([DESKTOP_IPC.openExternal, DESKTOP_IPC.setTheme]) },
-) {
-  override get message(): string {
-    return this.channel === DESKTOP_IPC.openExternal
-      ? "Only http and https links open in the browser."
-      : "The theme must be system, light, or dark.";
   }
 }
 
@@ -219,68 +196,6 @@ const session = Effect.gen(function* () {
     return port;
   });
 
-  const trustedFrame = Effect.gen(function* () {
-    const main = yield* electronWindow.main;
-    const origins = yield* Ref.get(state.origins);
-    if (Option.isNone(main) || Option.isNone(origins)) return undefined;
-    const { webContents } = main.value;
-    return { webContents, mainFrame: webContents.mainFrame, origin: origins.value.web };
-  });
-
-  const assertTrusted = Effect.fn("DesktopApp.assertTrusted")(function* (
-    event: Electron.IpcMainInvokeEvent,
-    channel: string,
-  ) {
-    if (!isTrustedSender(event, yield* trustedFrame)) {
-      return yield* new DesktopBridgeUntrustedSenderError({ channel });
-    }
-  });
-
-  const setTheme = Effect.fn("DesktopApp.setTheme")(function* (
-    event: Electron.IpcMainInvokeEvent,
-    raw: unknown,
-  ) {
-    yield* assertTrusted(event, DESKTOP_IPC.setTheme);
-    const source = parseThemeSource(raw);
-    if (source === undefined) {
-      return yield* new DesktopBridgeInvalidArgumentError({ channel: DESKTOP_IPC.setTheme });
-    }
-    if (source === (yield* electronTheme.source)) return;
-    yield* electronTheme.setSource(source);
-    yield* desktopSettings
-      .setTheme(source)
-      .pipe(Effect.catch((error) => logWarning("Could not remember the theme.", { error })));
-  });
-
-  const openExternalFromBridge = Effect.fn("DesktopApp.openExternalFromBridge")(function* (
-    event: Electron.IpcMainInvokeEvent,
-    raw: unknown,
-  ) {
-    yield* assertTrusted(event, DESKTOP_IPC.openExternal);
-    const url = parseExternalUrl(raw);
-    if (url === undefined) {
-      return yield* new DesktopBridgeInvalidArgumentError({ channel: DESKTOP_IPC.openExternal });
-    }
-    yield* desktopWindow.openExternal(url);
-  });
-
-  // ipcMain.handle needs a Promise; the typed error rejects it with its own message.
-  const handle = (
-    channel: string,
-    handler: (
-      event: Electron.IpcMainInvokeEvent,
-      raw: unknown,
-    ) => Effect.Effect<void, Error, CallbackServices>,
-  ): Effect.Effect<void, never, Scope.Scope> =>
-    Effect.acquireRelease(
-      Effect.sync(() =>
-        Electron.ipcMain.handle(channel, (event, raw: unknown) =>
-          Effect.runPromiseWith(context)(handler(event, raw)),
-        ),
-      ),
-      () => Effect.sync(() => Electron.ipcMain.removeHandler(channel)),
-    );
-
   const registerProcessHooks = Effect.gen(function* () {
     // A launcher such as the dev supervisor holds stdin open; when it dies, even by SIGKILL, the
     // app quits and so stops its server.
@@ -303,8 +218,7 @@ const session = Effect.gen(function* () {
     yield* applicationMenu.configure;
     yield* identity.configureDock;
     yield* electronTheme.setSource((yield* desktopSettings.get).theme);
-    yield* handle(DESKTOP_IPC.openExternal, openExternalFromBridge);
-    yield* handle(DESKTOP_IPC.setTheme, setTheme);
+    yield* installDesktopIpcHandlers();
     yield* logStartupInfo("Launch mode.", {
       mode: environment.launchMode,
       reason: environment.launchReason,

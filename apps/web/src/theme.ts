@@ -1,13 +1,8 @@
-import type { DesktopBridge } from "@toolspell/contracts/desktop";
 import * as Record from "effect/Record";
 import type * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-declare global {
-  interface Window {
-    readonly toolspellDesktop?: DesktopBridge;
-  }
-}
+import { localApi } from "./localApi.ts";
 
 type Appearance = "light" | "dark";
 
@@ -66,8 +61,8 @@ export const syncTheme = (
     (value) => {
       apply();
       // Only the window's background and pre-load pages follow this; the page already did.
-      window.toolspellDesktop
-        ?.setTheme(value === "system" ? "system" : THEMES[value].appearance)
+      localApi.window
+        .setTheme(value === "system" ? "system" : THEMES[value].appearance)
         .catch(() => {});
     },
     { immediate: true },

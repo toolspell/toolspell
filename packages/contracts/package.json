@@ -13,6 +13,10 @@
       "types": "./src/desktop.ts",
       "import": "./src/desktop.ts"
     },
+    "./desktopIpc": {
+      "types": "./src/desktopIpc.ts",
+      "import": "./src/desktopIpc.ts"
+    },
     "./desktopBootstrap": {
       "types": "./src/desktopBootstrap.ts",
       "import": "./src/desktopBootstrap.ts"

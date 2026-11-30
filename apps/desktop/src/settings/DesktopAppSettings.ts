@@ -1,5 +1,6 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/settings/DesktopAppSettings.ts.
 import type { DesktopThemeSource } from "@toolspell/contracts/desktop";
+import * as DesktopIpcSchemas from "@toolspell/contracts/desktopIpc";
 import { writeFileStringAtomically } from "@toolspell/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -34,7 +35,7 @@ const optionalReadableKey = <S extends Schema.Top>(schema: S) =>
   Schema.optionalKey(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)));
 
 const DesktopSettingsDocument = Schema.Struct({
-  theme: optionalReadableKey(Schema.Literals(["system", "light", "dark"])),
+  theme: optionalReadableKey(DesktopIpcSchemas.DesktopThemeSource),
 });
 type DesktopSettingsDocument = typeof DesktopSettingsDocument.Type;
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };

@@ -93,8 +93,13 @@ name another port or home; no launcher value travels through the environment exc
 `ELECTRON_RUN_AS_NODE`. A pipe, unlike an env var, is not inherited by every child process or
 visible in process listings, so it can carry the one-time pairing token. App and server ship
 together, so the message needs no compatibility with older servers. New native capability goes
-behind the typed preload bridge, and anything the server can do belongs in the RPC contract
-instead, so remote clients get it too.
+behind the typed preload bridge ([`desktop.ts`](../../packages/contracts/src/desktop.ts)): a method
+in [`ipc/methods/`](../../apps/desktop/src/ipc/methods) with payload schemas from
+[`desktopIpc.ts`](../../packages/contracts/src/desktopIpc.ts), registered through
+[`DesktopIpc`](../../apps/desktop/src/ipc/DesktopIpc.ts), which answers only the main window's
+top frame showing the app. The web app reads the bridge only through
+[`localApi.ts`](../../apps/web/src/localApi.ts) and [`env.ts`](../../apps/web/src/env.ts).
+Anything the server can do belongs in the RPC contract instead, so remote clients get it too.
 
 The app trusts only its own child, never an answer on the port: it picks a port free on every
 interface and releases it before the server binds, and between restarts the port is free again,

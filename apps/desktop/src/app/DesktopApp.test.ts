@@ -19,9 +19,7 @@ import * as References from "effect/References";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-vi.mock("electron", () => ({
-  ipcMain: { handle: () => undefined, removeHandler: () => undefined },
-}));
+vi.mock("electron", () => ({}));
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -29,6 +27,7 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronSession from "../electron/ElectronSession.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
@@ -90,6 +89,7 @@ const layerDesktop = ({
           ensureMain: Effect.void,
         }),
         DesktopAppSettings.layerTest(),
+        DesktopIpc.layerTest({ invoke: new Map(), sync: new Map() }),
         Layer.succeed(DesktopUncaughtErrors.DesktopUncaughtErrors, { reportToLog: Effect.void }),
         Layer.succeed(ElectronApp.ElectronApp, {
           ...unused(ElectronApp.ElectronApp),

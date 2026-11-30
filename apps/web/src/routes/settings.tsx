@@ -11,6 +11,7 @@ import { FieldError } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { atoms, errorMessage, preferences } from "~/client";
 import { confirm } from "~/confirmDialog";
+import { isDesktop } from "~/env";
 import { useAction } from "~/hooks/useAction";
 import { useRelativeTime } from "~/hooks/useRelativeTime";
 import { THEME_IDS, THEMES, type ThemePreference } from "~/theme";
@@ -41,10 +42,6 @@ function ThemePicker() {
   );
 }
 
-// The desktop app owns its server and pairs its window once per launch with a one-time token, so a
-// window that signed itself out would stay on the pairing screen until a relaunch.
-const isDesktop = window.toolspellDesktop !== undefined;
-
 function SettingsPage() {
   const canManageDevices = useAtomValue(atoms.permissionAtom("auth.listSessions"));
   return (
@@ -57,6 +54,7 @@ function SettingsPage() {
         </p>
         <ThemePicker />
       </div>
+      {/* The desktop window pairs once per launch, so signed out it would wait for a relaunch. */}
       {!isDesktop && <ThisDevice />}
       {canManageDevices && <Devices />}
     </section>
