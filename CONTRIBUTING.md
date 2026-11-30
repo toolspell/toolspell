@@ -24,8 +24,9 @@ The cheapest help is closing things: link the original of a duplicate, say when 
 happens on `main`, and link what superseded a dead PR. A test report on an existing PR beats a
 second PR for the same bug.
 
-An issue labeled `issue:needs-more-info` waits on the reporter. Without a reply in 7 days it gets
-the `issue:triage:stale` label, and a maintainer decides whether to close it.
+An issue without activity for 7 days gets the `issue:triage:stale` label and a comment. Without a
+reply in the next 7 days it closes as not planned. Only issues a maintainer accepted or keeps open
+stay open.
 [.github/labels.json](.github/labels.json) says what each label means.
 
 ## Rules for a PR

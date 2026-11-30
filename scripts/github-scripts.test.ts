@@ -59,10 +59,10 @@ describe("labels.json", () => {
         return [...(block?.[1] ?? "").matchAll(/- (.+)/g)].map((match) => match[1]!.trim());
       });
     const stale = [
-      ...read(".github/workflows/stale-needs-more-info.yml").matchAll(
-        /(?:only-issue-labels|stale-issue-label): (.+)/g,
+      ...read(".github/workflows/stale.yml").matchAll(
+        /(?:exempt-issue-labels|stale-issue-label|close-issue-label): (.+)/g,
       ),
-    ].map((m) => m[1]!);
+    ].flatMap((m) => m[1]!.split(","));
     const budget = /labels\.\*\.name, '([\w:-]+)'\)/.exec(
       read(".github/workflows/agent-context-budget.yml"),
     );
@@ -96,7 +96,12 @@ describe("labels.json", () => {
       ...docs,
     ];
     expect(templates).toContain("issue:triage:needed");
-    expect(stale).toEqual(["issue:needs-more-info", "issue:triage:stale"]);
+    expect(stale).toEqual([
+      "issue:triage:accepted",
+      "issue:triage:keep-open",
+      "issue:triage:stale",
+      "issue:auto-closed",
+    ]);
     expect(budget?.[1]).toBe("pr:agent-context-increase");
     expect(dependabot).toContain("pr:dependencies");
     expect(applied.filter((name) => !defined.includes(name!))).toEqual([]);
