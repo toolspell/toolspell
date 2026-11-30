@@ -42,12 +42,27 @@ it.layer(NodeServices.layer)("remembered port", (it) => {
 });
 
 describe("choosePort", () => {
-  const net = (busy: ReadonlyArray<number> | "all") =>
-    Effect.provideService(Net.NetService, {
-      canListenOnHost: (port) => Effect.succeed(busy !== "all" && !busy.includes(port)),
+  const SCANNED = (port: number) => port >= 3884 && port < 3984;
+  /**
+   * Ports taken on every host, or as `port@host` on that one alone; "scanned" takes every port
+   * the scan tries. The OS hands out `osPorts` in turn.
+   */
+  const net = (
+    busy: ReadonlyArray<number | string> | "scanned",
+    osPorts: ReadonlyArray<number> = [50_123],
+  ) => {
+    let next = 0;
+    return Effect.provideService(Net.NetService, {
+      canListenOnHost: (port, host) =>
+        Effect.succeed(
+          busy === "scanned"
+            ? !SCANNED(port)
+            : !busy.includes(port) && !busy.includes(`${port}@${host}`),
+        ),
       probeListenOnHost: () => Effect.die("unused"),
-      reserveLoopbackPort: () => Effect.succeed(50_123),
+      reserveLoopbackPort: () => Effect.sync(() => osPorts[next++ % osPorts.length] ?? 0),
     });
+  };
 
   it.effect.each([
     {
@@ -62,16 +77,34 @@ describe("choosePort", () => {
       busy: [3884, 3885],
       port: 3886,
     },
+    {
+      name: "skips a port another process holds on any interface",
+      remembered: 41_234,
+      busy: ["41234@::", "3884@0.0.0.0", "3885@127.0.0.1"],
+      port: 3886,
+    },
     { name: "scans from the first port without one", remembered: undefined, busy: [], port: 3884 },
     {
       name: "lets the OS pick when every scanned port is taken",
       remembered: undefined,
-      busy: "all" as const,
+      busy: "scanned" as const,
       port: 50_123,
     },
   ])("$name", ({ remembered, busy, port }) =>
     Effect.gen(function* () {
       assert.strictEqual(yield* choosePort(Option.fromUndefinedOr(remembered)), port);
     }).pipe(net(busy)),
+  );
+
+  it.effect("asks the OS again when its port is taken on another interface", () =>
+    Effect.gen(function* () {
+      const busy = [...Array.from({ length: 100 }, (_, index) => 3884 + index), "50123@::"];
+      assert.strictEqual(
+        yield* choosePort(Option.none()).pipe(net(busy, [50_123, 50_124])),
+        50_124,
+      );
+      const error = yield* Effect.flip(choosePort(Option.none()).pipe(net(busy, [50_123])));
+      assert.strictEqual(error._tag, "DesktopPortUnavailableError");
+    }),
   );
 });

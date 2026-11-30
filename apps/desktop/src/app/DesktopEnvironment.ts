@@ -1,5 +1,6 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/app/DesktopEnvironment.ts.
 import * as HostProcess from "@toolspell/shared/HostProcess";
+import { resolveHomeDir } from "@toolspell/shared/runtimeState";
 import type * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -43,6 +44,8 @@ export class DesktopEnvironment extends Context.Service<
     readonly logDir: Option.Option<string>;
     readonly preloadPath: string;
     readonly serverEntryPath: string;
+    /** The home the server runs in, resolved as the server would, so the app can check its lock. */
+    readonly serverHome: string;
     readonly devIcons: Option.Option<DesktopIcons>;
     /** The dev runner fixes the port, because Vite proxies to it. */
     readonly configuredPort: Option.Option<number>;
@@ -76,6 +79,12 @@ const make = Effect.fn("DesktopEnvironment.make")(function* (
     onSome: (home) => path.join(home, "desktop"),
   });
   const devIconDirectory = path.resolve(input.appPath, "../../assets/dev");
+  const serverHome = resolveHomeDir(Option.getOrUndefined(config.home), {
+    homedir: yield* HostProcess.HomeDirectory,
+    platform,
+    // In development the server runs from this checkout.
+    checkout: () => (isDevelopment ? path.resolve(input.appPath, "../..") : undefined),
+  });
 
   return DesktopEnvironment.of({
     path,
@@ -96,6 +105,7 @@ const make = Effect.fn("DesktopEnvironment.make")(function* (
     serverEntryPath: input.isPackaged
       ? path.join(input.resourcesPath, "server", "bin.mjs")
       : path.join(input.appPath, "..", "server", "src", "bin.ts"),
+    serverHome,
     devIcons: isDevelopment
       ? Option.some({
           dock: path.join(devIconDirectory, "macos-1024.png"),
@@ -130,6 +140,7 @@ const testDefaults: Omit<DesktopEnvironment["Service"], "path"> = {
   logDir: Option.some("/toolspell/desktop/logs"),
   preloadPath: "/toolspell/dist-electron/preload.cjs",
   serverEntryPath: "/toolspell/apps/server/src/bin.ts",
+  serverHome: "/toolspell/.toolspell",
   devIcons: Option.none(),
   configuredPort: Option.none(),
   devWebOrigin: Option.none(),

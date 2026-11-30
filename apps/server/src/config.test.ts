@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - checkout detection reads a real directory tree.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { launch } from "@toolspell/shared/config";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -9,43 +10,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { envProvider, findCheckout, resolveHomeDir, type HomeHost } from "./config.ts";
-
-describe("resolveHomeDir", () => {
-  it("expands ~ to the OS account's home on every platform and needs none for a path", () => {
-    const installed = { checkout: () => undefined };
-    const windows: HomeHost = { homedir: () => "C:\\Users\\ada", platform: "win32", ...installed };
-    const linux: HomeHost = { homedir: () => "/home/ada", platform: "linux", ...installed };
-    const homeless: HomeHost = {
-      homedir: () => {
-        throw new Error("no HOME and no passwd entry");
-      },
-      platform: "linux",
-      ...installed,
-    };
-    const checkout: HomeHost = { ...linux, checkout: () => "/home/ada/src/toolspell" };
-    const windowsCheckout: HomeHost = { ...windows, checkout: () => "D:\\src\\toolspell" };
-    const cases: ReadonlyArray<[string | undefined, HomeHost, string]> = [
-      [undefined, windows, "C:\\Users\\ada\\.toolspell"],
-      ["  ", windows, "C:\\Users\\ada\\.toolspell"],
-      ["~\\data", windows, "C:\\Users\\ada\\data"],
-      ["~/data", windows, "C:\\Users\\ada\\data"],
-      ["D:\\toolspell", windows, "D:\\toolspell"],
-      [undefined, linux, "/home/ada/.toolspell"],
-      ["~", linux, "/home/ada"],
-      ["~/data", linux, "/home/ada/data"],
-      ["/srv/toolspell", homeless, "/srv/toolspell"],
-      // A checkout never defaults to the live ~/.toolspell, but an explicit home still wins.
-      [undefined, checkout, "/home/ada/src/toolspell/.toolspell"],
-      ["", checkout, "/home/ada/src/toolspell/.toolspell"],
-      ["~/.toolspell", checkout, "/home/ada/.toolspell"],
-      [undefined, windowsCheckout, "D:\\src\\toolspell\\.toolspell"],
-    ];
-    for (const [flag, host, expected] of cases) {
-      assert.strictEqual(resolveHomeDir(flag, host), expected, `${flag} on ${host.platform}`);
-    }
-  });
-});
+import { envProvider, findCheckout } from "./config.ts";
 
 describe("findCheckout", () => {
   it("finds a clone or worktree three levels above the server module, never an install", () => {
@@ -77,7 +42,7 @@ describe("envProvider", () => {
       const empty = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-dotenv-"));
       NodeFS.writeFileSync(
         NodePath.join(checkout, ".env"),
-        "TOOLSPELL_HOST=file\nTOOLSPELL_PORT=4000\nTOOLSPELL_BOOTSTRAP_FD=3\n",
+        "TOOLSPELL_HOST=file\nTOOLSPELL_PORT=4000\nTOOLSPELL_DESKTOP_MODE=background\n",
       );
       const env = ConfigProvider.fromEnv({ env: { TOOLSPELL_HOST: "env" } });
       const read = Effect.fnUntraced(function* (dir: string | undefined) {
@@ -85,7 +50,7 @@ describe("envProvider", () => {
         return yield* Config.all([
           Config.String("TOOLSPELL_HOST"),
           Config.Port("TOOLSPELL_PORT").pipe(Config.withDefault(3883)),
-          Config.Int("TOOLSPELL_BOOTSTRAP_FD").pipe(Config.option, Config.map(Option.isSome)),
+          launch.TOOLSPELL_DESKTOP_MODE.pipe(Config.option, Config.map(Option.isSome)),
         ]).parse(provider);
       });
 

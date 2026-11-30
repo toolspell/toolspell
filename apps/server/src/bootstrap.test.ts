@@ -1,38 +1,87 @@
-// @effect-diagnostics nodeBuiltinImport:off - the token arrives on a file descriptor.
+// @effect-diagnostics nodeBuiltinImport:off - the launch settings arrive on a file descriptor.
 import { assert, describe, it } from "@effect/vitest";
+import { ServerReady } from "@toolspell/contracts/desktopBootstrap";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { announceReady, readBootstrapToken } from "./bootstrap.ts";
+import { announceReady, readDesktopBootstrap } from "./bootstrap.ts";
+
+const decodeReady = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerReady));
 
 const tempFile = () =>
   NodePath.join(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-fd-")), "pipe");
 
-describe("readBootstrapToken", () => {
-  it.effect("reads the token, and treats an fd that is not open as no token", () =>
+const openWith = (contents: string) => {
+  const file = tempFile();
+  NodeFS.writeFileSync(file, contents);
+  return NodeFS.openSync(file, "r");
+};
+
+const bootstrap = {
+  mode: "desktop" as const,
+  port: 3884,
+  host: "127.0.0.1",
+  home: "/data/toolspell",
+  bootstrapToken: "one-time-token",
+  readyFd: 4,
+  exitWithStdin: true,
+};
+
+describe("readDesktopBootstrap", () => {
+  it.effect("decodes the first line and ignores what follows it", () =>
     Effect.gen(function* () {
-      const file = tempFile();
-      NodeFS.writeFileSync(file, " secret\n");
-      const fd = NodeFS.openSync(file, "r");
-      const token = yield* readBootstrapToken(Option.some(fd));
-      assert.strictEqual(Option.map(token, Redacted.value).pipe(Option.getOrNull), "secret");
+      const fd = openWith(`${JSON.stringify(bootstrap)}\nlater`);
+      assert.deepStrictEqual(yield* readDesktopBootstrap(fd), bootstrap);
+    }),
+  );
+
+  it.effect.each([
+    { name: "not JSON", contents: "token\n", tag: "BootstrapDecodeError" },
+    {
+      name: "a port out of range",
+      contents: `${JSON.stringify({ ...bootstrap, port: 0 })}\n`,
+      tag: "BootstrapDecodeError",
+    },
+    {
+      name: "a ready fd on stdio",
+      contents: `${JSON.stringify({ ...bootstrap, readyFd: 1 })}\n`,
+      tag: "BootstrapDecodeError",
+    },
+    {
+      name: "no token",
+      contents: `${JSON.stringify({ ...bootstrap, bootstrapToken: undefined })}\n`,
+      tag: "BootstrapDecodeError",
+    },
+  ])("fails on $name", ({ contents, tag }) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(readDesktopBootstrap(openWith(contents)));
+      assert.strictEqual(error._tag, tag);
+    }),
+  );
+
+  it.effect("fails on an fd that is not open", () =>
+    Effect.gen(function* () {
+      const fd = openWith("");
       NodeFS.closeSync(fd);
-      assert.isTrue(Option.isNone(yield* readBootstrapToken(Option.some(fd))));
+      const error = yield* Effect.flip(readDesktopBootstrap(fd));
+      assert.strictEqual(error._tag, "BootstrapReadError");
     }),
   );
 });
 
 describe("announceReady", () => {
-  it.effect("writes the origin as one JSON line and closes the fd", () =>
+  it.effect("writes the origin as one ServerReady line and closes the fd", () =>
     Effect.gen(function* () {
       const file = tempFile();
       const fd = NodeFS.openSync(file, "w");
       yield* announceReady(Option.some(fd))("http://127.0.0.1:3884");
-      assert.strictEqual(NodeFS.readFileSync(file, "utf8"), '{"origin":"http://127.0.0.1:3884"}\n');
+      const [line, rest] = NodeFS.readFileSync(file, "utf8").split("\n");
+      assert.deepStrictEqual(yield* decodeReady(line), { origin: "http://127.0.0.1:3884" });
+      assert.strictEqual(rest, "");
       assert.throws(() => NodeFS.fstatSync(fd));
     }),
   );

@@ -22,6 +22,32 @@ export type RunningServer = typeof RunningServer.Type;
 
 const decodeRunningServer = Schema.decodeUnknownOption(Schema.fromJsonString(RunningServer));
 
+export interface HomeHost {
+  /** Lazy: without HOME and a passwd entry (some containers) it throws, and a flag needs none. */
+  readonly homedir: () => string;
+  readonly platform: NodeJS.Platform;
+  /** The source checkout the server runs from, or `undefined` for an installed build. */
+  readonly checkout: () => string | undefined;
+}
+
+/**
+ * The home a server uses for `--home-dir` or `TOOLSPELL_HOME`, with a leading `~` expanded.
+ * Without one, a checkout uses its own dev home (as `vp run dev` does), so running it from source
+ * can never open the live `~/.toolspell`. The OS account's home, not `HOME`: Windows keeps it in
+ * USERPROFILE, and some services run without HOME.
+ */
+export const resolveHomeDir = (flag: string | undefined, host: HomeHost) => {
+  const path = host.platform === "win32" ? NodePath.win32 : NodePath.posix;
+  const raw = flag?.trim() ?? "";
+  if (raw === "") return path.join(host.checkout() ?? host.homedir(), ".toolspell");
+  if (raw === "~") return host.homedir();
+  if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(host.homedir(), raw.slice(2));
+  return raw;
+};
+
+/** Where a server keeps its runtime state within its home. */
+export const homeStateDir = (homeDir: string) => NodePath.join(homeDir, "userdata");
+
 export const runtimeStatePath = (stateDir: string) =>
   NodePath.join(stateDir, "server-runtime.json");
 
@@ -40,7 +66,7 @@ export const isSqliteBusy = (cause: unknown) =>
  * Whether a server holds this home's lock. The read-only open never creates the file, and its read
  * lock lasts one statement; a server taking the lock in that moment waits it out.
  */
-const isHomeLockHeld = (stateDir: string) => {
+export const isHomeLockHeld = (stateDir: string) => {
   let db: NodeSqlite.DatabaseSync | undefined;
   try {
     db = new NodeSqlite.DatabaseSync(homeLockPath(stateDir), { readOnly: true });

@@ -6,8 +6,8 @@ Toolspell's environment variables are defined once, in
 
 - **Settings** are what a person sets. [`.env.example`](../../.env.example) lists exactly these,
   and a test fails when the two drift.
-- **Launch values** are what a launcher sets for the one process it starts, such as the bootstrap
-  fd. Nobody sets them by hand, and `.env` cannot supply them. A reader removes the ones its own children would misread.
+- **Launch values** are what a launcher sets for the one process it starts, such as the desktop
+  launch mode. Nobody sets them by hand, and `.env` cannot supply them. A reader removes the ones its own children would misread.
 
 Each process reads its environment in one place: the server in
 [`bin.ts`](../../apps/server/src/bin.ts), desktop main in
@@ -40,7 +40,7 @@ come from the dev runner.
   where the value is used.
 - A launcher hands a secret it creates to its child over a file descriptor or a file, never the
   environment, which every grandchild inherits and process listings can show. The desktop app
-  sends the server its pairing token on fd 3
+  sends the server its pairing token in the bootstrap message on fd 3
   ([Environment authentication](environment-auth.md#who-can-grant-what)). The one exception is
   the dev runner's per-run `TOOLSPELL_DEV_WEB_SECRET`, a dev-only value the desktop app deletes
   from its environment before it starts the server.

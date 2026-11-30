@@ -1,7 +1,9 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ALL_AUTH_SCOPES, STANDARD_AUTH_SCOPES } from "@toolspell/contracts";
-import { launch, settings } from "@toolspell/shared/config";
+import { settings } from "@toolspell/shared/config";
+import * as HostProcess from "@toolspell/shared/HostProcess";
+import { resolveHomeDir } from "@toolspell/shared/runtimeState";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -10,11 +12,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import { Command, Flag } from "effect/cli";
 
 import packageJson from "../package.json" with { type: "json" };
 import { AuthStore } from "./auth/AuthStore.ts";
-import { announceReady, readBootstrapToken } from "./bootstrap.ts";
+import { announceReady, readDesktopBootstrap } from "./bootstrap.ts";
 import * as ServerConfig from "./config.ts";
 import { endWithLauncher } from "./lifeline.ts";
 import * as RuntimeState from "./persistence/RuntimeState.ts";
@@ -47,6 +50,12 @@ const hostFlag = Flag.String("host").pipe(
   Flag.withFallbackConfig(settings.TOOLSPELL_HOST),
   Flag.withDefault("127.0.0.1"),
 );
+const bootstrapFdFlag = Flag.Int("bootstrap-fd").pipe(
+  Flag.withDescription(
+    "Read the launch settings from this inherited file descriptor. Set by the desktop app.",
+  ),
+  Flag.optional,
+);
 
 /** A production build ships the web client beside the server bundle. */
 const bundledClientDir = Effect.gen(function* () {
@@ -58,24 +67,8 @@ const bundledClientDir = Effect.gen(function* () {
     : Option.none<string>();
 });
 
-const configLayer = Effect.fn("bin.configLayer")(function* (flags: {
-  readonly homeDir: Option.Option<string>;
-  readonly webOrigin: Option.Option<string>;
-  readonly port: number;
-  readonly host: string;
-}) {
-  return ServerConfig.layer({
-    version: packageJson.version,
-    homeDir: ServerConfig.resolveHomeDir(Option.getOrUndefined(flags.homeDir)),
-    host: flags.host,
-    port: flags.port,
-    webOrigin: flags.webOrigin,
-    staticDir: yield* bundledClientDir,
-    bootstrapToken: yield* readBootstrapToken(
-      yield* launch.TOOLSPELL_BOOTSTRAP_FD.pipe(Config.option),
-    ),
-  });
-});
+const serverHomeDir = (flag: Option.Option<string>) =>
+  resolveHomeDir(Option.getOrUndefined(flag), ServerConfig.serverHomeHost);
 
 const pairCommand = Command.make(
   "pair",
@@ -99,7 +92,7 @@ const pairCommand = Command.make(
       Effect.provide(
         ServerConfig.layer({
           version: packageJson.version,
-          homeDir: ServerConfig.resolveHomeDir(Option.getOrUndefined(flags.homeDir)),
+          homeDir: serverHomeDir(flags.homeDir),
           // Only the home matters here; the running server's file has its origins.
           host: "127.0.0.1",
           port: 0,
@@ -115,31 +108,46 @@ const pairCommand = Command.make(
   ),
 );
 
-/**
- * Set by a launcher for this process only. A child that inherited them would read an unrelated
- * fd 3 as a token, tie its life to its own stdin, or run an Electron app as plain Node.
- */
-const LAUNCHER_ENV = [
-  "ELECTRON_RUN_AS_NODE",
-  "TOOLSPELL_BOOTSTRAP_FD",
-  "TOOLSPELL_READY_FD",
-  "TOOLSPELL_EXIT_WITH_STDIN",
-];
-
 const serverCommand = Command.make(
   "toolspell",
-  { homeDir: homeDirFlag, webOrigin: webOriginFlag, port: portFlag, host: hostFlag },
+  {
+    homeDir: homeDirFlag,
+    webOrigin: webOriginFlag,
+    port: portFlag,
+    host: hostFlag,
+    bootstrapFd: bootstrapFdFlag,
+  },
   (flags) =>
     Effect.gen(function* () {
-      const exitWithStdin = yield* launch.TOOLSPELL_EXIT_WITH_STDIN.pipe(Config.withDefault(false));
-      const readyFd = yield* launch.TOOLSPELL_READY_FD.pipe(Config.option);
-      const config = yield* configLayer(flags);
-      // oxlint-disable-next-line node/no-process-env -- Config can read env but not unset it
-      yield* Effect.sync(() => LAUNCHER_ENV.forEach((name) => delete process.env[name]));
-      const server = Layer.launch(
-        Server.layer(FakeRunner.layer(), announceReady(readyFd)).pipe(Layer.provide(config)),
+      // The launcher's message is the one source for what it decides; its env and the checkout's
+      // `.env` may name another port or home.
+      const bootstrap = yield* Effect.transposeOption(
+        Option.map(flags.bootstrapFd, readDesktopBootstrap),
       );
-      return yield* exitWithStdin ? endWithLauncher(server) : server;
+      const launched = Option.getOrUndefined(bootstrap);
+      const config = ServerConfig.layer({
+        version: packageJson.version,
+        homeDir: serverHomeDir(
+          launched?.home === undefined ? flags.homeDir : Option.some(launched.home),
+        ),
+        host: launched?.host ?? flags.host,
+        port: launched?.port ?? flags.port,
+        webOrigin: flags.webOrigin,
+        staticDir: yield* bundledClientDir,
+        bootstrapToken: Option.map(bootstrap, ({ bootstrapToken }) =>
+          Redacted.make(bootstrapToken),
+        ),
+      });
+      // A child that inherited it would run an Electron app as plain Node.
+      const env = yield* HostProcess.Environment;
+      yield* Effect.sync(() => delete env.ELECTRON_RUN_AS_NODE);
+      const server = Layer.launch(
+        Server.layer(
+          FakeRunner.layer(),
+          announceReady(Option.map(bootstrap, ({ readyFd }) => readyFd)),
+        ).pipe(Layer.provide(config)),
+      );
+      return yield* launched?.exitWithStdin === true ? endWithLauncher(server) : server;
     }),
 ).pipe(
   Command.withDescription("Run the Toolspell server."),

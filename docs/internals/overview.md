@@ -84,24 +84,36 @@ or assumptions about elapsed time.
 
 ## Desktop
 
-The Electron main process stays small. It starts the bundled server with Electron's own Node,
-hands it a one-time token over an inherited pipe, and opens a sandboxed window on the server's
-origin. New native capability goes behind the typed preload bridge, and anything the server can do
-belongs in the RPC contract instead, so remote clients get it too.
+The Electron main process stays small. It starts the bundled server with Electron's own Node and
+`--bootstrap-fd 3`, writes one schema-typed message
+([`desktopBootstrap.ts`](../../packages/contracts/src/desktopBootstrap.ts)) on that inherited pipe
+and closes it, and opens a sandboxed window on the server's origin. The message is the server's
+only launch configuration and takes precedence over its env and the checkout's `.env`, which may
+name another port or home; no launcher value travels through the environment except
+`ELECTRON_RUN_AS_NODE`. A pipe, unlike an env var, is not inherited by every child process or
+visible in process listings, so it can carry the one-time pairing token. App and server ship
+together, so the message needs no compatibility with older servers. New native capability goes
+behind the typed preload bridge, and anything the server can do belongs in the RPC contract
+instead, so remote clients get it too.
 
-The app trusts only its own child, never an answer on the port: it picks a free port and releases
-it before the server binds, and between restarts the port is free again, so another process, even
-another OS user's, can take it. The server writes the origin it serves to a second inherited pipe
-once it listens and holds the token, and the window loads nothing and sends no request to that
-origin until the current run has said so. In `dev:desktop` the window loads Vite instead, which
-binds `127.0.0.1` (`localhost` binds one address family and leaves the other free) and answers a
-fresh challenge with a secret the dev runner gives it and the app
-([`readiness.ts`](../../apps/desktop/src/backend/readiness.ts)).
+The app trusts only its own child, never an answer on the port: it picks a port free on every
+interface and releases it before the server binds, and between restarts the port is free again,
+so another process, even another OS user's, can take it. The server writes `ServerReady` (the
+origin it serves) to the ready fd once it listens and holds the token, and the window loads
+nothing and sends no request to that origin until the current run has said so. In `dev:desktop`
+the window loads Vite instead, which binds `127.0.0.1` (`localhost` binds one address family and
+leaves the other free) and answers a fresh challenge with a secret the dev runner gives it and the
+app ([`readiness.ts`](../../apps/desktop/src/backend/readiness.ts)).
 
 The server's stdin is the app's lifeline: closing it is how quit asks the server to stop, and it
 closes by itself when the app dies, even by SIGKILL, so finalizers run and the home lock is
 released. No app is left then to kill a shutdown that hangs, so the server exits with 1 after the
 app's 5 s grace ([`lifeline.ts`](../../apps/server/src/lifeline.ts)). A server that dies on its
 own is restarted on the same port, so the window keeps its origin and session and the client
-reconnects. Exit code 78 (`SERVER_EXIT_CODE_HOME_IN_USE`) means
-another server holds the home; the app reports it instead of retrying.
+reconnects.
+
+Before its first server, the app waits a few seconds for the home lock to come free: a quick
+relaunch can outrun the previous app's server, which still holds the lock while it stops. If
+another server keeps the home, the app says which (PID and port, from its runtime file) and quits.
+A server that later exits with 78 (`SERVER_EXIT_CODE_HOME_IN_USE`) gets the same report instead
+of a restart.

@@ -280,8 +280,6 @@ const main = async () => {
         }
       : {}),
   };
-  // A bootstrap pipe from an outer launcher does not exist in the dev servers.
-  delete env.TOOLSPELL_BOOTSTRAP_FD;
   // The dev servers need none of them, and a dev server is code under change.
   const withheld = args.keepSecretEnv ? [] : undeclaredSecrets(env);
   for (const name of withheld) delete env[name];

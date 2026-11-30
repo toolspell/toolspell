@@ -2,6 +2,7 @@
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -10,6 +11,7 @@ import type * as Scope from "effect/Scope";
 import * as Electron from "electron";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
+import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import { choosePort, LOOPBACK, readRememberedPort, rememberPort } from "../backend/port.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
@@ -42,6 +44,15 @@ export class DesktopBridgeUntrustedSenderError extends Schema.TaggedError<Deskto
   }
 }
 
+export class DesktopDevelopmentPortRequiredError extends Schema.TaggedError<DesktopDevelopmentPortRequiredError>()(
+  "DesktopDevelopmentPortRequiredError",
+  {},
+) {
+  override get message(): string {
+    return "TOOLSPELL_PORT is missing; start the app with vp run dev:desktop.";
+  }
+}
+
 export class DesktopBridgeInvalidArgumentError extends Schema.TaggedError<DesktopBridgeInvalidArgumentError>()(
   "DesktopBridgeInvalidArgumentError",
   { channel: Schema.Literals([DESKTOP_IPC.openExternal, DESKTOP_IPC.setTheme]) },
@@ -55,6 +66,7 @@ export class DesktopBridgeInvalidArgumentError extends Schema.TaggedError<Deskto
 
 /** What the work Electron's callbacks start needs. */
 type CallbackServices =
+  | FileSystem.FileSystem
   | DesktopEnvironment.DesktopEnvironment
   | DesktopState.DesktopState
   | ElectronApp.ElectronApp
@@ -75,7 +87,8 @@ const withLogPath = (detail: string, logPath: string) =>
 const showFatal = Effect.fn("DesktopApp.showFatal")(function* (input: {
   readonly title: string;
   readonly detail: string;
-  readonly logPath: string;
+  /** None when the log would not help, such as for a problem outside this app. */
+  readonly logPath: Option.Option<string>;
 }) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const state = yield* DesktopState.DesktopState;
@@ -85,7 +98,13 @@ const showFatal = Effect.fn("DesktopApp.showFatal")(function* (input: {
   // The detail can hold the server's raw output; the caller logs the failure as a cause instead.
   yield* logError(input.title);
   if (!environment.background) {
-    yield* electronDialog.showErrorBox(input.title, withLogPath(input.detail, input.logPath));
+    yield* electronDialog.showErrorBox(
+      input.title,
+      Option.match(input.logPath, {
+        onNone: () => input.detail,
+        onSome: (logPath) => withLogPath(input.detail, logPath),
+      }),
+    );
   }
   yield* electronApp.quit;
 });
@@ -100,7 +119,9 @@ const reportFatalStartup = Effect.fn("DesktopApp.reportFatalStartup")(function* 
   yield* showFatal({
     title: STARTUP_FAILURE_TITLE,
     detail: describeCause(cause),
-    logPath: environment.path.join(identity.logDir, DesktopObservability.DESKTOP_LOG_FILE),
+    logPath: Option.some(
+      environment.path.join(identity.logDir, DesktopObservability.DESKTOP_LOG_FILE),
+    ),
   });
 });
 
@@ -109,16 +130,17 @@ const fatalStartupCause =
   <E>(cause: Cause.Cause<E>) =>
     reportFatalStartup(stage, cause).pipe(Effect.andThen(Effect.failCause(cause)));
 
-const backendFatalTitle = (error: DesktopBackendManager.DesktopBackendFatalError) => {
-  switch (error._tag) {
-    case "DesktopBackendHomeInUseError":
-      return "Another Toolspell is using this data";
-    case "DesktopBackendSupervisorError":
-      return "Toolspell's server could not start";
-    default:
-      return "Toolspell's server did not start";
-  }
-};
+/** Another server holds the home, so this app's server cannot start; retrying cannot fix that. */
+const reportHomeInUse = Effect.fn("DesktopApp.reportHomeInUse")(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const owner = yield* DesktopHomeOwner.readHomeOwner();
+  yield* logWarning("Another server holds the home.", { owner: Option.getOrNull(owner) });
+  yield* showFatal({
+    title: "This Toolspell data is in use",
+    detail: DesktopHomeOwner.homeInUseMessage(environment.serverHome, owner),
+    logPath: Option.none(),
+  });
+});
 
 /** Runs the app until a quit asks it to stop; the server stops before the services release. */
 const session = Effect.gen(function* () {
@@ -170,16 +192,22 @@ const session = Effect.gen(function* () {
   const onBackendFatal = Effect.fn("DesktopApp.onBackendFatal")(function* (
     error: DesktopBackendManager.DesktopBackendFatalError,
   ) {
+    if (error._tag === "DesktopBackendHomeInUseError") return yield* reportHomeInUse();
     yield* logError("The server failed.", { serverLog: output.path }, Cause.fail(error));
     yield* showFatal({
-      title: backendFatalTitle(error),
+      title:
+        error._tag === "DesktopBackendSupervisorError"
+          ? "Toolspell's server could not start"
+          : "Toolspell's server did not start",
       detail: `${error.message}\n\n${yield* output.tail}`,
-      logPath: output.path,
+      logPath: Option.some(output.path),
     });
   });
 
   const resolvePort = Effect.gen(function* () {
     if (Option.isSome(environment.configuredPort)) return environment.configuredPort.value;
+    // Vite proxies to the dev runner's port, so a development app must not pick its own.
+    if (environment.isDevelopment) return yield* new DesktopDevelopmentPortRequiredError();
     const file = path.join(environment.userDataPath, "server-port.json");
     const remembered = yield* readRememberedPort(file);
     const port = yield* choosePort(remembered);
@@ -283,6 +311,9 @@ const session = Effect.gen(function* () {
     });
     yield* desktopWindow.ensureMain;
 
+    // A server started while another holds the home can only exit with 78; a quick relaunch
+    // waits for the previous app's server to finish stopping.
+    if (!(yield* DesktopHomeOwner.awaitHomeRelease())) return yield* reportHomeInUse();
     const port = yield* resolvePort;
     if (yield* Ref.get(state.quitting)) return;
     const server = `http://${LOOPBACK}:${port}`;
