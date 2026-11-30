@@ -5,12 +5,12 @@ const { execFileSync } = require("node:child_process");
 
 // Upper bounds, exclusive. The names and descriptions live in .github/labels.json.
 const SIZES = [
-  { max: 10, label: "size:XS" },
-  { max: 30, label: "size:S" },
-  { max: 100, label: "size:M" },
-  { max: 500, label: "size:L" },
-  { max: 1000, label: "size:XL" },
-  { max: Infinity, label: "size:XXL" },
+  { max: 10, label: "pr:size:xs" },
+  { max: 30, label: "pr:size:s" },
+  { max: 100, label: "pr:size:m" },
+  { max: 500, label: "pr:size:l" },
+  { max: 1000, label: "pr:size:xl" },
+  { max: Infinity, label: "pr:size:xxl" },
 ];
 const SIZE_LABELS = new Set(SIZES.map((size) => size.label));
 // Keep aligned with the repo's test entry points and test-only support files.

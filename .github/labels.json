@@ -1,18 +1,26 @@
 [
   {
-    "name": "needs-triage",
+    "name": "issue:triage:needed",
+    "from": "needs-triage",
     "color": "fbca04",
-    "description": "Needs maintainer review and initial categorization."
+    "description": "Needs maintainer review and sorting. The issue templates add it."
   },
   {
-    "name": "needs-more-info",
+    "name": "issue:needs-more-info",
+    "from": "needs-more-info",
     "color": "d4c5f9",
-    "description": "Waiting on the reporter. Gets stale after 7 days without a reply."
+    "description": "Open questions or decisions for the reporter."
   },
   {
-    "name": "stale",
+    "name": "issue:triage:stale",
+    "from": "stale",
     "color": "cfd3d7",
     "description": "Waited 7 days on the reporter without a reply. A maintainer decides whether to close."
+  },
+  {
+    "name": "issue:plan:complete",
+    "color": "0e8a16",
+    "description": "The issue contains a complete plan for implementation."
   },
   {
     "name": "vouch:trusted",
@@ -30,62 +38,89 @@
     "description": "Author is denounced in .github/VOUCHED.td."
   },
   {
-    "name": "needs-rebase",
-    "color": "e99695",
-    "description": "Conflicts with its base branch. Closes after 7 days without activity."
-  },
-  {
-    "name": "triage:closing",
-    "color": "b60205",
-    "description": "Breaks a contribution rule. Closes 72 hours after the notice without activity."
-  },
-  {
-    "name": "triage:keep-open",
+    "name": "pr:keep-open",
+    "from": "triage:keep-open",
     "color": "0e8a16",
     "description": "A maintainer keeps this open; automated closing leaves it alone."
   },
   {
-    "name": "triage:ready",
-    "color": "0075ca",
-    "description": "Passed contribution triage and waits for maintainer review."
+    "name": "pr:needs-rebase",
+    "from": "needs-rebase",
+    "color": "e99695",
+    "description": "Conflicts with its base branch. Closes after 7 days without activity."
   },
   {
-    "name": "size:XS",
-    "color": "0e8a16",
+    "name": "pr:closing",
+    "from": "triage:closing",
+    "color": "b60205",
+    "description": "Breaks a contribution rule. Closes 72 hours after the notice without activity."
+  },
+  {
+    "name": "pr:ready",
+    "from": "triage:ready",
+    "color": "0075ca",
+    "description": "Passed the contribution checks and waits for maintainer review."
+  },
+  {
+    "name": "pr:needs-more-info",
+    "color": "d4c5f9",
+    "description": "Open questions or decisions block this PR."
+  },
+  {
+    "name": "pr:needs-update",
+    "color": "e99695",
+    "description": "No conflict, but an already merged PR changes how this one should be built."
+  },
+  {
+    "name": "pr:fast-lane",
+    "color": "d93f0b",
+    "description": "Merge ahead of other PRs, such as a hotfix or a change other PRs urgently need."
+  },
+  {
+    "name": "pr:size:xs",
+    "from": "size:XS",
+    "color": "1a7f37",
     "description": "0-9 effective changed lines (test files excluded in mixed PRs)."
   },
   {
-    "name": "size:S",
-    "color": "5ebd3e",
+    "name": "pr:size:s",
+    "from": "size:S",
+    "color": "0969da",
     "description": "10-29 effective changed lines (test files excluded in mixed PRs)."
   },
   {
-    "name": "size:M",
-    "color": "fbca04",
+    "name": "pr:size:m",
+    "from": "size:M",
+    "color": "bf8700",
     "description": "30-99 effective changed lines (test files excluded in mixed PRs)."
   },
   {
-    "name": "size:L",
-    "color": "fe7d37",
+    "name": "pr:size:l",
+    "from": "size:L",
+    "color": "bc4c00",
     "description": "100-499 effective changed lines (test files excluded in mixed PRs)."
   },
   {
-    "name": "size:XL",
-    "color": "d93f0b",
+    "name": "pr:size:xl",
+    "from": "size:XL",
+    "color": "cf222e",
     "description": "500-999 effective changed lines (test files excluded in mixed PRs)."
   },
   {
-    "name": "size:XXL",
-    "color": "b60205",
+    "name": "pr:size:xxl",
+    "from": "size:XXL",
+    "color": "8250df",
     "description": "1,000+ effective changed lines (test files excluded in mixed PRs)."
   },
   {
-    "name": "agent-context-increase",
+    "name": "pr:agent-context-increase",
+    "from": "agent-context-increase",
     "color": "5319e7",
     "description": "A maintainer accepts that this PR grows the context every agent session loads."
   },
   {
-    "name": "dependencies",
+    "name": "pr:dependencies",
+    "from": "dependencies",
     "color": "0366d6",
     "description": "Dependency update opened by Dependabot."
   }

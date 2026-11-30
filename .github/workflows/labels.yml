@@ -1,4 +1,5 @@
-# Creates and updates the labels defined in .github/labels.json. It never deletes a label.
+# Creates, renames and updates the labels defined in .github/labels.json. Only main applies them,
+# so a manual run from a branch changes nothing.
 # Adapted from T3 Code's issue-labels.yml (MIT).
 name: Labels
 
@@ -16,6 +17,7 @@ permissions: {}
 jobs:
   sync:
     name: Sync labels
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

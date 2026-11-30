@@ -251,6 +251,23 @@ runs on PRs must also work for
 - Merging a stack through the API needs the asynchronous merge endpoint.
 - Stacks cannot span forks, so only people with write access stack.
 
+A `pr:fast-lane` PR may jump to the front of the merge queue: through GitHub's merge box, or the
+`enqueuePullRequest` GraphQL mutation with `jump: true` (`gh pr merge` cannot). A jump restarts the
+checks of every queued PR, so keep it rare.
+
+### Labels
+
+[`.github/labels.json`](../../.github/labels.json) defines every label and what it means. To change
+one:
+
+1. Edit `.github/labels.json` in a PR. Rename with a `from` key naming the old label, never a
+   delete plus an add: the sync then renames it, so it stays on existing issues and PRs.
+2. Update every place that uses the name in the same PR. The label test in
+   `scripts/github-scripts.test.ts` fails otherwise.
+3. Never create, rename or delete a label with `gh label`, the API or the GitHub UI, and never run
+   the sync by hand from a branch. The change reaches GitHub only when the PR merges to `main`,
+   where `labels.yml` runs by itself.
+
 ## Production build
 
 `vp run build` builds every app. The server build depends on the web build and copies it to

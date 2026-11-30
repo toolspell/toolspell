@@ -21,9 +21,9 @@ const READ_RETRY_MS = 5_000;
 // GitHub stamps a label event and the PR's updatedAt a second or two apart.
 const SAME_MOMENT_MS = 15_000;
 
-const REBASE_LABEL = "needs-rebase";
-const CLOSING_LABEL = "triage:closing";
-const KEEP_OPEN_LABEL = "triage:keep-open";
+const REBASE_LABEL = "pr:needs-rebase";
+const CLOSING_LABEL = "pr:closing";
+const KEEP_OPEN_LABEL = "pr:keep-open";
 const UNVOUCHED_LABEL = LABELS.unvouched;
 
 // `labels` matches a PR that carries any one of them.

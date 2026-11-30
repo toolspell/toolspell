@@ -2,7 +2,7 @@ name: Chore
 description: Propose maintenance that changes no behavior, such as tooling, CI, dependencies, or cleanup.
 type: Chore
 labels:
-  - needs-triage
+  - issue:triage:needed
 body:
   - type: markdown
     attributes:

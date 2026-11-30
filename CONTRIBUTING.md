@@ -24,8 +24,9 @@ The cheapest help is closing things: link the original of a duplicate, say when 
 happens on `main`, and link what superseded a dead PR. A test report on an existing PR beats a
 second PR for the same bug.
 
-An issue labeled `needs-more-info` waits on the reporter. Without a reply in 7 days it gets the
-`stale` label, and a maintainer decides whether to close it.
+An issue labeled `issue:needs-more-info` waits on the reporter. Without a reply in 7 days it gets
+the `issue:triage:stale` label, and a maintainer decides whether to close it.
+[.github/labels.json](.github/labels.json) says what each label means.
 
 ## Rules for a PR
 
@@ -75,7 +76,7 @@ it again.
 
 ### Keep your PR mergeable
 
-A PR that conflicts with its base branch gets a `needs-rebase` label and a comment. If it still
+A PR that conflicts with its base branch gets a `pr:needs-rebase` label and a comment. If it still
 conflicts after 7 days with no activity, it is closed.
 
 <a id="vouched"></a>
@@ -103,7 +104,7 @@ is closed when it is opened.
 ## When your PR is closed
 
 A PR that breaks a rule gets a notice that names the rule and says how to fix it, and a
-`triage:closing` label. It closes 72 hours later. A reply or a push in that time sends it back for
+`pr:closing` label. It closes 72 hours later. A reply or a push in that time sends it back for
 another look.
 
 After it is closed, fix the problem and comment on the PR, or open a focused replacement PR that
