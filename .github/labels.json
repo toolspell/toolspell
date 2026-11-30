@@ -15,7 +15,22 @@
     "name": "issue:triage:stale",
     "from": "stale",
     "color": "cfd3d7",
-    "description": "Waited 7 days on the reporter without a reply. A maintainer decides whether to close."
+    "description": "No activity for 7 days. Closes after 7 more days unless exempt."
+  },
+  {
+    "name": "issue:triage:accepted",
+    "color": "1f883d",
+    "description": "Maintainers accepted the issue and approved working on it. Blocks auto-close."
+  },
+  {
+    "name": "issue:triage:keep-open",
+    "color": "0e8a16",
+    "description": "A maintainer keeps this open. Blocks auto-close."
+  },
+  {
+    "name": "issue:auto-closed",
+    "color": "cfd3d7",
+    "description": "Closed by the stale workflow after 14 days without activity."
   },
   {
     "name": "issue:plan:complete",
