@@ -271,7 +271,7 @@ The settings, the PR title check and the labels are checked. Each workflow below
   `vouch:unvouched`, the issue no label, a maintainer PR `vouch:trusted`. Denounce a test account
   in `VOUCHED.td` and check that its next issue and PR close with the ban comment, then remove it.
   `/recheck-vouch` on a PR relabels it.
-- **PR size**: a fork PR gets one `size:*` label that changes after a push; a PR adding 20 or more
+- **PR size**: a fork PR gets one `pr:size:*` label that changes after a push; a PR adding 20 or more
   test cases gets the test delta comment, which goes away when the cases are removed.
 - **PR limits**: with `PR_LIMITS_ENFORCE` unset, a fourth PR from the test account logs "would
   close"; `gh workflow run pr-limits.yml` logs the sweep. Enforce it

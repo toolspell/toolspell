@@ -2,7 +2,7 @@ name: Feature request
 description: Propose an improvement or new capability. Wait for a maintainer to agree before you open a PR.
 type: Feature
 labels:
-  - needs-triage
+  - issue:triage:needed
 body:
   - type: markdown
     attributes:

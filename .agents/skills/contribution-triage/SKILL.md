@@ -12,7 +12,7 @@ PRs with established violations and mark eligible PRs ready for maintainer revie
 authorized moderation through completion, without per-PR approval requests. This skill does not
 close issues: [vouch.yml](../../../.github/workflows/vouch.yml) closes those of denounced authors,
 and [stale-needs-more-info.yml](../../../.github/workflows/stale-needs-more-info.yml) only labels
-unanswered ones `stale`.
+unanswered ones `issue:triage:stale`.
 
 ## Determine invocation mode and scope
 
@@ -98,7 +98,7 @@ maintainer decision. Report suspected spam; do not ban or threaten a ban.
 ## Apply the outcome
 
 Do not close a PR automatically if a maintainer has commented or reviewed, including on earlier
-heads, or if `triage:keep-open` is present. Comments that triage itself posted are not maintainer
+heads, or if `pr:keep-open` is present. Comments that triage itself posted are not maintainer
 involvement, even when posted from a maintainer's account. Leave protected PRs open for a
 maintainer decision.
 
@@ -106,15 +106,15 @@ In enforcement mode, execute the applicable outcome using the safeguards below. 
 without the required authority, prepare the same actions and comment text but do not write to
 GitHub. Keep the eligibility finding separate from action completion.
 
-- **Eligible.** The assessment is complete and the PR meets the guide. Add `triage:ready`
-  (`gh pr edit <n> -R toolspell/toolspell --add-label triage:ready`) and confirm it is present.
+- **Eligible.** The assessment is complete and the PR meets the guide. Add `pr:ready`
+  (`gh pr edit <n> -R toolspell/toolspell --add-label pr:ready`) and confirm it is present.
   The label asks for maintainer review; it is not a code review or merge approval.
 - **Exempt author.** Record the permission you read and the policy revision. Skip triage; do not
-  add `triage:ready`.
+  add `pr:ready`.
 - **Closure warranted.** The assessment establishes a specific violation. Post an explanation
   under [closure and reconsideration](../../../CONTRIBUTING.md#closure-and-reconsideration), then
   read `gh variable get PR_LIMITS_ENFORCE -R toolspell/toolspell`. When it prints `true`, add
-  `triage:closing` as the last thing you do to the PR, verify that the explanation and the label
+  `pr:closing` as the last thing you do to the PR, verify that the explanation and the label
   are present, and do not close the PR yourself: pr-limits.yml closes it 72 hours after the label.
   Any later activity on the PR, including a further comment or label from you, removes the label;
   treat an author's reply or push as new evidence, reassess, and apply the label again only if
@@ -143,7 +143,7 @@ existing triage comments, open or closed state, and labels. Reassess changes tha
 the finding. Reuse an existing explanation only if it still matches; avoid duplicate comments,
 closures, or labels.
 
-For closure, post the explanation before adding `triage:closing` or closing. If posting fails or
+For closure, post the explanation before adding `pr:closing` or closing. If posting fails or
 its result is ambiguous, read back the comments before retrying. If the comment succeeds but the
 label or the closure fails, keep the comment and retry only the unfinished step after checking
 current state. Handle a failed or ambiguous label the same way. If state still cannot be verified,

@@ -2,7 +2,7 @@
 # or the layer below in a stack), or adds a key the base lacks, such as a new skill.
 # agent-docs.test.ts keeps that file equal to the measured context, so the context cannot grow by
 # editing the file.
-# To accept growth on purpose, a maintainer adds the agent-context-increase label.
+# To accept growth on purpose, a maintainer adds the pr:agent-context-increase label.
 # Adapted from T3 Code's agent-context-budget.yml (MIT).
 name: Agent context budget
 
@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 5
     env:
       BUDGET: scripts/agent-context-budget.json
-      ALLOW_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'agent-context-increase') }}
+      ALLOW_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'pr:agent-context-increase') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,8 +55,8 @@ jobs:
           fi
           printf 'Agent context grew compared to the base branch:\n%s\n' "$grown"
           if [ "$ALLOW_INCREASE" = "true" ]; then
-            echo "Accepted by the agent-context-increase label."
+            echo "Accepted by the pr:agent-context-increase label."
             exit 0
           fi
-          echo "::error file=$BUDGET::Agent context grew compared to the base branch. Cut the added text, or ask a maintainer to add the agent-context-increase label."
+          echo "::error file=$BUDGET::Agent context grew compared to the base branch. Cut the added text, or ask a maintainer to add the pr:agent-context-increase label."
           exit 1

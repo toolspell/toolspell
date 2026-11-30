@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CODEX_BOT, readReviewState, verdict } from "../.github/scripts/codex-review.cjs";
-import { readLabels } from "../.github/scripts/labels.cjs";
+import { readLabels, sync } from "../.github/scripts/labels.cjs";
 import {
   CLOSING_LABEL,
   KEEP_OPEN_LABEL,
@@ -38,12 +38,15 @@ describe("labels.json", () => {
   it("defines every label the scripts, templates, workflows and docs name, once each", () => {
     const labels = readLabels() as ReadonlyArray<{
       name: string;
+      from?: string;
       color: string;
       description: string;
     }>;
     const defined = labels.map((label) => label.name);
     expect(new Set(defined).size).toBe(defined.length);
     for (const label of labels) {
+      expect(label.name).toMatch(/^(?:issue|pr|vouch):[a-z0-9:-]+$/);
+      expect(defined).not.toContain(label.from);
       expect(label.color).toMatch(/^[0-9a-f]{6}$/);
       // GitHub rejects longer descriptions.
       expect(label.description.length).toBeLessThanOrEqual(100);
@@ -60,17 +63,25 @@ describe("labels.json", () => {
         /(?:only-issue-labels|stale-issue-label): (.+)/g,
       ),
     ].map((m) => m[1]!);
-    const budget = /labels\.\*\.name, '([\w-]+)'\)/.exec(
+    const budget = /labels\.\*\.name, '([\w:-]+)'\)/.exec(
       read(".github/workflows/agent-context-budget.yml"),
     );
     const dependabot = [
       ...read(".github/dependabot.yml").matchAll(/^\s+labels: (\[.*\])$/gm),
     ].flatMap((m) => JSON.parse(m[1]!) as ReadonlyArray<string>);
-    const docs = ["CONTRIBUTING.md", ".agents/skills/contribution-triage/SKILL.md"].flatMap(
-      (file) =>
-        [...read(file).matchAll(/`((?:vouch|triage|size):[\w-]+|needs-[\w-]+)`/g)].map(
-          (m) => m[1]!,
-        ),
+    const docFiles = [
+      "CONTRIBUTING.md",
+      ".agents/skills/contribution-triage/SKILL.md",
+      "docs/internals/agent-context.md",
+      "docs/operations/development.md",
+      "docs/backlog.md",
+    ];
+    const docs = docFiles.flatMap((file) =>
+      [...read(file).matchAll(/`((?:vouch|issue|pr):[\w:-]+)`/g)].map((m) => m[1]!),
+    );
+    const renamed = labels.flatMap((label) => (label.from ? [`\`${label.from}\``] : []));
+    expect(docFiles.flatMap((file) => renamed.filter((name) => read(file).includes(name)))).toEqual(
+      [],
     );
     const applied = [
       ...Object.values(LABELS),
@@ -84,11 +95,88 @@ describe("labels.json", () => {
       ...dependabot,
       ...docs,
     ];
-    expect(templates).toContain("needs-triage");
-    expect(stale).toEqual(["needs-more-info", "stale"]);
-    expect(budget?.[1]).toBe("agent-context-increase");
-    expect(dependabot).toContain("dependencies");
+    expect(templates).toContain("issue:triage:needed");
+    expect(stale).toEqual(["issue:needs-more-info", "issue:triage:stale"]);
+    expect(budget?.[1]).toBe("pr:agent-context-increase");
+    expect(dependabot).toContain("pr:dependencies");
     expect(applied.filter((name) => !defined.includes(name!))).toEqual([]);
+  });
+});
+
+describe("label sync", () => {
+  type Label = { id: number; name: string; color: string; description: string };
+  // GitHub matches label names case-insensitively.
+  const fakeGitHub = (initial: ReadonlyArray<Omit<Label, "id">>) => {
+    const store = new Map(
+      initial.map((label, id) => [label.name.toLowerCase(), { ...label, id }] as const),
+    );
+    let nextId = initial.length;
+    const notFound = () => Object.assign(new Error("Not Found"), { status: 404 });
+    const find = (name: string) => store.get(name.toLowerCase());
+    const github = {
+      rest: {
+        issues: {
+          getLabel: async ({ name }: { name: string }) => {
+            const label = find(name);
+            if (!label) throw notFound();
+            return { data: label };
+          },
+          createLabel: async (label: Omit<Label, "id">) => {
+            store.set(label.name.toLowerCase(), { ...label, id: nextId++ });
+          },
+          updateLabel: async ({ name, new_name, ...rest }: Label & { new_name: string }) => {
+            const label = find(name);
+            if (!label) throw notFound();
+            store.delete(name.toLowerCase());
+            store.set(new_name.toLowerCase(), { ...label, ...rest, name: new_name });
+          },
+          deleteLabel: async ({ name }: { name: string }) => {
+            if (!store.delete(name.toLowerCase())) throw notFound();
+          },
+        },
+      },
+    };
+    const names = () =>
+      [...store.values()].map((label) => `${label.id}:${label.name}:${label.color}`).sort();
+    return { github, names };
+  };
+  const core = { info: () => {} };
+  const run = (github: object, labels: ReadonlyArray<object>) =>
+    sync({ github, context, core, labels });
+
+  it("renames in place, so the label stays on issues and PRs, and leaves unknown labels alone", async () => {
+    const { github, names } = fakeGitHub([
+      { name: "size:XS", color: "0e8a16", description: "old" },
+      { name: "bug", color: "d73a4a", description: "GitHub default" },
+    ]);
+    await run(github, [
+      { name: "pr:size:xs", from: "size:XS", color: "1a7f37", description: "new" },
+      { name: "pr:fast-lane", color: "d93f0b", description: "new" },
+    ]);
+    expect(names()).toEqual(["0:pr:size:xs:1a7f37", "1:bug:d73a4a", "2:pr:fast-lane:d93f0b"]);
+  });
+
+  it("deletes the old label when the new name already exists", async () => {
+    const { github, names } = fakeGitHub([
+      { name: "size:XS", color: "0e8a16", description: "old" },
+      { name: "pr:size:xs", color: "ededed", description: "" },
+    ]);
+    await run(github, [
+      { name: "pr:size:xs", from: "size:XS", color: "1a7f37", description: "new" },
+    ]);
+    expect(names()).toEqual(["1:pr:size:xs:1a7f37"]);
+  });
+
+  it("finishes a rename that already ran, and fixes a case-only rename without deleting", async () => {
+    const { github, names } = fakeGitHub([
+      { name: "pr:size:xs", color: "1a7f37", description: "new" },
+      { name: "Docs", color: "0075ca", description: "d" },
+    ]);
+    await run(github, [
+      { name: "pr:size:xs", from: "size:XS", color: "1a7f37", description: "new" },
+      { name: "docs", from: "Docs", color: "0075ca", description: "d" },
+    ]);
+    expect(names()).toEqual(["0:pr:size:xs:1a7f37", "1:docs:0075ca"]);
   });
 });
 
@@ -265,13 +353,13 @@ describe("pr-limits", () => {
 
 describe("pr-size", () => {
   it.each([
-    [0, "size:XS"],
-    [9, "size:XS"],
-    [10, "size:S"],
-    [99, "size:M"],
-    [100, "size:L"],
-    [999, "size:XL"],
-    [1000, "size:XXL"],
+    [0, "pr:size:xs"],
+    [9, "pr:size:xs"],
+    [10, "pr:size:s"],
+    [99, "pr:size:m"],
+    [100, "pr:size:l"],
+    [999, "pr:size:xl"],
+    [1000, "pr:size:xxl"],
   ])("labels %i effective lines %s", (lines, label) => {
     expect(sizeLabel(lines)).toBe(label);
   });
