@@ -215,8 +215,7 @@ where they move.
   level, and three setups racing on a dead marker can still both run (accepted; T3 Code has no
   claim at all). Trigger: the first regression; then extract the claim and test it.
 - **More contributors or cloud agents**: a devcontainer; a patch policy and unused-patch check at
-  the first `pnpm patch`; `.env` loading at the first per-developer setting; a dev memory limit at
-  the first leaking dev server.
+  the first `pnpm patch`; a dev memory limit at the first leaking dev server.
 - **Desktop packaging, also**: launch the built app in CI under xvfb; server tracing for installed
   apps beyond the local trace file (OTLP export, browser spans).
 - **Web, later**: keyboard shortcuts (one `mod` key, keyboard layouts, ignored while typing);

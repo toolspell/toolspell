@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ALL_AUTH_SCOPES, STANDARD_AUTH_SCOPES } from "@toolspell/contracts";
 import { launch, settings } from "@toolspell/contracts/config";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -155,6 +156,10 @@ process.stderr.on("error", () => {});
 // @toolspell/contracts/desktop) when another server holds the home. Restarting cannot fix 78, so
 // launchers such as the desktop app report it instead.
 Command.run(serverCommand, { version: packageJson.version }).pipe(
-  Effect.provide(NodeServices.layer),
+  Effect.provide(
+    ConfigProvider.layer(
+      ServerConfig.envProvider(ServerConfig.findCheckout(import.meta.dirname)),
+    ).pipe(Layer.provideMerge(NodeServices.layer)),
+  ),
   NodeRuntime.runMain,
 );
