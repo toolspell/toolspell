@@ -16,12 +16,16 @@ not, where it goes instead. A maintainer audits the whole file against it with t
 
 ## Propose first
 
-Any extension starts as a proposal to the maintainer, not an edit: a new rule, a longer bullet, a
-new link or section, a new skill or a longer description. The proposal names:
+Any change to AGENTS.md or a skill description starts as a proposal to the maintainer, not an
+edit: an addition, a rewrite, a cut, or a removal, including a trim that makes room for an
+addition. The proposal names:
 
-- the exact text and the section it goes in, and the byte change;
-- the mistake it prevents, with evidence that agents make it (a thread, a PR, a review finding),
-  and how often that situation comes up;
+- the exact text before and after, the section, and the byte change;
+- for a mistake agents have made: the proof (a thread, a PR, a review finding) and an estimate of
+  how likely it is to happen again;
+- for a costly risk no agent has hit yet: what the risk is, why an agent would run into it, and
+  what it would cost, so the maintainer can see which concern it answers;
+- for a cut or move: why the text exists and where the rule survives (see below);
 - the homes below that were considered, and why none reaches the agent in time.
 
 ## Judge with project context only
