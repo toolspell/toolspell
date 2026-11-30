@@ -430,6 +430,9 @@ importers:
       '@oxlint/plugins':
         specifier: 'catalog:'
         version: 1.94.0
+      '@toolspell/contracts':
+        specifier: workspace:*
+        version: link:../packages/contracts
       effect:
         specifier: 'catalog:'
         version: 4.1.5
