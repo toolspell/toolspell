@@ -83,6 +83,16 @@ export const readSkills = (): ReadonlyArray<Skill> =>
     })
     .toSorted((a, b) => a.id.localeCompare(b.id));
 
+/** Why each id gets no routing eval: a manual skill, or no skill by that name. */
+export const unroutable = (ids: ReadonlyArray<string>, skills: ReadonlyArray<Skill>) =>
+  ids.flatMap((id) => {
+    const skill = skills.find((entry) => entry.id === id);
+    if (skill === undefined) return [`${id}: no such skill.`];
+    return skill.manual
+      ? [`${id} is manual: no agent routes to it, so it has no routing eval.`]
+      : [];
+  });
+
 export const listedBytes = (skill: Skill) =>
   Object.values(skill.listed).reduce((sum, value) => sum + Buffer.byteLength(value, "utf8"), 0);
 

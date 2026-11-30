@@ -15,7 +15,7 @@ import {
   staleSkills,
   writeReceipts,
 } from "../../scripts/lib/receipts.ts";
-import { readSkills } from "../../scripts/lib/skills.ts";
+import { readSkills, unroutable } from "../../scripts/lib/skills.ts";
 import { loadCases, type RoutingCase } from "./cases.ts";
 import { runClaude } from "./claude.ts";
 import { runCodex } from "./codex.ts";
@@ -136,6 +136,8 @@ if (command === "optimize") {
   const stale = staleSkills(skills, receipts).map((skill) => skill.id);
   const everything = values.all || values.personal;
   const selected = values.skill ?? (everything ? skills.map((skill) => skill.id) : stale);
+  const rejected = unroutable(selected, readSkills());
+  if (rejected.length > 0) fail(rejected.join("\n"));
   if (selected.length === 0) {
     const { errors } = checkReceipts(skills, receipts);
     if (errors.length > 0) fail(`The current receipts fail the check:\n${errors.join("\n")}`);

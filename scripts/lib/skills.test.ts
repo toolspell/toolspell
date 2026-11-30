@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { listedFields, parseYamlFields, setDescription } from "./skills.ts";
+import { listedFields, parseYamlFields, setDescription, type Skill, unroutable } from "./skills.ts";
 
 describe("listedFields", () => {
   it.each([
@@ -52,5 +52,28 @@ describe("setDescription", () => {
     expect(next.replace(/^description:.*$/m, "")).toBe(
       text.replace(/^description:.*(\n {2}.*)*$/m, ""),
     );
+  });
+});
+
+describe("unroutable", () => {
+  const skill = (id: string, manual: boolean): Skill => ({
+    id,
+    file: `.agents/skills/${id}/SKILL.md`,
+    listed: { name: id, description: "Does things." },
+    upstream: undefined,
+    manual,
+  });
+  const skills = [skill("routed", false), skill("by-hand", true)];
+
+  it.each([
+    ["a routed skill", "routed", []],
+    [
+      "a manual skill",
+      "by-hand",
+      ["by-hand is manual: no agent routes to it, so it has no routing eval."],
+    ],
+    ["an unknown id", "typo", ["typo: no such skill."]],
+  ] as const)("explains %s", (_case, id, reasons) => {
+    expect(unroutable([id], skills)).toEqual(reasons);
   });
 });

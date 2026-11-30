@@ -23,7 +23,7 @@ const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
 // What loads in every session, in bytes (about 4 per token). CLAUDE.md only imports AGENTS.md.
 // A skill counts only the fields its listing shows; the body loads when the skill is used.
-// A manual skill counts too: Codex's docs do not say whether it still lists one.
+// A manual skill counts too: Codex still lists it.
 const measureAlwaysLoaded = () => ({
   agentsMdBytes: bytes(read("AGENTS.md")),
   ...Object.fromEntries(readSkills().map((skill) => [`skill:${skill.id}`, listedBytes(skill)])),
