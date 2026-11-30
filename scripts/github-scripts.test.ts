@@ -77,7 +77,6 @@ describe("labels.json", () => {
       ".agents/skills/file-issue/SKILL.md",
       "docs/internals/agent-context.md",
       "docs/operations/development.md",
-      "docs/backlog.md",
     ];
     const docs = docFiles.flatMap((file) =>
       [...read(file).matchAll(/`((?:vouch|issue|pr):[\w:-]+)`/g)].map((m) => m[1]!),

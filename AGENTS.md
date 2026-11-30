@@ -158,7 +158,7 @@ screenshots.
   `@codex review` only after a significant change since its last review: new behavior, a redesign
   of reviewed logic, or a change to auth, stored formats, or the wire protocol.
 - Review findings beyond the task, issue, or PR scope are not automatically this PR's work. Weigh
-  whether one matters now, defer it to the [backlog](docs/backlog.md), or ask when in doubt.
+  whether one matters now; ask when in doubt.
 
 ## Code Review Rules
 
@@ -193,10 +193,7 @@ Most code changes need no doc change; agents can read the code.
 ## Plans and work artifacts
 
 Do not commit implementation plans, research notes, or agent scratch files. Keep temporary
-material outside the worktree. A merged PR is the implementation record. Deferred work and
-verification checklists live in [the backlog](docs/backlog.md) (no task status; that belongs in
-the thread). Add an entry when something is deliberately
-deferred, and remove it in the commit that lands it.
+material outside the worktree. A merged PR is the implementation record.
 
 ## How it works
 
