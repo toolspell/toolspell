@@ -74,6 +74,7 @@ describe("labels.json", () => {
     const docFiles = [
       "CONTRIBUTING.md",
       ".agents/skills/contribution-triage/SKILL.md",
+      ".agents/skills/file-issue/SKILL.md",
       "docs/internals/agent-context.md",
       "docs/operations/development.md",
       "docs/backlog.md",

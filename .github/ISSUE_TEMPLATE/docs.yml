@@ -1,6 +1,7 @@
 name: Docs
 description: Report documentation that is wrong, missing, or unclear.
 type: Docs
+title: "docs(<scope>): <summary>"
 labels:
   - issue:triage:needed
 body:
@@ -31,3 +32,38 @@ body:
     attributes:
       label: Suggested change
       description: What the docs should say instead, if you know.
+
+  - type: dropdown
+    id: effort
+    attributes:
+      label: Size
+      description: How large the work looks to you. Triage sets the Effort field from it.
+      options:
+        - Not sure
+        - "xs: a few lines"
+        - "s: under a day"
+        - "m: a few days"
+        - "l: about a week"
+        - "xl: several weeks"
+        - "xxl: needs splitting"
+
+  - type: dropdown
+    id: value
+    attributes:
+      label: Value
+      description: Where the main value of doing this lands.
+      options:
+        - Not sure
+        - User experience
+        - Product
+        - Technical quality
+        - Security
+        - Human processes
+        - Agent processes
+        - Cost & speed
+
+  - type: textarea
+    id: watch-out
+    attributes:
+      label: Watch out
+      description: Anything specific to be especially careful about. Leave empty if nothing.

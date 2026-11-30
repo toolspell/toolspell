@@ -2,6 +2,7 @@
 name: Bug report
 description: Report broken behavior, regressions, crashes, or reliability problems.
 type: Bug
+title: "fix(<scope>): <what breaks>"
 labels:
   - issue:triage:needed
 body:
@@ -114,3 +115,38 @@ body:
     attributes:
       label: Workaround
       description: A temporary workaround, if you found one.
+
+  - type: dropdown
+    id: effort
+    attributes:
+      label: Size
+      description: How large the work looks to you. Triage sets the Effort field from it.
+      options:
+        - Not sure
+        - "xs: a few lines"
+        - "s: under a day"
+        - "m: a few days"
+        - "l: about a week"
+        - "xl: several weeks"
+        - "xxl: needs splitting"
+
+  - type: dropdown
+    id: value
+    attributes:
+      label: Value
+      description: Where the main value of doing this lands.
+      options:
+        - Not sure
+        - User experience
+        - Product
+        - Technical quality
+        - Security
+        - Human processes
+        - Agent processes
+        - Cost & speed
+
+  - type: textarea
+    id: watch-out
+    attributes:
+      label: Watch out
+      description: Anything specific to be especially careful about. Leave empty if nothing.
