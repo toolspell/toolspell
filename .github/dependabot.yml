@@ -1,4 +1,4 @@
-# Keeps the commit-hash pins of GitHub Actions fresh. npm updates are deferred (docs/backlog.md).
+# Keeps the commit-hash pins of GitHub Actions and the pnpm workspace dependencies fresh.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -18,4 +18,26 @@ updates:
       prefix: chore
       include: scope
     # Replaces the default labels Dependabot creates outside .github/labels.json; it ignores `[]`.
+    labels: ["pr:dependencies"]
+
+  # "npm" covers pnpm, catalogs included; one entry at the root updates the whole workspace.
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      npm:
+        patterns: ["*"]
+    # At most one dependency PR open at a time.
+    open-pull-requests-limit: 1
+    # Well above pnpm's minimumReleaseAge (1 day), which cooldown does not enforce for transitive
+    # dependencies: a too-young one fails the frozen install until it is a day old.
+    cooldown:
+      default-days: 7
+    # Keeps exact versions exact instead of widening them to ranges.
+    versioning-strategy: increase
+    commit-message:
+      prefix: chore
+      include: scope
     labels: ["pr:dependencies"]
