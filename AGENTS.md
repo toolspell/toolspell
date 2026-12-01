@@ -12,6 +12,10 @@ reaches it the same way.
   that makes the correct behavior unsurprising.
 - Measure twice, cut once, and yagni. Fight scope creep. Honor the developer's intent in a minimal
   and realistic way.
+- Yagni cuts features, never the strength of a solution. What you adopt from T3 Code stays as
+  strong as theirs; what you invent stays as small as it can be. Before you build, show in a
+  short block of its own what you leave out, what you improve on T3 Code and why, and what you
+  weaken. Weakening needs the maintainer's OK.
 - Treat this file as good defaults, not hard rules; the developer's preferences override it. If a
   rule fights the task in front of you, say so loudly and get a human sign-off before breaking it.
 - Performance is a feature. Watch what crosses the socket, what re-renders, and what animates.
@@ -175,11 +179,12 @@ Review each changed file against the doc that owns its rules, and read that doc 
 
 Most code changes need no doc change; agents can read the code.
 
-- `AGENTS.md` and skill descriptions load in every session. Add a rule only if it changes behavior
-  often, and put details behind a link. Propose any change to either to the maintainer before
-  making it, and follow [Agent context](docs/internals/agent-context.md) for where it belongs.
-  Their bytes are budgeted in `scripts/agent-context-budget.json`; growth needs the maintainer's
-  OK. A changed skill description or eval case needs a fresh [skill eval](evals/README.md) receipt.
+- `AGENTS.md` and skill and role descriptions load in every session. Add a rule only if it
+  changes behavior often, and put details behind a link. Propose any change to them to the
+  maintainer before making it, and follow [Agent context](docs/internals/agent-context.md) for
+  where it belongs. Their bytes are budgeted in `scripts/agent-context-budget.json`; growth needs
+  the maintainer's OK. A changed skill description or eval case needs a fresh
+  [skill eval](evals/README.md) receipt.
 - `docs/internals/`: decisions and their reasons, cross-component constraints, traps the source
   hides. Ask what a maintainer would get wrong without it; if the code answers that, leave it out.
   A reason local to one spot goes in a code comment.

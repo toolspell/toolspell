@@ -8,6 +8,7 @@ import { checkReceipts, readReceipts } from "./lib/receipts.ts";
 import {
   listedBytes,
   overlayFile,
+  parseFrontMatter,
   parseYamlFields,
   readOverlay,
   readSkills,
@@ -21,17 +22,35 @@ const tracked = markdownFiles();
 const read = (file: string) => NodeFS.readFileSync(NodePath.join(root, file), "utf8");
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
 
+// Claude Code lists each role's name, description and tools; the body loads when the role runs.
+// It skips a file without both name and description, such as a README.
+const AGENTS_DIR = ".claude/agents";
+const roles = tracked
+  .filter((file) => file.startsWith(`${AGENTS_DIR}/`))
+  .map((file) => parseFrontMatter(read(file)))
+  .filter((fields) => fields.name && fields.description);
+
 // What loads in every session, in bytes (about 4 per token). CLAUDE.md only imports AGENTS.md.
 // A skill counts only the fields its listing shows; the body loads when the skill is used.
 // A manual skill counts too: Codex still lists it.
 const measureAlwaysLoaded = () => ({
   agentsMdBytes: bytes(read("AGENTS.md")),
   ...Object.fromEntries(readSkills().map((skill) => [`skill:${skill.id}`, listedBytes(skill)])),
+  ...Object.fromEntries(
+    roles.map((fields) => [
+      `agent:${fields.name}`,
+      bytes(fields.name ?? "") + bytes(fields.description ?? "") + bytes(fields.tools ?? ""),
+    ]),
+  ),
 });
 const BUDGET = "scripts/agent-context-budget.json";
 
 const agentFiles = tracked.filter(
-  (file) => file === "AGENTS.md" || file === "CLAUDE.md" || file.startsWith(".agents/"),
+  (file) =>
+    file === "AGENTS.md" ||
+    file === "CLAUDE.md" ||
+    file.startsWith(".agents/") ||
+    file.startsWith(`${AGENTS_DIR}/`),
 );
 
 describe("agent docs", () => {

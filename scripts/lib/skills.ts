@@ -42,7 +42,7 @@ export const parseYamlFields = (block: string): Readonly<Record<string, string>>
   return fields;
 };
 
-const parseFrontMatter = (text: string) =>
+export const parseFrontMatter = (text: string) =>
   parseYamlFields(/^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "");
 
 const unquote = (value: string) => {

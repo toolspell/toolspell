@@ -62,8 +62,8 @@
       "claude": {
         "status": "ran",
         "model": "opus",
-        "harness": "claude 2.1.332",
-        "date": "2026-11-29",
+        "harness": "claude 2.1.333",
+        "date": "2026-12-01",
         "cases": {
           "split-feature": "3/3",
           "rebase-stack": "3/3",
@@ -98,6 +98,35 @@
           "control-single-pr": "0/3",
           "control-new-branch": "3/3"
         }
+      }
+    }
+  },
+  "orchestrate-work": {
+    "inputHash": "sha256:40ec2207181527c193a85919d6db55bcd25e8bca390d4d5c47ba959ec4735fb3",
+    "providers": {
+      "claude": {
+        "status": "ran",
+        "model": "opus",
+        "harness": "claude 2.1.333",
+        "date": "2026-12-01",
+        "cases": {
+          "run-plan-overnight": "3/3",
+          "plan-phases": "3/3",
+          "parallel-lanes-cost": "3/3",
+          "control-rename": "3/3",
+          "control-lookup": "3/3"
+        },
+        "before": {
+          "run-plan-overnight": "3/3",
+          "plan-phases": "3/3",
+          "parallel-lanes-cost": "3/3",
+          "control-rename": "3/3",
+          "control-lookup": "3/3"
+        }
+      },
+      "codex": {
+        "status": "skipped",
+        "reason": "not selected in this run"
       }
     }
   },

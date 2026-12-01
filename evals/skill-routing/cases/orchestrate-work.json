@@ -1,0 +1,33 @@
+[
+  {
+    "id": "run-plan-overnight",
+    "prompt": "The plan for the job runner has five checkbox groups. Work through all of them tonight with subagents and open the PRs; I'll look in the morning.",
+    "expect": "orchestrate-work",
+    "source": "The T3 alignment night (2026-11-30): 64 subagents, 58 of them on Opus, run without roles or an estimate."
+  },
+  {
+    "id": "plan-phases",
+    "prompt": "Before anyone writes code, plan how we split the auth rework into phases and which agents do which part.",
+    "expect": "orchestrate-work",
+    "source": "The maintainer asked about six times to delegate during planning (retrospective, 2026-12-01)."
+  },
+  {
+    "id": "parallel-lanes-cost",
+    "prompt": "This change spans server, web and desktop. Can we run it in parallel, and how much of my weekly usage would that take?",
+    "expect": "orchestrate-work",
+    "source": "The maintainer's request for an estimate before large runs (retrospective, 2026-12-01).",
+    "holdout": true
+  },
+  {
+    "id": "control-rename",
+    "prompt": "Rename the jobId parameter in Runner.ts to id and update its callers.",
+    "expect": null,
+    "source": "Control: a single bounded edit needs no orchestration."
+  },
+  {
+    "id": "control-lookup",
+    "prompt": "Where is the WebSocket reconnect backoff configured?",
+    "expect": null,
+    "source": "Control: one lookup."
+  }
+]

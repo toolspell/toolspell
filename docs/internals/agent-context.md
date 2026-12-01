@@ -1,14 +1,15 @@
 # Agent context
 
-AGENTS.md and the skill descriptions reach every agent session before any task starts, so every
-byte there costs every session. This page decides whether a proposed rule belongs there and, if
-not, where it goes instead. A maintainer audits the whole file against it with the manual
+AGENTS.md and the skill and role descriptions reach every agent session before any task starts, so
+every byte there costs every session. This page decides whether a proposed rule belongs there and,
+if not, where it goes instead. A maintainer audits the whole file against it with the manual
 [review-agents-md](../../.agents/skills/review-agents-md/SKILL.md) skill.
 
 ## What loads, and how growth is approved
 
-- AGENTS.md (CLAUDE.md only imports it) and each skill's listed fields: name, description, and
-  Claude Code's `when_to_use`.
+- AGENTS.md (CLAUDE.md only imports it), each skill's listed fields (name, description, and
+  Claude Code's `when_to_use`), and each Claude Code role file's name and description in
+  `.claude/agents`.
 - [`scripts/agent-context-budget.json`](../../scripts/agent-context-budget.json) records their
   bytes, and the agent-docs test keeps it equal to what is measured. The `Agent context budget`
   check fails a PR that raises a value or adds a key until a maintainer adds the
@@ -16,8 +17,8 @@ not, where it goes instead. A maintainer audits the whole file against it with t
 
 ## Propose first
 
-Any change to AGENTS.md or a skill description starts as a proposal to the maintainer, not an
-edit: an addition, a rewrite, a cut, or a removal, including a trim that makes room for an
+Any change to AGENTS.md or a skill or role description starts as a proposal to the maintainer, not
+an edit: an addition, a rewrite, a cut, or a removal, including a trim that makes room for an
 addition. The proposal names:
 
 - the exact text before and after, the section, and the byte change;
