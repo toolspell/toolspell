@@ -1,4 +1,4 @@
-// The desktop app's session with its own server: the main process trades the launch's bootstrap
+// The desktop app's session with its own server: the main process trades the run's bootstrap
 // credential for a bearer token, which the window asks for over IPC. Adapted from T3 Code (MIT):
 // apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts.
 import {

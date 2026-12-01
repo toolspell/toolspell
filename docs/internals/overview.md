@@ -153,7 +153,7 @@ only launch configuration and takes precedence over its env and the checkout's `
 name another port, home or web origin; it names Vite as the web origin in `dev:desktop`, and
 otherwise none, so the server's links name its own origin. No launcher value travels through the
 environment except `ELECTRON_RUN_AS_NODE`. A pipe, unlike an env var, is not inherited by every child process or
-visible in process listings, so it can carry the launch's bootstrap secret and token. App and server ship
+visible in process listings, so it can carry the run's bootstrap secret and token. App and server ship
 together, so the message needs no compatibility with older servers. New native capability goes
 behind the typed preload bridge ([`desktop.ts`](../../packages/contracts/src/desktop.ts)): a method
 in [`ipc/methods/`](../../apps/desktop/src/ipc/methods) with payload schemas from
@@ -169,7 +169,7 @@ so another process, even another OS user's, can take it. The server writes `Serv
 origin it serves) to the ready fd once it listens and holds the token. Until the current run has
 said so, the bridge gives the window no address and a guard cancels the window's requests to the
 server's origin, so a process holding the port between runs never receives the bearer token. The
-main process trades the launch's bootstrap credential at `/oauth/token` for that token
+main process trades the run's bootstrap credential at `/oauth/token` for that token
 ([`DesktopLocalEnvironmentAuth.ts`](../../apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts))
 and keeps it: each exchange ends the app's earlier desktop session, so it exchanges again only for
 a token the window reports refused. The token comes only while a run is ready, so the web app waits

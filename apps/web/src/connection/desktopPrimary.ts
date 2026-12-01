@@ -17,7 +17,7 @@ import * as Effect from "effect/Effect";
 export const desktopPrimaryTarget = (
   bridge: DesktopBridge,
 ): Effect.Effect<EnvironmentTarget, BearerTokenUnavailableError> => {
-  // The main process trades the launch's credential for one session and keeps its token.
+  // The main process trades the run's credential for one session and keeps its token.
   const provider = makeBearerTokenProvider((refused) => bridge.getBearerToken(refused));
   const credential = new BearerCredential({ provider });
   // Straight from the bridge: the provider's cached token would not wait for the next run.
