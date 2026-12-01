@@ -54,7 +54,7 @@ const handlersFor = (session: EnvironmentAuth.AuthenticatedSession) =>
               scopes: scopes.filter((scope) => session.scopes.includes(scope)),
               subject: EnvironmentAuth.AUTH_SUBJECTS.pairingLink,
             })
-            .pipe(Effect.orDie),
+            .pipe(Effect.catchTags({ SqlError: Effect.die })),
         "auth.listSessions": () => auth.listClientSessions(session.id).pipe(Effect.orDie),
         "auth.revokeSession": ({ sessionId }) =>
           auth.revokeSession(sessionId).pipe(Effect.asVoid, Effect.orDie),

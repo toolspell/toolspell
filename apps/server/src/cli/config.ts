@@ -1,5 +1,5 @@
 import { settings } from "@toolspell/shared/config";
-import { resolveHomeDir } from "@toolspell/shared/runtimeState";
+import { resolveHomeDir, type RunningServer } from "@toolspell/shared/runtimeState";
 import * as Option from "effect/Option";
 import { Flag } from "effect/cli";
 
@@ -19,14 +19,18 @@ export const serverHomeDir = (flag: Option.Option<string>) =>
 
 /**
  * The config of a CLI command that works on a home's storage, beside its running server or
- * instead of one. Only the home matters; the running server's record has its origins.
+ * instead of one. Only the home matters, and the running server's mode and host, which decide the
+ * auth policy its grants follow; the running server's record has its origins.
  */
-export const layerCommandConfig = (homeDir: Option.Option<string>) =>
+export const layerCommandConfig = (
+  homeDir: Option.Option<string>,
+  running?: Pick<RunningServer, "mode" | "host">,
+) =>
   ServerConfig.layer({
     version: packageJson.version,
-    mode: "web",
+    mode: running?.mode ?? "web",
     homeDir: serverHomeDir(homeDir),
-    host: "127.0.0.1",
+    host: running?.host ?? "127.0.0.1",
     port: 0,
     webOrigin: Option.none(),
     staticDir: Option.none(),

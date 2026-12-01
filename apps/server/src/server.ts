@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import { HttpRouter, HttpServer, UrlParams } from "effect/http";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { ServerConfig } from "./config.ts";
 import * as EffectWorker from "./core/EffectWorker.ts";
@@ -49,11 +50,13 @@ export const layerServices = <E, R>(runner: Layer.Layer<Runner, E, R>) => {
 
 // Without a launcher that signs itself in, print a fresh admin link: whoever started the
 // server on this machine is its owner. Other devices pair from Settings.
-const layerStartupAccess = Layer.effectDiscard(
+export const layerStartupAccess = Layer.effectDiscard(
   Effect.gen(function* () {
     const config = yield* ServerConfig;
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
     if (Option.isSome(config.bootstrapToken) || Option.isSome(config.bootstrapSecret)) return;
+    if (!EnvironmentAuthPolicy.acceptsPairingLinks(yield* policy.getDescriptor)) return;
     const grant = yield* auth.createPairingGrant({
       scopes: ALL_AUTH_SCOPES,
       subject: EnvironmentAuth.AUTH_SUBJECTS.startup,

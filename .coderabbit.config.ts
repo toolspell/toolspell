@@ -8,7 +8,7 @@ const isGated = ({ pr }: CodeRabbitContext) => !UNGATED_AUTHORS.has(pr?.authorAs
 const AUTH_PATHS = [
   "apps/server/src/auth/**",
   "apps/server/src/{http,ws,server}.ts",
-  "apps/server/src/cli/auth.ts",
+  "apps/server/src/cli/{auth,pair}.ts",
   "packages/contracts/src/{auth,rpc,environmentHttp,desktopIpc}.ts",
   "packages/shared/src/desktopBootstrapToken.ts",
   "apps/desktop/src/preload.ts",

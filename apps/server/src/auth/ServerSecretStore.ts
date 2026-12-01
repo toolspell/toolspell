@@ -1,4 +1,5 @@
 // Adapted from T3 Code (MIT): apps/server/src/auth/ServerSecretStore.ts.
+import { syncDirectory } from "@toolspell/shared/atomicWrite";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -97,7 +98,9 @@ const make = Effect.fn("ServerSecretStore.make")(function* (options: { readonly 
 
   /**
    * Publishes the fully written secret under its name with a hard link, which fails instead of
-   * replacing a secret another process created first. Readers never see a partial file.
+   * replacing a secret another process created first. Readers never see a partial file. The
+   * directory syncs keep the name, and the secrets directory's own, through a crash: a lost key
+   * would sign every device out.
    */
   const create = Effect.fn("ServerSecretStore.create")(function* (file: string, value: Uint8Array) {
     const temp = `${file}.${yield* random.uuidV4()}.tmp`;
@@ -109,10 +112,16 @@ const make = Effect.fn("ServerSecretStore.make")(function* (options: { readonly 
           yield* handle.sync;
         }),
       );
-      return yield* fs.link(temp, file).pipe(
+      const published = yield* fs.link(temp, file).pipe(
         Effect.as(true),
         Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.succeed(false)),
       );
+      if (published) {
+        yield* Effect.forEach([directory, path.dirname(directory)], syncDirectory).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+        );
+      }
+      return published;
     }).pipe(
       Effect.ensuring(fs.remove(temp, { force: true }).pipe(Effect.ignore)),
       Effect.mapError(

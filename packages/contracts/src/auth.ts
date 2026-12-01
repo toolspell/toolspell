@@ -52,6 +52,16 @@ export class AuthorizationError extends Schema.TaggedError<AuthorizationError>()
   },
 ) {}
 
+/** The server's auth policy takes no pairing links: it is the desktop app's own server. */
+export class PairingLinksDisabledError extends Schema.TaggedError<PairingLinksDisabledError>()(
+  "PairingLinksDisabledError",
+  {},
+) {
+  override get message() {
+    return "This server signs in only the desktop app that started it, so it takes no pairing links.";
+  }
+}
+
 /** Checks each RPC call against the scopes of the session that opened the socket. */
 export class RpcAuthorization extends RpcMiddleware.Service<RpcAuthorization>()(
   "toolspell/contracts/RpcAuthorization",

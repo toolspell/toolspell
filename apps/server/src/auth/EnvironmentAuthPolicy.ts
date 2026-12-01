@@ -38,6 +38,10 @@ const resolveServerAuthPolicy = (
   return config.mode === "desktop" ? "desktop-managed-local" : "loopback-browser";
 };
 
+/** Whether a server under this descriptor takes pairing links, from Settings or `toolspell pair`. */
+export const acceptsPairingLinks = (descriptor: ServerAuthDescriptor) =>
+  descriptor.bootstrapMethods.includes("one-time-token");
+
 export const layer = Layer.effect(
   EnvironmentAuthPolicy,
   Effect.gen(function* () {

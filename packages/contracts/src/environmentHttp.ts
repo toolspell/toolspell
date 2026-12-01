@@ -114,7 +114,7 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     HttpApiEndpoint.post("pair", "/api/auth/pair", {
       payload: PairRequest,
       success: SessionStatus,
-      error: EnvironmentHttpUnauthorizedError,
+      error: [EnvironmentHttpUnauthorizedError, EnvironmentHttpForbiddenError],
     }).middleware(EnvironmentSameOrigin),
   )
   .add(
@@ -128,7 +128,11 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
       headers: OptionalDpopProofHeaders,
       payload: AuthTokenExchangeRequest,
       success: AuthAccessTokenResult,
-      error: [EnvironmentHttpBadRequestError, EnvironmentHttpUnauthorizedError],
+      error: [
+        EnvironmentHttpBadRequestError,
+        EnvironmentHttpUnauthorizedError,
+        EnvironmentHttpForbiddenError,
+      ],
     }),
   )
   .add(

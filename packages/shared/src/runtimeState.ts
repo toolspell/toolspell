@@ -16,6 +16,10 @@ export const RunningServer = Schema.Struct({
   origin: Schema.String,
   /** What a browser opens: Vite in dev, which proxies to the server. */
   webOrigin: Schema.String,
+  /** With `host`, decides the server's auth policy, which `pair` follows. */
+  mode: Schema.Literals(["web", "desktop"]),
+  /** The interface the server binds. */
+  host: Schema.String,
   startedAt: Schema.String,
 });
 export type RunningServer = typeof RunningServer.Type;

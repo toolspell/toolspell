@@ -16,7 +16,7 @@ Any pull request that changes one of these is not auto-approvable and requires h
   `apps/server/src/{http,ws,server}.ts` (routes, socket admission, cross-origin reads, trace
   redaction, Content Security Policy),
   `packages/shared/src/desktopBootstrapToken.ts` (the desktop app's derived tokens),
-  `apps/server/src/cli/auth.ts` (access changes from the server's machine),
+  `apps/server/src/cli/{auth,pair}.ts` (access changes from the server's machine),
   `apps/desktop/src/ipc/**`, `packages/contracts/src/desktopIpc.ts`,
   `apps/desktop/src/preload.ts`, `apps/desktop/src/window/DesktopWindow.ts` and
   `apps/desktop/src/electron/ElectronSession.ts` (desktop window isolation), and

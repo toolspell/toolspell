@@ -24,7 +24,7 @@ import * as ServerSecretStore from "./ServerSecretStore.ts";
 export const DEFAULT_SESSION_TTL = Duration.days(30);
 export const DEFAULT_WEBSOCKET_TICKET_TTL = Duration.minutes(5);
 /** Tickets in use at once; past it, an upgrade waits for older tickets to expire. */
-const MAX_SPENT_TICKETS = 10_000;
+export const MAX_SPENT_TICKETS = 10_000;
 // Timers stand still while the machine sleeps, so the clock is read again at least this often.
 const EXPIRY_CHECK_INTERVAL = Duration.minutes(1);
 const SIGNING_SECRET_NAME = "server-signing-key";
@@ -64,6 +64,8 @@ const WebSocketClaims = Schema.Struct({
   sid: AuthSessionId,
   /** Its id, which the server refuses to see twice. */
   jti: Schema.String,
+  /** The server run that issued it. A restart forgets spent ids, so it refuses earlier runs'. */
+  run: Schema.String,
   /** The route the ticket opens. */
   aud: Schema.String,
   /** The DPoP key a ticket of a bound session needs a proof from at the upgrade. */
@@ -87,6 +89,7 @@ export class SessionCredentialInvalidError extends Schema.TaggedError<SessionCre
       "inactive",
       "audience",
       "replayed",
+      "restarted",
       "busy",
       "origin",
     ]),
@@ -109,6 +112,8 @@ export class SessionCredentialInvalidError extends Schema.TaggedError<SessionCre
         return "The WebSocket ticket was issued for another route.";
       case "replayed":
         return "The WebSocket ticket was already used.";
+      case "restarted":
+        return "The WebSocket ticket is from before the server restarted.";
       case "busy":
         return "Too many WebSocket tickets are in use; try again in a few minutes.";
       case "origin":
@@ -233,8 +238,9 @@ const make = Effect.gen(function* () {
   );
   const revocations = yield* PubSub.unbounded<AuthSessionId>();
   // Ticket ids already used, with their expiry, in the order they were spent. In memory: a
-  // restart forgets them, and tickets last minutes.
+  // restart forgets them, and refuses the tickets of earlier runs instead.
   const spentTickets = new Map<string, number>();
+  const run = yield* random.uuidV4();
 
   /** Records a ticket's first use; false when it was used before or too many are in use. */
   const spendTicket = (jti: string, expiresAt: number, now: number) =>
@@ -244,6 +250,12 @@ const make = Effect.gen(function* () {
         spentTickets.delete(spent);
       }
       if (spentTickets.has(jti)) return "replayed" as const;
+      // Spend order is not expiry order, so a full record drops every expired id before it refuses.
+      if (spentTickets.size >= MAX_SPENT_TICKETS) {
+        for (const [spent, spentExpiresAt] of spentTickets) {
+          if (spentExpiresAt <= now) spentTickets.delete(spent);
+        }
+      }
       if (spentTickets.size >= MAX_SPENT_TICKETS) return "busy" as const;
       spentTickets.set(jti, expiresAt);
       return "spent" as const;
@@ -321,8 +333,9 @@ const make = Effect.gen(function* () {
           AND revoked_at IS NULL AND expires_at > ${now}
         RETURNING id
       `.pipe(Effect.flatMap((rows) => decodeSessionIds(rows).pipe(Effect.orDie)));
-    // One transaction, so an earlier session ends only when its successor exists.
-    const replaced = yield* Effect.all([
+    // One transaction, so an earlier session ends only when its successor exists. Uninterruptible
+    // up to the notices, so an ended session's open sockets always close.
+    yield* Effect.all([
       input.replaceActiveForSubjectAndMethod
         ? revokeLive(sql`subject = ${input.subject}`)
         : Effect.succeed([]),
@@ -332,9 +345,15 @@ const make = Effect.gen(function* () {
     ]).pipe(
       Effect.tap(() => insert),
       sql.withTransaction,
+      Effect.flatMap((replaced) =>
+        Effect.forEach(
+          new Set(replaced.flat().map((row) => row.id)),
+          (replacedId) => PubSub.publish(revocations, replacedId),
+          { discard: true },
+        ),
+      ),
+      Effect.uninterruptible,
     );
-    const replacedIds = new Set(replaced.flat().map((row) => row.id));
-    yield* Effect.forEach(replacedIds, (id) => PubSub.publish(revocations, id), { discard: true });
     const session: StoredSession = {
       id,
       subject: input.subject,
@@ -372,6 +391,7 @@ const make = Effect.gen(function* () {
       kind: "websocket",
       sid: sessionId,
       jti: yield* random.uuidV4(),
+      run,
       aud: input.audience,
       iat: now,
       exp: expiresAt,
@@ -393,6 +413,9 @@ const make = Effect.gen(function* () {
     if (claims.aud !== audience) {
       return yield* new SessionCredentialInvalidError({ reason: "audience" });
     }
+    if (claims.run !== run) {
+      return yield* new SessionCredentialInvalidError({ reason: "restarted" });
+    }
     const session = yield* touchLive(claims.sid, now);
     const spent = yield* spendTicket(claims.jti, claims.exp, now);
     if (spent !== "spent") return yield* new SessionCredentialInvalidError({ reason: spent });
@@ -408,6 +431,7 @@ const make = Effect.gen(function* () {
     return yield* Effect.forEach(rows, toStoredSession);
   }).pipe(Effect.withSpan("SessionStore.listActive"));
 
+  // Uninterruptible: a revocation committed without its notice would leave open sockets open.
   const revoke = Effect.fn("SessionStore.revoke")(function* (id: AuthSessionId) {
     const now = yield* Clock.currentTimeMillis;
     const rows = yield* sql`
@@ -418,7 +442,7 @@ const make = Effect.gen(function* () {
     if (rows.length === 0) return false;
     yield* PubSub.publish(revocations, id);
     return true;
-  });
+  }, Effect.uninterruptible);
 
   // Untraced: a wait for the whole life of a socket, which the socket's request span covers.
   const untilExpired = Effect.fnUntraced(function* (expiresAt: number) {

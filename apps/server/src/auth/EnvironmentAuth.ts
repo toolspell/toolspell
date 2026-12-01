@@ -2,6 +2,7 @@
 import {
   AuthAccessTokenType,
   AuthScope,
+  PairingLinksDisabledError,
   type AuthAccessTokenResult,
   type AuthSession,
   type AuthSessionId,
@@ -91,7 +92,7 @@ export class EnvironmentAuth extends Context.Service<
       previousSessionToken: string | undefined,
     ) => Effect.Effect<
       SessionStore.IssuedSession,
-      PairingGrantStore.PairingFailedError | SqlError.SqlError
+      PairingGrantStore.PairingFailedError | PairingLinksDisabledError | SqlError.SqlError
     >;
     /**
      * Trades a bootstrap credential for a session token the client sends as a bearer header. A
@@ -104,7 +105,10 @@ export class EnvironmentAuth extends Context.Service<
       readonly scope: string | undefined;
     }) => Effect.Effect<
       AuthAccessTokenResult,
-      PairingGrantStore.PairingFailedError | TokenScopeError | SqlError.SqlError
+      | PairingGrantStore.PairingFailedError
+      | PairingLinksDisabledError
+      | TokenScopeError
+      | SqlError.SqlError
     >;
     /** The session cookie, from a page this server trusts, or else a bearer token. */
     readonly authenticateRequest: (
@@ -129,10 +133,11 @@ export class EnvironmentAuth extends Context.Service<
       never,
       Scope.Scope
     >;
+    /** A pairing link, unless the auth policy takes none. */
     readonly createPairingGrant: (input: {
       readonly scopes: ReadonlyArray<AuthScope>;
       readonly subject: string;
-    }) => Effect.Effect<PairingGrant, SqlError.SqlError>;
+    }) => Effect.Effect<PairingGrant, PairingLinksDisabledError | SqlError.SqlError>;
     /** Live pairing links, the startup link included. */
     readonly listPairingGrants: Effect.Effect<
       ReadonlyArray<PairingGrantStore.PairingGrantRecord>,
@@ -183,6 +188,19 @@ const make = Effect.gen(function* () {
   const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
   const grants = yield* PairingGrantStore.PairingGrantStore;
   const sessions = yield* SessionStore.SessionStore;
+  const pairingLinks = EnvironmentAuthPolicy.acceptsPairingLinks(yield* policy.getDescriptor);
+
+  /**
+   * Spends a grant the policy takes. Run it in the caller's transaction: a refused link, such as
+   * one left from a run under another policy, stays unspent. Untraced: a step of its callers.
+   */
+  const consumeGrant = Effect.fnUntraced(function* (token: string) {
+    const grant = yield* grants.consume(token);
+    if (grant.method === "one-time-token" && !pairingLinks) {
+      return yield* new PairingLinksDisabledError();
+    }
+    return grant;
+  });
 
   /** The session of a browser cookie, accepted only from a page this server trusts. */
   const verifyCookie = (request: HttpServerRequest.HttpServerRequest, cookie: string) =>
@@ -244,7 +262,7 @@ const make = Effect.gen(function* () {
             : yield* sessions
                 .verify(previousSessionToken)
                 .pipe(Effect.catchTags({ SessionCredentialInvalidError: () => Effect.undefined }));
-        const grant = yield* grants.consume(token);
+        const grant = yield* consumeGrant(token);
         return yield* sessions.issue({
           subject: grant.subject,
           method: "browser-session-cookie",
@@ -269,7 +287,7 @@ const make = Effect.gen(function* () {
     // One transaction, so a refused scope leaves the grant unspent.
     const { session, token } = yield* sql.withTransaction(
       Effect.gen(function* () {
-        const grant = yield* grants.consume(input.token);
+        const grant = yield* consumeGrant(input.token);
         const scopes = grant.scopes.filter((scope) => requested?.includes(scope) ?? true);
         if (scopes.length === 0) return yield* new TokenScopeError({ reason: "not-granted" });
         return yield* sessions.issue({
@@ -309,6 +327,7 @@ const make = Effect.gen(function* () {
     readonly scopes: ReadonlyArray<AuthScope>;
     readonly subject: string;
   }) {
+    if (!pairingLinks) return yield* new PairingLinksDisabledError();
     const { grant, token } = yield* grants.issue({ method: "one-time-token", ...input });
     return { token, scopes: grant.scopes, expiresAt: grant.expiresAt } satisfies PairingGrant;
   });

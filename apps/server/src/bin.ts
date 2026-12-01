@@ -1,11 +1,9 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ALL_AUTH_SCOPES, STANDARD_AUTH_SCOPES } from "@toolspell/contracts";
 import { settings } from "@toolspell/shared/config";
 import * as HostProcess from "@toolspell/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
-import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -15,13 +13,12 @@ import * as Redacted from "effect/Redacted";
 import { Command, Flag } from "effect/cli";
 
 import packageJson from "../package.json" with { type: "json" };
-import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { announceReady, readDesktopBootstrap } from "./bootstrap.ts";
 import { authCommand } from "./cli/auth.ts";
-import { homeDirFlag, layerCommandConfig, serverHomeDir } from "./cli/config.ts";
+import { homeDirFlag, serverHomeDir } from "./cli/config.ts";
+import { pairCommand } from "./cli/pair.ts";
 import * as ServerConfig from "./config.ts";
 import { endWithLauncher } from "./lifeline.ts";
-import * as RuntimeState from "./persistence/RuntimeState.ts";
 import * as FakeRunner from "./runners/FakeRunner.ts";
 import * as Server from "./server.ts";
 
@@ -69,34 +66,6 @@ const bundledClientDir = Effect.gen(function* () {
     ? Option.some(dir)
     : Option.none<string>();
 });
-
-const pairCommand = Command.make(
-  "pair",
-  {
-    homeDir: homeDirFlag,
-    admin: Flag.Boolean("admin").pipe(
-      Flag.withDescription("Also allow managing access (pairing devices, revoking sessions)."),
-      Flag.withDefault(false),
-    ),
-  },
-  (flags) =>
-    Effect.gen(function* () {
-      // Before storage opens, so pair never creates or migrates a home no server uses.
-      const server = yield* RuntimeState.findRunning();
-      const grant = yield* Effect.gen(function* () {
-        const auth = yield* EnvironmentAuth.EnvironmentAuth;
-        return yield* auth.createPairingGrant({
-          scopes: flags.admin ? ALL_AUTH_SCOPES : STANDARD_AUTH_SCOPES,
-          subject: EnvironmentAuth.AUTH_SUBJECTS.pairingLink,
-        });
-      }).pipe(Effect.provide(Server.layerAuthBesideServer));
-      yield* Console.log(`pairingUrl: ${server.webOrigin}/pair#token=${grant.token}`);
-    }).pipe(Effect.provide(layerCommandConfig(flags.homeDir))),
-).pipe(
-  Command.withDescription(
-    "Print a one-time link that pairs another browser or device with the running server.",
-  ),
-);
 
 const serverCommand = Command.make(
   "toolspell",

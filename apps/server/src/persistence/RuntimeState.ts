@@ -48,6 +48,8 @@ export const layer = Layer.effectDiscard(
       pid: process.pid,
       origin: listenerOrigin(config.host, config.port),
       webOrigin: config.webOrigin,
+      mode: config.mode,
+      host: config.host,
       startedAt: DateTime.formatIso(yield* DateTime.now),
     };
     const publish = Effect.gen(function* () {

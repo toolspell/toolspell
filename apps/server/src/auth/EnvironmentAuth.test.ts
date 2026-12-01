@@ -3,15 +3,20 @@ import { assert, describe, it } from "@effect/vitest";
 import { ALL_AUTH_SCOPES, STANDARD_AUTH_SCOPES } from "@toolspell/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
+import * as TestConsole from "effect/testing/TestConsole";
 import { HttpServerRequest } from "effect/http";
 
 import { ServerConfig } from "../config.ts";
 import * as FakeRunner from "../runners/FakeRunner.ts";
+import { layerStartupAccess } from "../server.ts";
 import { layerServicesTest } from "../testkit.ts";
 import { AUTH_SUBJECTS, EnvironmentAuth, isSelfRenewing } from "./EnvironmentAuth.ts";
+import * as PairingGrantStore from "./PairingGrantStore.ts";
 import { DEFAULT_SESSION_TTL, SessionStore } from "./SessionStore.ts";
 
 const layer = layerServicesTest(FakeRunner.layer());
@@ -79,6 +84,62 @@ describe("pairing", () => {
         ["Desktop after a reload"],
       );
     }).pipe(Effect.provide(layerDesktop)),
+  );
+
+  it.effect.each([
+    { policy: "loopback-browser", mode: "web", host: "127.0.0.1", links: true },
+    { policy: "remote-reachable", mode: "web", host: "0.0.0.0", links: true },
+    { policy: "remote-reachable", mode: "desktop", host: "0.0.0.0", links: true },
+    { policy: "desktop-managed-local", mode: "desktop", host: "127.0.0.1", links: false },
+  ] as const)("a $mode server under $policy takes pairing links: $links", (row) =>
+    Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth;
+      const created = yield* Effect.result(
+        auth.createPairingGrant({
+          scopes: STANDARD_AUTH_SCOPES,
+          subject: AUTH_SUBJECTS.pairingLink,
+        }),
+      );
+      assert.strictEqual(Result.isSuccess(created), row.links);
+      // A link from an earlier run of the home under another policy.
+      const grants = yield* PairingGrantStore.PairingGrantStore;
+      const link = () =>
+        grants
+          .issue({
+            method: "one-time-token",
+            subject: AUTH_SUBJECTS.pairingLink,
+            scopes: STANDARD_AUTH_SCOPES,
+          })
+          .pipe(Effect.map(({ token }) => token));
+      const paired = yield* Effect.result(auth.pair(yield* link(), "Laptop", undefined));
+      const exchanged = yield* Effect.result(exchange(yield* link()));
+      const outcome = (result: Result.Result<unknown, { readonly _tag: string }>) =>
+        Result.isFailure(result) ? result.failure._tag : "granted";
+      assert.deepStrictEqual(
+        [outcome(created), outcome(paired), outcome(exchanged)],
+        Array(3).fill(row.links ? "granted" : "PairingLinksDisabledError"),
+      );
+      // A refused link stays unspent, so a later run that takes links still can.
+      assert.strictEqual((yield* auth.listPairingGrants).length, row.links ? 1 : 2);
+      // The desktop app signs in under every policy it runs under.
+      if (row.mode === "desktop") yield* exchange("launcher-token");
+      // Only a server its starter signs in to prints an admin link; the desktop app signs itself in.
+      yield* Layer.build(layerStartupAccess);
+      const printed = (yield* TestConsole.logLines).some((line) =>
+        String(line).includes("pairingUrl:"),
+      );
+      assert.strictEqual(printed, row.mode === "web");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerServicesTest(FakeRunner.layer(), {
+          mode: row.mode,
+          host: row.host,
+          bootstrapToken:
+            row.mode === "desktop" ? Option.some(Redacted.make("launcher-token")) : Option.none(),
+        }),
+      ),
+    ),
   );
 
   it.effect("listings show the startup link too, so it can be revoked", () =>

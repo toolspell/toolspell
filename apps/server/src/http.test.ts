@@ -49,6 +49,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as ServerConfig from "./config.ts";
 import { MAX_REQUEST_BYTES, routes, staticRoutes } from "./http.ts";
@@ -723,6 +724,37 @@ describe("desktop sessions", () => {
           (yield* send("POST", TICKET_PATH, { authorization: second })).status,
           200,
         );
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("pairing links are refused: neither created over RPC nor spent at either route", () =>
+      Effect.gen(function* () {
+        const { authorization } = yield* bearerSession(ALL_AUTH_SCOPES);
+        const admin = yield* rpcClient({ headers: { authorization } });
+        const refused = yield* Effect.flip(
+          admin("auth.createPairingGrant", { scopes: STANDARD_AUTH_SCOPES }),
+        );
+        assert.strictEqual(refused._tag, "PairingLinksDisabledError");
+        // A link left from a run of this home under another policy.
+        const grants = yield* PairingGrantStore.PairingGrantStore;
+        const { token } = yield* grants.issue({
+          method: "one-time-token",
+          subject: EnvironmentAuth.AUTH_SUBJECTS.pairingLink,
+          scopes: STANDARD_AUTH_SCOPES,
+        });
+        const origin = yield* serverOrigin;
+        const paired = yield* HttpClientRequest.post(`${origin}${PAIR_PATH}`).pipe(
+          HttpClientRequest.setHeaders({ origin }),
+          HttpClientRequest.bodyJsonUnsafe({ token }),
+          HttpClient.execute,
+        );
+        for (const response of [paired, yield* exchangeToken(token)]) {
+          assert.strictEqual(response.status, 403);
+          assert.include(
+            ((yield* response.json) as { readonly message: string }).message,
+            "takes no pairing links",
+          );
+        }
       }).pipe(Effect.scoped),
     );
   });

@@ -18,7 +18,12 @@ import * as ServerConfig from "../config.ts";
 import * as FakeRunner from "../runners/FakeRunner.ts";
 import { layerAuth } from "../server.ts";
 import { layerServicesTest } from "../testkit.ts";
-import { DEFAULT_SESSION_TTL, DEFAULT_WEBSOCKET_TICKET_TTL, SessionStore } from "./SessionStore.ts";
+import {
+  DEFAULT_SESSION_TTL,
+  DEFAULT_WEBSOCKET_TICKET_TTL,
+  MAX_SPENT_TICKETS,
+  SessionStore,
+} from "./SessionStore.ts";
 
 const PREFIX = secretTokenPrefix("sess");
 
@@ -243,6 +248,26 @@ describe("WebSocket tickets", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("a full replay record drops every expired ticket before it refuses one", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore;
+      const { session } = yield* sessions.issue(browserSession);
+      const spend = (ttl?: Duration.Duration) =>
+        sessions
+          .issueWebSocketTicket(session.id, { audience: "rpc", ...(ttl ? { ttl } : {}) })
+          .pipe(
+            Effect.flatMap(({ ticket }) =>
+              sessions.verifyWebSocketTicket(Redacted.value(ticket), "rpc"),
+            ),
+          );
+      // Spent first, it expires last: the record is in spend order, not expiry order.
+      yield* spend(Duration.minutes(10));
+      yield* Effect.repeat(spend(), { times: MAX_SPENT_TICKETS - 2 });
+      yield* TestClock.adjust(DEFAULT_WEBSOCKET_TICKET_TTL);
+      yield* spend();
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("never pass as a session token", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore;
@@ -272,7 +297,10 @@ describe("the signing key", () => {
             config,
             run: <A, E>(effect: Effect.Effect<A, E, SessionStore>) =>
               effect.pipe(
-                Effect.provide(layerAuth.pipe(Layer.provide(ServerConfig.layerTest(config)))),
+                // Fresh, so each run is a new start of the home.
+                Effect.provide(
+                  Layer.fresh(layerAuth).pipe(Layer.provide(ServerConfig.layerTest(config))),
+                ),
               ),
           };
         });
@@ -284,6 +312,18 @@ describe("the signing key", () => {
         );
         // A new start of the same home reads the same key.
         yield* original.run(Effect.flatMap(SessionStore, (sessions) => sessions.verify(token)));
+
+        // A restart forgets which tickets were spent, so it refuses the earlier run's.
+        const ticket = yield* original.run(
+          Effect.gen(function* () {
+            const sessions = yield* SessionStore;
+            const session = yield* sessions.verify(token);
+            const issued = yield* sessions.issueWebSocketTicket(session.id, { audience: "rpc" });
+            yield* sessions.verifyWebSocketTicket(Redacted.value(issued.ticket), "rpc");
+            return Redacted.value(issued.ticket);
+          }),
+        );
+        assert.strictEqual(yield* original.run(ticketFailure(ticket)), "restarted");
 
         const copy = yield* homeAt("toolspell-session-copy-");
         yield* fs.makeDirectory(copy.config.stateDir, { recursive: true });

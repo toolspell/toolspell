@@ -132,6 +132,8 @@ describe("auth commands", () => {
             pid: process.pid,
             origin: "http://127.0.0.1:1",
             webOrigin: "http://127.0.0.1:1",
+            mode: "web",
+            host: "127.0.0.1",
             startedAt: "2026-12-01T00:00:00.000Z",
           }),
         );
@@ -177,6 +179,8 @@ describe("auth commands", () => {
             pid: process.pid,
             origin,
             webOrigin: origin,
+            mode: "web",
+            host: "127.0.0.1",
             startedAt: "2026-12-01T00:00:00.000Z",
           }),
         );

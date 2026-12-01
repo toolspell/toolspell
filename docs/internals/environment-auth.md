@@ -54,10 +54,12 @@ a socket URL. It mints a ticket at `POST /api/auth/websocket-ticket/rpc` and ope
 key, names its session, its route (`rpc`, also from the bare route) and its id, and lasts five
 minutes; the upgrade checks the signature, expiry, route and that the session is still live, and
 binds the socket to that session, so revocation and expiry close it like any other. The server
-remembers each ticket it admitted until it expires and refuses it a second time, so a ticket that
-lands in a log or a proxy's history opens nothing (T3 Code accepts a ticket again within its five
-minutes). The memory is the process's own: a restart forgets it. A ticket is not an ambient
-credential, so the upgrade accepts it from any origin. Request traces redact it.
+remembers each ticket it admitted until it expires and refuses it a second time (T3 Code accepts a
+ticket again within its five minutes). So a ticket copied from a log after its socket opened
+opens nothing, but one a proxy records before the server sees it works once, for whoever presents
+it first, until it expires. The memory is the process's own, so a ticket names the server run that
+issued it, and a restart, which forgets what was admitted, refuses every earlier ticket. A ticket
+is not an ambient credential, so the upgrade accepts it from any origin. Request traces redact it.
 
 The token route, the ticket routes and session and ticket claims carry T3 Code's slots for DPoP
 (proof-of-possession: an optional `dpop` header and a `jkt` claim). Until DPoP lands, a `DPoP`

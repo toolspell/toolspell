@@ -142,6 +142,8 @@ export const layer = HttpApiBuilder.group(
           Effect.catchTags({
             PairingFailedError: (error) =>
               Effect.fail(new EnvironmentHttpUnauthorizedError({ message: error.message })),
+            PairingLinksDisabledError: (error) =>
+              Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
             SqlError: Effect.die,
           }),
         ),
@@ -170,6 +172,8 @@ export const layer = HttpApiBuilder.group(
           Effect.catchTags({
             PairingFailedError: (error) =>
               Effect.fail(new EnvironmentHttpUnauthorizedError({ message: error.message })),
+            PairingLinksDisabledError: (error) =>
+              Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
             TokenScopeError: (error) =>
               Effect.fail(new EnvironmentHttpBadRequestError({ message: error.message })),
             SqlError: Effect.die,
