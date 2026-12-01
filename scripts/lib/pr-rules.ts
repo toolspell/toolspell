@@ -1,0 +1,76 @@
+// The PR rules a push can break without any code: the title the squash commit takes, and the label
+// that agent context growth needs. CI enforces both; this finds them before the push.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import { titleProblem } from "../../.github/scripts/pr-title.cjs";
+
+const BUDGET = "scripts/agent-context-budget.json";
+export const BUDGET_LABEL = "pr:agent-context-increase";
+
+const git = (cwd: string, args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" });
+
+/** The open PR's title for the current branch, or undefined without a PR, `gh`, or a network. */
+export const openPrTitle = (cwd: string) => {
+  try {
+    const title = NodeChildProcess.execFileSync(
+      "gh",
+      ["pr", "view", "--json", "title,state", "--jq", 'select(.state == "OPEN") | .title'],
+      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 },
+    ).trim();
+    return title === "" ? undefined : title;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Problems with the titles this branch's PR can get. An open PR's title is the squash subject.
+ * Before one exists, `gh pr create --fill` and `gh stack submit --auto` take the subject of a
+ * single commit, so every commit subject on the branch must already be a valid title.
+ */
+export const titleProblems = (cwd: string, mergeBase: string, prTitle: string | undefined) => {
+  if (prTitle !== undefined) {
+    const problem = titleProblem(prTitle);
+    return problem === undefined ? [] : [`PR title: ${problem}`];
+  }
+  const subjects = git(cwd, ["log", "--no-merges", "--format=%s", `${mergeBase}..HEAD`])
+    .split("\n")
+    .filter(Boolean);
+  return subjects.flatMap((subject) => {
+    const problem = titleProblem(subject);
+    return problem === undefined ? [] : [`commit subject: ${problem}`];
+  });
+};
+
+const readBudget = (text: string | undefined): Record<string, number> =>
+  text === undefined ? {} : JSON.parse(text);
+
+/** Budget keys that grew or are new compared to the merge base, as agent-context-budget.yml does. */
+export const budgetGrowth = (base: string | undefined, head: string | undefined) => {
+  const before = readBudget(base);
+  return Object.entries(readBudget(head)).flatMap(([key, value]) => {
+    const old = before[key];
+    if (old === undefined) return base === undefined ? [] : [`${key}: new (+${value})`];
+    return value > old ? [`${key}: ${old} -> ${value} (+${value - old})`] : [];
+  });
+};
+
+export const budgetNote = (cwd: string, mergeBase: string, files: ReadonlyArray<string>) => {
+  if (!files.includes(BUDGET)) return undefined;
+  const show = (ref: string) => {
+    try {
+      return git(cwd, ["show", `${ref}:${BUDGET}`]);
+    } catch {
+      return undefined;
+    }
+  };
+  const file = NodePath.join(cwd, BUDGET);
+  const head = NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
+  const grown = budgetGrowth(show(mergeBase), head);
+  return grown.length === 0
+    ? undefined
+    : `agent context grew (${grown.join(", ")}): the PR needs the label ${BUDGET_LABEL}.`;
+};

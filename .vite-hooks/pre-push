@@ -1,0 +1,2 @@
+# The full check:changed takes minutes; a push checks only the PR title rule, which CI would fail.
+node scripts/check-changed.ts --title-only

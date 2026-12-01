@@ -1,12 +1,13 @@
 // Runs the fast checks for this branch's changes, uncommitted and untracked files included.
 // `vp run check:changed [ref]` compares against the merge base with <ref>, by default origin/main
-// or main. On main itself, pass a ref such as HEAD~1 to check commits.
+// or main; on main itself, pass a ref such as HEAD~1. `--title-only` is the pre-push hook's check.
 // Adapted from T3 Code's scripts/check-changed.ts (MIT).
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { affectedPackages, readWorkspace, type WorkspacePackage } from "./lib/affected.ts";
+import { budgetNote, openPrTitle, titleProblems } from "./lib/pr-rules.ts";
 import { vpCommand } from "./lib/vp.ts";
 
 const root = NodePath.dirname(import.meta.dirname);
@@ -98,9 +99,25 @@ const run = (step: Step) =>
     );
   });
 
+/** Fails on a title the PR would get that `PR title` rejects. Branches only: main takes no PRs. */
+const checkTitles = (mergeBase: string, onBase: boolean) => {
+  if (onBase || git(root, ["branch", "--show-current"]).trim() === "") return true;
+  const problems = titleProblems(root, mergeBase, openPrTitle(root));
+  for (const problem of problems) process.stdout.write(`check:changed: ${problem}\n`);
+  return problems.length === 0;
+};
+
 const main = async () => {
-  const { mergeBase, files, notice } = changedFiles(process.argv[2]);
+  const args = process.argv.slice(2);
+  const { mergeBase, files, notice } = changedFiles(args.find((arg) => !arg.startsWith("--")));
+  if (args.includes("--title-only")) {
+    if (!checkTitles(mergeBase, notice !== undefined)) process.exitCode = 1;
+    return;
+  }
   if (notice !== undefined) process.stdout.write(`check:changed: ${notice}.\n`);
+  const titlesOk = checkTitles(mergeBase, notice !== undefined);
+  const note = budgetNote(root, mergeBase, files);
+  if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
   // Commits only: uncommitted changes are scanned by the commit hook, and gitleaks scans one
   // directory or a git range, not a file list. Commits that add and remove a secret net no files.
   const secrets: Step = {
@@ -114,6 +131,7 @@ const main = async () => {
       process.exitCode = 1;
       return;
     }
+    if (!titlesOk) process.exitCode = 1;
     process.stdout.write("check:changed: no changes.\n");
     return;
   }
@@ -195,7 +213,8 @@ const main = async () => {
       `${result.ok ? "pass" : "FAIL"}  ${result.seconds.toFixed(1).padStart(5)}s  ${result.name}\n`,
     );
   }
-  if (results.some((result) => !result.ok)) process.exitCode = 1;
+  if (!titlesOk) process.stdout.write("FAIL         PR title\n");
+  if (!titlesOk || results.some((result) => !result.ok)) process.exitCode = 1;
 };
 
 if (import.meta.main) await main();

@@ -42,8 +42,11 @@ export default defineConfig((ctx) => ({
   reviews: {
     high_level_summary: false,
     review_status: false,
-    // Requests changes on findings and approves once they are resolved, so it shows as a reviewer.
-    request_changes_workflow: true,
+    // Fewer, weightier findings: each review round costs a fix push and agent time.
+    profile: "quiet" as const,
+    // Requests changes on major and critical findings and approves once those are resolved, so it
+    // shows as a reviewer; minor findings stay visible without blocking.
+    auto_approvals: { enabled: true, min_blocking_severity: "major" as const },
     allow_author_approval: !isGated(ctx),
     security_risk_instructions: SECURITY_RISK,
     merge_risk_instructions: MERGE_RISK,
@@ -54,6 +57,8 @@ export default defineConfig((ctx) => ({
       enabled: true,
       // The layers of a stacked PR target branches other than main.
       base_branches: [".*"],
+      // A fix push is reviewed again only on `@coderabbitai review`, so one round stays one round.
+      auto_incremental_review: false,
     },
     // Reviews only: CodeRabbit offers none of the actions that write code to a branch or a PR.
     finishing_touches: {
