@@ -63,7 +63,8 @@ boundary.
 - Socket admission and revocation: [`ws.ts`](apps/server/src/ws.ts)
 - Desktop window isolation: [`DesktopWindow.ts`](apps/desktop/src/window/DesktopWindow.ts)
   (sandbox, navigation and redirects), [`ElectronSession.ts`](apps/desktop/src/electron/ElectronSession.ts)
-  (web permission requests denied), [`ipc.ts`](apps/desktop/src/ipc.ts) (sender checks),
+  (web permission requests denied), [`DesktopIpc.ts`](apps/desktop/src/ipc/DesktopIpc.ts) (sender
+  checks), [`desktopIpc.ts`](packages/contracts/src/desktopIpc.ts) (payload schemas),
   [`preload.ts`](apps/desktop/src/preload.ts)
 - Desktop loads only its own server: [`readiness.ts`](apps/desktop/src/backend/readiness.ts) (the
   spawned server's ready signal, Vite's proof in development),

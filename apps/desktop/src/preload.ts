@@ -1,7 +1,7 @@
 import { DESKTOP_BRIDGE_KEY, type DesktopBridge } from "@toolspell/contracts/desktop";
 import { contextBridge, ipcRenderer } from "electron";
 
-import { DESKTOP_IPC } from "./ipc.ts";
+import * as IpcChannels from "./ipc/channels.ts";
 
 const VERSION_ARGUMENT = "--toolspell-version=";
 
@@ -13,8 +13,8 @@ const bridge: DesktopBridge = {
     process.argv
       .find((argument) => argument.startsWith(VERSION_ARGUMENT))
       ?.slice(VERSION_ARGUMENT.length) ?? "unknown",
-  openExternal: (url) => ipcRenderer.invoke(DESKTOP_IPC.openExternal, url),
-  setTheme: (source) => ipcRenderer.invoke(DESKTOP_IPC.setTheme, source),
+  openExternal: (url) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
+  setTheme: (source) => ipcRenderer.invoke(IpcChannels.SET_THEME_CHANNEL, source),
 };
 
 contextBridge.exposeInMainWorld(DESKTOP_BRIDGE_KEY, bridge);

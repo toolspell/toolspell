@@ -1,5 +1,6 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/window/DesktopWindow.ts.
-import { AUTH_SESSION_PATH } from "@toolspell/contracts/desktop";
+import { AUTH_SESSION_PATH, type DesktopThemeSource } from "@toolspell/contracts/desktop";
+import { DesktopExternalUrl } from "@toolspell/contracts/desktopIpc";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type * as Mac from "effect/crypto/Mac";
@@ -28,7 +29,7 @@ import * as ElectronSession from "../electron/ElectronSession.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { parseExternalUrl } from "../ipc.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import { contextMenuTemplate } from "./contextMenu.ts";
 
 /** --background and --muted-foreground in apps/web/src/styles.css, as hex. */
@@ -69,6 +70,10 @@ export class DesktopWindow extends Context.Service<
       url: string,
     ) => Effect.Effect<void, ElectronShell.ElectronShellOpenExternalError>;
     readonly syncAppearance: Effect.Effect<void>;
+    /** The window and the pages shown before the app loads follow `source`, also after a relaunch. */
+    readonly setTheme: (
+      source: DesktopThemeSource,
+    ) => Effect.Effect<void, ElectronTheme.ElectronThemeSetSourceError>;
   }
 >()("@toolspell/desktop/window/DesktopWindow") {}
 
@@ -86,6 +91,8 @@ a{color:inherit;border:1px solid currentColor;border-radius:6px;padding:6px 14px
 };
 
 const STARTUP_PAGE = localPage("Starting Toolspell…");
+
+const decodeExternalUrl = Schema.decodeUnknownOption(DesktopExternalUrl);
 
 const isLocalPage = (url: string) => url.startsWith("data:");
 
@@ -124,6 +131,7 @@ const make = Effect.gen(function* () {
   const electronShell = yield* ElectronShell.ElectronShell;
   const electronTheme = yield* ElectronTheme.ElectronTheme;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const devWebProof = yield* Effect.context<
     HttpClient.HttpClient | SecureRandom.SecureRandom | Mac.Mac
   >();
@@ -268,8 +276,8 @@ const make = Effect.gen(function* () {
     }
 
     const openIfExternal = (url: string) => {
-      const external = parseExternalUrl(url);
-      if (external !== undefined) run(openLink(window, external));
+      const external = decodeExternalUrl(url);
+      if (Option.isSome(external)) run(openLink(window, external.value.href));
     };
 
     // Links leave the app for the system browser; the window only shows Toolspell.
@@ -388,6 +396,13 @@ const make = Effect.gen(function* () {
       const main = yield* electronWindow.main;
       if (Option.isSome(main)) main.value.setBackgroundColor(yield* windowBackground);
     }).pipe(Effect.withSpan("DesktopWindow.syncAppearance")),
+    setTheme: Effect.fn("DesktopWindow.setTheme")(function* (source) {
+      if (source === (yield* electronTheme.source)) return;
+      yield* electronTheme.setSource(source);
+      yield* desktopSettings
+        .setTheme(source)
+        .pipe(Effect.catch((error) => logWarning("Could not remember the theme.", { error })));
+    }),
   });
 });
 

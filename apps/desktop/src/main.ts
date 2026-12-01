@@ -28,11 +28,13 @@ import * as DesktopUncaughtErrors from "./app/DesktopUncaughtErrors.ts";
 import * as DesktopBackendManager from "./backend/DesktopBackendManager.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
+import * as ElectronIpcMain from "./electron/ElectronIpcMain.ts";
 import * as ElectronMenu from "./electron/ElectronMenu.ts";
 import * as ElectronSession from "./electron/ElectronSession.ts";
 import * as ElectronShell from "./electron/ElectronShell.ts";
 import * as ElectronTheme from "./electron/ElectronTheme.ts";
 import * as ElectronWindow from "./electron/ElectronWindow.ts";
+import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 import * as DesktopAppSettings from "./settings/DesktopAppSettings.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "./window/DesktopWindow.ts";
@@ -50,6 +52,7 @@ const layerPlatform = Layer.mergeAll(
 const layerElectron = Layer.mergeAll(
   ElectronApp.layer,
   ElectronDialog.layer,
+  ElectronIpcMain.layer,
   ElectronMenu.layer,
   ElectronSession.layer,
   ElectronShell.layer,
@@ -82,6 +85,7 @@ const layerDesktopWindow = DesktopLifecycle.layer.pipe(
 const layerDesktopRuntime = Layer.mergeAll(
   DesktopBackendManager.layer,
   DesktopApplicationMenu.layer,
+  DesktopIpc.layer,
   layerDesktopWindow,
 ).pipe(
   Layer.provideMerge(DesktopObservability.layer),

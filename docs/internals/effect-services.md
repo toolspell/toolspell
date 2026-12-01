@@ -1,9 +1,10 @@
 # Effect services
 
-Server features are Effect services. Transports call them: WebSocket RPC handlers in
+Features are Effect services: on the server, in the desktop app, and in the shared client code.
+On the server, transports call them: WebSocket RPC handlers in
 [`ws.ts`](../../apps/server/src/ws.ts), HTTP routes in [`http.ts`](../../apps/server/src/http.ts),
 and the CLI in [`bin.ts`](../../apps/server/src/bin.ts). This page holds the rules for writing them
-and for reviewing them. Review bots read it too: CodeRabbit through
+and for reviewing them, wherever they live. Review bots read it too: CodeRabbit through
 [`.coderabbit.config.ts`](../../.coderabbit.config.ts), and Macroscope's
 [Effect Service Conventions](../../.macroscope/check-run-agents/effect-service-conventions.md)
 check cites `## In review` by name, so renaming that heading means updating the check.
@@ -25,6 +26,24 @@ pure work are fine next to the service; the capability itself is the method.
 
 Handlers don't check permissions themselves. The RPC group's middleware authorizes every call
 ([`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts)).
+
+## Desktop and client code
+
+The desktop main process and `packages/client-runtime` follow the same rules. Service keys start
+with the package, such as `"@toolspell/desktop/ipc/DesktopIpc"`.
+
+- **Electron behind services.** Each Electron API the shell uses is wrapped by a service in
+  [`electron/`](../../apps/desktop/src/electron), `ipcMain` included, and only those modules and
+  the preload import Electron values, so the rest of the shell runs on layer doubles in tests.
+- **Callbacks are runtime boundaries.** Electron calls listeners outside any fiber. Capture the
+  context where the listener is registered and run with `Effect.runForkWith(context)` or
+  `runPromiseWith(context)`, so the work keeps its services and log annotations. Register with
+  `Effect.acquireRelease`, so the listener goes away with its scope.
+- **IPC methods are thin, like transports.** A method in
+  [`ipc/methods/`](../../apps/desktop/src/ipc/methods) decodes its payload with a schema from
+  [`desktopIpc.ts`](../../packages/contracts/src/desktopIpc.ts), calls one service method, and
+  maps errors. [`DesktopIpc`](../../apps/desktop/src/ipc/DesktopIpc.ts) checks the sender on every
+  call, so methods never do.
 
 ## Shape of a service module
 

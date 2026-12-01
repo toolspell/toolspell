@@ -1,7 +1,11 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/window/DesktopWindow.ts.
+import { DesktopExternalUrl } from "@toolspell/contracts/desktopIpc";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+
 import type * as Electron from "electron";
 
-import { parseExternalUrl } from "../ipc.ts";
+const decodeExternalUrl = Schema.decodeUnknownOption(DesktopExternalUrl);
 
 /** Spelling suggestions, link copying, and the edit roles that fit what was right-clicked. */
 export const contextMenuTemplate = (
@@ -19,7 +23,7 @@ export const contextMenuTemplate = (
     }
     items.push({ type: "separator" });
   }
-  if (parseExternalUrl(params.linkURL) !== undefined) {
+  if (Option.isSome(decodeExternalUrl(params.linkURL))) {
     items.push(
       { label: "Copy Link Address", click: () => copyText(params.linkURL) },
       { type: "separator" },
