@@ -346,20 +346,24 @@ const make = Effect.gen(function* () {
     start: Effect.fn("DesktopBackendManager.start")(function* (input) {
       if (Option.isSome(yield* Ref.get(supervisor))) return;
       // Detached, so only `stop` ends it, within its budget; forked from the caller, so the run
-      // keeps its log annotations.
-      const fiber = yield* supervise(input).pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.void
-            : logError("The supervisor failed.", { cause: Cause.pretty(cause) }).pipe(
-                Effect.andThen(
-                  input.onFatal(new DesktopBackendSupervisorError({ cause: Cause.squash(cause) })),
+      // keeps its log annotations. Fork and record are one step, so `stop` always finds it.
+      yield* Effect.uninterruptibleMask((restore) =>
+        restore(supervise(input)).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : logError("The supervisor failed.", { cause: Cause.pretty(cause) }).pipe(
+                  Effect.andThen(
+                    input.onFatal(
+                      new DesktopBackendSupervisorError({ cause: Cause.squash(cause) }),
+                    ),
+                  ),
                 ),
-              ),
+          ),
+          Effect.forkDetach,
+          Effect.flatMap((fiber) => Ref.set(supervisor, Option.some(fiber))),
         ),
-        Effect.forkDetach,
       );
-      yield* Ref.set(supervisor, Option.some(fiber));
     }),
     stop,
   });
