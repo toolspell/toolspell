@@ -1,6 +1,6 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/app/DesktopObservability.ts.
 import { makeRotatingFileSink } from "@toolspell/shared/logging";
-import { makeLocalFileTracer } from "@toolspell/shared/observability";
+import { type LocalFileTracerOptions, makeLocalFileTracer } from "@toolspell/shared/observability";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -160,12 +160,28 @@ const layerLogger = Layer.unwrap(
   }),
 );
 
-const layerTracer = Layer.effect(
-  Tracer.Tracer,
+/** Spans go to a rotating file; when it cannot be opened, the current tracer stays. */
+export const layerFileTracer = (options: LocalFileTracerOptions) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      // An unwritable logs directory must not take the app down.
+      const tracer = yield* makeLocalFileTracer(options).pipe(
+        Effect.tapCause((cause) =>
+          Effect.logWarning("The trace file could not be opened.", cause).pipe(
+            Effect.annotateLogs({ component: "desktop-observability", filePath: options.filePath }),
+          ),
+        ),
+        Effect.option,
+      );
+      return tracer._tag === "Some" ? Layer.succeed(Tracer.Tracer, tracer.value) : Layer.empty;
+    }),
+  );
+
+const layerTracer = Layer.unwrap(
   Effect.gen(function* () {
     const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
     const path = yield* Path.Path;
-    return yield* makeLocalFileTracer({
+    return layerFileTracer({
       filePath: path.join(identity.logDir, "desktop.trace.ndjson"),
       maxBytes: LOG_FILE_MAX_BYTES,
       maxFiles: LOG_FILE_MAX_FILES,

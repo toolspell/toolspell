@@ -2,10 +2,11 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 
-import { makeBackendOutputLog, makeFileLogger } from "./DesktopObservability.ts";
+import { layerFileTracer, makeBackendOutputLog, makeFileLogger } from "./DesktopObservability.ts";
 
 const encoder = new TextEncoder();
 
@@ -50,6 +51,27 @@ it.layer(NodeServices.layer)("desktop log", (it) => {
       yield* logTo(filePath, 10, "second");
       assert.include(yield* fs.readFileString(`${filePath}.1`), "message=first");
       assert.include(yield* fs.readFileString(filePath), "message=second");
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("desktop trace", (it) => {
+  it.effect("keeps the current tracer when the trace file cannot be opened", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const filePath = yield* tempLog("desktop.trace.ndjson");
+      const path = yield* Path.Path;
+      // A regular file where the logs directory belongs.
+      yield* fs.writeFileString(path.dirname(filePath), "");
+      const current = yield* Effect.tracer;
+      const tracer = yield* Effect.tracer.pipe(
+        Effect.provide(
+          layerFileTracer({ filePath, maxBytes: 1024, maxFiles: 1, batchWindow: "1 second" }).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+        ),
+      );
+      assert.strictEqual(tracer, current);
     }),
   );
 });
