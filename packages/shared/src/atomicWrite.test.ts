@@ -77,24 +77,51 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
     }),
   );
 
-  it.effect.each(["644", "444"])("keeps the %s permissions of the file it replaces", (octal) =>
+  // Windows chmod toggles only the write bit, so it has no modes to keep.
+  const isWindows = HostProcess.Platform.defaultValue() === "win32";
+
+  it.effect.each(isWindows ? [] : ["644", "444"])(
+    "keeps the %s permissions of the file it replaces",
+    (octal) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-atomic-write-" });
+        const filePath = path.join(root, "settings.json");
+        const mode = Number.parseInt(octal, 8);
+        yield* fs.writeFileString(filePath, "before");
+        yield* fs.chmod(filePath, mode);
+
+        yield* writeFileStringAtomically({ filePath, contents: "after" });
+
+        assert.strictEqual((yield* fs.stat(filePath)).mode & 0o777, mode);
+        assert.strictEqual(yield* fs.readFileString(filePath), "after");
+      }),
+  );
+
+  it.effect.runIf(isWindows)("replaces a writable file and refuses a read-only one", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-atomic-write-" });
-      const filePath = path.join(root, "settings.json");
-      const mode = Number.parseInt(octal, 8);
-      yield* fs.writeFileString(filePath, "before");
-      yield* fs.chmod(filePath, mode);
+      const writable = path.join(root, "writable.json");
+      const readOnly = path.join(root, "read-only.json");
+      yield* fs.writeFileString(writable, "before");
+      yield* fs.writeFileString(readOnly, "before");
+      yield* fs.chmod(readOnly, 0o444);
 
-      yield* writeFileStringAtomically({ filePath, contents: "after" });
+      yield* writeFileStringAtomically({ filePath: writable, contents: "after" });
+      const refused = yield* Effect.exit(
+        writeFileStringAtomically({ filePath: readOnly, contents: "after" }),
+      );
 
-      assert.strictEqual((yield* fs.stat(filePath)).mode & 0o777, mode);
-      assert.strictEqual(yield* fs.readFileString(filePath), "after");
+      assert.strictEqual(yield* fs.readFileString(writable), "after");
+      assert.isTrue(Exit.isFailure(refused));
+      assert.strictEqual(yield* fs.readFileString(readOnly), "before");
     }),
   );
 
-  it.effect("creates a new file readable only by its owner", () =>
+  it.effect.skipIf(isWindows)("creates a new file readable only by its owner", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;

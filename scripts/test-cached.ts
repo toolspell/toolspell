@@ -6,8 +6,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { matchesTestPath, readRunSummary } from "./lib/cached-tests.ts";
-import { shardedTestFiles } from "./lib/sharded-tests.ts";
+import { checkoutPath, matchesTestPath, readRunSummary } from "./lib/cached-tests.ts";
+import { configuredTestFiles } from "./lib/sharded-tests.ts";
+import { vpCommand } from "./lib/vp.ts";
 
 const root = NodePath.resolve(import.meta.dirname, "..");
 const { values, positionals } = NodeUtil.parseArgs({
@@ -39,18 +40,16 @@ if (![groupSize, concurrency].every((value) => Number.isSafeInteger(value) && va
 if (values.shard && positionals.length !== 1) {
   throw new Error("Sharding requires exactly one test project directory");
 }
-const candidates = values.shard
-  ? (await shardedTestFiles(NodePath.resolve(positionals[0]!), values.shard)).map((file) =>
-      NodePath.relative(root, file),
-    )
-  : NodeChildProcess.execFileSync(
-      "git",
-      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    ).split("\0");
-const filters = positionals.map((path) => NodePath.relative(root, NodePath.resolve(path)));
+// Filters resolve from the caller's directory; discovery reads the checkout root's projects.
+const filters = positionals.map((path) => checkoutPath(root, path));
+const project = values.shard ? NodePath.resolve(positionals[0]!) : root;
+const uncached = values.uncached.map((file) => checkoutPath(root, file));
+process.chdir(root);
+const candidates = (await configuredTestFiles(project, values.shard)).map((file) =>
+  checkoutPath(root, file),
+);
 const isSelectable = (file: string) =>
-  /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file) &&
+  !file.startsWith("../") &&
   !file.startsWith(".repos/") &&
   NodeFS.existsSync(NodePath.join(root, file)) &&
   matchesTestPath(file, filters);
@@ -74,18 +73,13 @@ const env = {
     run,
     files,
     groupSize,
-    uncached: values.uncached.map((file) => NodePath.relative(root, NodePath.resolve(file))),
+    uncached,
   }),
 };
 const started = performance.now();
 const result = NodeChildProcess.spawnSync(
-  NodePath.join(root, "node_modules/.bin/vp"),
-  ["run", "--concurrency-limit", String(concurrency), "test-cache"],
-  {
-    cwd: root,
-    env,
-    stdio: "inherit",
-  },
+  ...vpCommand(["run", "--concurrency-limit", String(concurrency), "test-cache"]),
+  { cwd: root, env, stdio: "inherit" },
 );
 if (result.error) throw result.error;
 const cacheRunMs = performance.now() - started;
@@ -114,8 +108,7 @@ if (verifyHits > 0) {
       console.log(`Verifying cached result without cache: ${task.task_name}`);
       const start = performance.now();
       const audit = NodeChildProcess.spawnSync(
-        NodePath.join(root, "node_modules/.bin/vp"),
-        ["run", "--no-cache", "--remote-cache", "off", task.task_name],
+        ...vpCommand(["run", "--no-cache", "--remote-cache", "off", task.task_name]),
         { cwd: root, env, stdio: "inherit" },
       );
       if (audit.error) throw audit.error;

@@ -101,14 +101,17 @@ it.layer(NodeServices.layer)("rotating file sink", (it) => {
     }),
   );
 
-  it.effect("prunes an overflow directory and rotates past a directory in the oldest slot", () =>
+  it.effect("keeps directories in backup slots and rotates the backups below them", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-logging-" });
       const filePath = path.join(directory, "server.log");
-      yield* fs.makeDirectory(path.join(`${filePath}.3`, "nested"), { recursive: true });
-      yield* fs.makeDirectory(path.join(`${filePath}.2`, "nested"), { recursive: true });
+      const nested = (slot: number) => path.join(`${filePath}.${slot}`, "nested", "kept");
+      for (const slot of [3, 2]) {
+        yield* fs.makeDirectory(path.dirname(nested(slot)), { recursive: true });
+        yield* fs.writeFileString(nested(slot), "foreign");
+      }
 
       const sink = yield* makeRotatingFileSink({ filePath, maxBytes: 4, maxFiles: 2 });
       for (const line of ["aaa\n", "bbb\n", "ccc\n"]) yield* sink.write(encoder.encode(line));
@@ -117,10 +120,74 @@ it.layer(NodeServices.layer)("rotating file sink", (it) => {
         "server.log",
         "server.log.1",
         "server.log.2",
+        "server.log.3",
       ]);
-      assert.strictEqual(yield* fs.readFileString(`${filePath}.2`), "aaa\n");
+      assert.strictEqual(yield* fs.readFileString(nested(3)), "foreign");
+      assert.strictEqual(yield* fs.readFileString(nested(2)), "foreign");
       assert.strictEqual(yield* fs.readFileString(`${filePath}.1`), "bbb\n");
       assert.strictEqual(yield* fs.readFileString(filePath), "ccc\n");
+    }),
+  );
+
+  it.effect("drops the rotated file when a directory holds the only backup slot", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-logging-" });
+      const filePath = path.join(directory, "server.log");
+      yield* fs.makeDirectory(`${filePath}.1`);
+
+      const sink = yield* makeRotatingFileSink({ filePath, maxBytes: 4, maxFiles: 1 });
+      for (const line of ["aaa\n", "bbb\n"]) yield* sink.write(encoder.encode(line));
+
+      assert.deepStrictEqual((yield* fs.readDirectory(directory)).toSorted(), [
+        "server.log",
+        "server.log.1",
+      ]);
+      assert.strictEqual((yield* fs.stat(`${filePath}.1`)).type, "Directory");
+      assert.strictEqual(yield* fs.readFileString(filePath), "bbb\n");
+    }),
+  );
+
+  it.effect("starts over when a crash left an unreadable rotation journal", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-logging-" });
+      const filePath = path.join(directory, "server.log");
+      yield* fs.writeFileString(`${filePath}.rotating`, "older\n");
+      yield* fs.writeFileString(`${filePath}.rotating.json`, "{not json");
+      yield* fs.writeFileString(filePath, "new\n");
+
+      const sink = yield* makeRotatingFileSink({ filePath, maxBytes: 1_000, maxFiles: 2 });
+      yield* sink.write(encoder.encode("next\n"));
+
+      assert.deepStrictEqual((yield* fs.readDirectory(directory)).toSorted(), [
+        "server.log",
+        "server.log.1",
+      ]);
+      assert.strictEqual(yield* fs.readFileString(`${filePath}.1`), "older\n");
+      assert.strictEqual(yield* fs.readFileString(filePath), "new\nnext\n");
+    }),
+  );
+
+  it.effect.each([
+    { maxBytes: 4, maxFiles: Number.POSITIVE_INFINITY },
+    { maxBytes: 4, maxFiles: 1.5 },
+    { maxBytes: 4, maxFiles: 0 },
+    { maxBytes: 0.5, maxFiles: 2 },
+    { maxBytes: Number.NaN, maxFiles: 2 },
+  ])("rejects maxBytes $maxBytes and maxFiles $maxFiles before touching the disk", (limits) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-logging-" });
+      const filePath = path.join(directory, "logs", "server.log");
+
+      const refused = yield* Effect.flip(makeRotatingFileSink({ filePath, ...limits }));
+
+      assert.strictEqual(refused._tag, "RotatingFileSinkConfigurationError");
+      assert.isFalse(yield* fs.exists(path.dirname(filePath)));
     }),
   );
 

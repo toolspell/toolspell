@@ -22,7 +22,7 @@ class RotatingFileSinkConfigurationError extends Schema.TaggedError<RotatingFile
   },
 ) {
   override get message() {
-    return `${this.option} must be >= ${this.minimum} (received ${this.received})`;
+    return `${this.option} must be an integer >= ${this.minimum} (received ${this.received})`;
   }
 }
 
@@ -59,6 +59,8 @@ const makeRotation = (fs: FileSystem.FileSystem, filePath: string, maxFiles: num
   const parked = `${staged}.oldest`;
   const target = (index: number, oldest: number) => (index === oldest ? parked : backup(index + 1));
   const remove = (path: string) => fs.remove(path, { force: true });
+  const isDirectory = (path: string) =>
+    fs.lstat(path).pipe(Effect.map((info) => info.type === "Directory"));
 
   const settle = Effect.gen(function* () {
     if (!(yield* fs.exists(journal))) return true;
@@ -66,7 +68,10 @@ const makeRotation = (fs: FileSystem.FileSystem, filePath: string, maxFiles: num
       // Publication committed. Cleanup may wait, but the parked slot cannot be reused yet.
       return yield* Effect.andThen(remove(parked), remove(journal)).pipe(Effect.isSuccess);
     }
-    const { oldest, backups } = yield* decodeRotationPlan(yield* fs.readFileString(journal));
+    // Without a readable plan nothing is undone; publishing again shifts whatever moved.
+    const { oldest, backups } = yield* decodeRotationPlan(yield* fs.readFileString(journal)).pipe(
+      Effect.orElseSucceed(() => ({ oldest: 0, backups: [] })),
+    );
     // Undo in reverse order. An occupied source means that move has not run or was already undone.
     for (const index of backups.toReversed()) {
       const moved = target(index, oldest);
@@ -79,21 +84,26 @@ const makeRotation = (fs: FileSystem.FileSystem, filePath: string, maxFiles: num
   });
 
   const publish = Effect.gen(function* () {
-    const backups: Array<number> = [];
-    for (let index = maxFiles; index >= 1; index--) {
-      const source = backup(index);
-      if (!(yield* fs.exists(source))) continue;
-      // Not a backup this sink wrote; it would block every rotation.
-      if (index === maxFiles && (yield* fs.lstat(source)).type === "Directory") {
-        yield* fs.remove(source, { recursive: true, force: true });
-        continue;
+    // The sink never writes a directory, so one in a backup slot is someone else's: keep it and
+    // rotate through the slots below it. With none left, the rotated file is dropped.
+    let oldest = maxFiles;
+    for (let index = 1; index <= maxFiles; index++) {
+      if ((yield* fs.exists(backup(index))) && (yield* isDirectory(backup(index)))) {
+        yield* Effect.logWarning("Keeping a directory found in a log backup slot.", {
+          path: backup(index),
+        });
+        oldest = index - 1;
+        break;
       }
-      backups.push(index);
     }
-    yield* fs.writeFileString(draft, yield* encodeRotationPlan({ oldest: maxFiles, backups }));
+    const backups: Array<number> = [];
+    for (let index = oldest; index >= 1; index--) {
+      if (yield* fs.exists(backup(index))) backups.push(index);
+    }
+    yield* fs.writeFileString(draft, yield* encodeRotationPlan({ oldest, backups }));
     yield* fs.rename(draft, journal);
-    for (const index of backups) yield* fs.rename(backup(index), target(index, maxFiles));
-    yield* fs.rename(staged, backup(1));
+    for (const index of backups) yield* fs.rename(backup(index), target(index, oldest));
+    yield* fs.rename(staged, oldest === 0 ? parked : backup(1));
     return yield* settle;
   });
 
@@ -136,14 +146,14 @@ export const makeRotatingFileSink = Effect.fn("logging.makeRotatingFileSink")(fu
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (options.maxBytes < 1) {
+  if (!Number.isSafeInteger(options.maxBytes) || options.maxBytes < 1) {
     return yield* new RotatingFileSinkConfigurationError({
       option: "maxBytes",
       received: options.maxBytes,
       minimum: 1,
     });
   }
-  if (options.maxFiles < 1) {
+  if (!Number.isSafeInteger(options.maxFiles) || options.maxFiles < 1) {
     return yield* new RotatingFileSinkConfigurationError({
       option: "maxFiles",
       received: options.maxFiles,
@@ -169,7 +179,10 @@ export const makeRotatingFileSink = Effect.fn("logging.makeRotatingFileSink")(fu
       const suffix = Number(suffixText);
       if (!Number.isInteger(suffix) || String(suffix) !== suffixText || suffix <= options.maxFiles)
         continue;
-      yield* fs.remove(path.join(directory, entry), { recursive: true, force: true });
+      const overflow = path.join(directory, entry);
+      // Not a file this sink wrote; its contents are someone else's.
+      if ((yield* fs.lstat(overflow)).type === "Directory") continue;
+      yield* fs.remove(overflow, { force: true });
     }
   }).pipe(
     Effect.mapError(failure("prune")),

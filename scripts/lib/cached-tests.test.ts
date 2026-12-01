@@ -7,7 +7,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { cachedTestTasks, matchesTestPath, readRunSummary } from "./cached-tests.ts";
+import { cachedTestTasks, checkoutPath, matchesTestPath, readRunSummary } from "./cached-tests.ts";
 
 describe("cachedTestTasks", () => {
   it("selects every test for a checkout-root path", () => {
@@ -15,12 +15,18 @@ describe("cachedTestTasks", () => {
     for (const path of [".", root]) {
       expect(
         matchesTestPath("apps/server/src/auth/utils.test.ts", [
-          NodePath.relative(root, NodePath.resolve(root, path)),
+          checkoutPath(root, NodePath.resolve(root, path)),
         ]),
       ).toBe(true);
     }
     expect(matchesTestPath("apps/server/src/auth/utils.test.ts", ["apps/server"])).toBe(true);
     expect(matchesTestPath("apps/server-other/a.test.ts", ["apps/server"])).toBe(false);
+  });
+
+  it("matches Windows paths against the checkout's slash-separated test paths", () => {
+    const filter = checkoutPath("C:\\repo", "C:\\repo\\packages\\client-runtime", NodePath.win32);
+    expect(filter).toBe("packages/client-runtime");
+    expect(matchesTestPath("packages/client-runtime/src/a.test.ts", [filter])).toBe(true);
   });
   it("keeps a file's cache task stable when unrelated tests are added", () => {
     const first = cachedTestTasks(
@@ -53,14 +59,15 @@ describe("cachedTestTasks", () => {
     }
   });
 
-  it("accepts spec files discovered by Vitest", () => {
-    const tasks = cachedTestTasks(
-      JSON.stringify({ run: "r", files: ["src/example.spec.ts"], groupSize: 1 }),
-    );
-    expect(
-      Object.values(tasks).some((task) => task.command === "vp test run 'src/example.spec.ts'"),
-    ).toBe(true);
-  });
+  it.each(["src/example.spec.ts", "test/scenarios.renders.tsx"])(
+    "accepts %s, a file a project config includes",
+    (file) => {
+      const tasks = cachedTestTasks(JSON.stringify({ run: "r", files: [file], groupSize: 1 }));
+      expect(Object.values(tasks).some((task) => task.command === `vp test run '${file}'`)).toBe(
+        true,
+      );
+    },
+  );
 
   it("does not add tasks without an explicit request", () => {
     expect(cachedTestTasks(undefined)).toEqual({});

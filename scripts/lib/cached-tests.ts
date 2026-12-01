@@ -46,6 +46,11 @@ export function readRunSummary(cacheRoot: string, run: string): TaskRunSummary |
   }
 }
 
+/** A path as the checkout-relative, slash-separated form Git and the cached test request use. */
+export function checkoutPath(root: string, path: string, platformPath = NodePath) {
+  return platformPath.relative(root, platformPath.resolve(path)).split(platformPath.sep).join("/");
+}
+
 export function matchesTestPath(file: string, filters: Array<string>) {
   return (
     filters.length === 0 ||
@@ -83,10 +88,9 @@ export function cachedTestTasks(
     if (
       typeof file !== "string" ||
       NodePath.isAbsolute(file) ||
-      file.split(/[\\/]/).includes("..") ||
-      !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(file)
+      file.split(/[\\/]/).includes("..")
     ) {
-      throw new Error("Cached tests must be test files inside the checkout");
+      throw new Error("Cached tests must be files inside the checkout");
     }
     files.push(file);
   }

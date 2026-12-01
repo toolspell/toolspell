@@ -52,6 +52,12 @@ export const layer = Layer.effectDiscard(
     };
     const publish = Effect.gen(function* () {
       const json = yield* encodeRunningServer(record).pipe(Effect.orDie);
+      // The shared writer follows links; this record must stay the file shutdown removes.
+      const linked = yield* fs.lstat(file).pipe(
+        Effect.map((info) => info.type === "SymbolicLink"),
+        Effect.orElseSucceed(() => false),
+      );
+      if (linked) yield* fs.remove(file);
       yield* writeFileStringAtomically({ filePath: file, contents: `${json}\n` });
     }).pipe(
       Effect.catchTags({
