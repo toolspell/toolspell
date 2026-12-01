@@ -1,5 +1,4 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/ipc/DesktopIpc.ts.
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -159,9 +158,7 @@ const make = Effect.fn("DesktopIpc.make")(function* (isTrustedSender: DesktopIpc
           ),
         );
         if (Exit.isFailure(exit)) {
-          runSyncExit(
-            logError("A sync IPC handler failed.", { channel, cause: Cause.pretty(exit.cause) }),
-          );
+          runSyncExit(logError("A sync IPC handler failed.", { channel }, exit.cause));
         }
         event.returnValue = Exit.isSuccess(exit) ? exit.value : undefined;
       };

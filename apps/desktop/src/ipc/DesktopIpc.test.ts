@@ -3,9 +3,11 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import type * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
+import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { vi } from "vite-plus/test";
@@ -267,11 +269,27 @@ describe("DesktopIpc calls", () => {
   ])("a sync handler that $name answers undefined without throwing", ({ handler }) =>
     Effect.gen(function* () {
       const listeners = makeListeners();
+      const logs: Array<{ annotations: Record<string, unknown>; hasCause: boolean }> = [];
       const ipc = yield* DesktopIpc.DesktopIpc.pipe(
         Effect.provide(DesktopIpc.layerTest(listeners)),
       );
-      yield* ipc.handleSync({ channel: "sync", handler });
+      yield* ipc.handleSync({ channel: "sync", handler }).pipe(
+        Effect.provide(
+          Logger.layer([
+            Logger.make(({ cause, fiber }) => {
+              logs.push({
+                annotations: { ...fiber.getRef(References.CurrentLogAnnotations) },
+                hasCause: cause.reasons.length > 0,
+              });
+            }),
+          ]),
+        ),
+      );
       assert.isUndefined(sendSync(listeners, "sync"));
+      // The failure travels as the log's cause; annotations stay bounded.
+      assert.deepStrictEqual(logs, [
+        { annotations: { component: "desktop-ipc", channel: "sync" }, hasCause: true },
+      ]);
     }),
   );
 });

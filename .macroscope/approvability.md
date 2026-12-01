@@ -13,7 +13,8 @@ Any pull request that changes one of these is not auto-approvable and requires h
   boundaries `SECURITY.md` lists.
 - The other enforcement points `SECURITY.md` lists under "Where enforcement lives":
   `apps/server/src/{http,ws}.ts` (pairing, socket admission, Content Security Policy) and
-  `apps/desktop/src/{ipc,preload}.ts`, `apps/desktop/src/window/DesktopWindow.ts` and
+  `apps/desktop/src/ipc/**`, `packages/contracts/src/desktopIpc.ts` (its payload schemas),
+  `apps/desktop/src/preload.ts`, `apps/desktop/src/window/DesktopWindow.ts` and
   `apps/desktop/src/electron/ElectronSession.ts` (desktop window isolation), and
   `apps/desktop/src/backend/readiness.ts` and `apps/desktop/src/app/DesktopApp.ts` (the window
   loading only its own server).
