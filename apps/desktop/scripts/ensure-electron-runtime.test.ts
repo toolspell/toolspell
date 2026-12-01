@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 
-import { installOnce, reclaimDeadLock } from "./ensure-electron-runtime.ts";
+import { installOnce, ownerRecord, reclaimStaleLock } from "./ensure-electron-runtime.ts";
 
 // Installs once into `dir`; with HOLD set it keeps the lock until its stdin closes.
 const CHILD = `
@@ -68,24 +68,51 @@ describe("installOnce", () => {
     assert.isFalse(NodeFS.existsSync(NodePath.join(dir, "lock")));
   });
 
-  it("takes over a lock whose owner died", () => {
+  const deadPid = () => NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
+
+  // Builds a lock as a crashed or live owner left it; `old` paths get an mtime long past.
+  const makeLock = (
+    owner: string | undefined,
+    old: ReadonlyArray<string> = [],
+    dirs: ReadonlyArray<string> = [],
+  ) => {
     const lockDir = NodePath.join(tempDir(), "lock");
     NodeFS.mkdirSync(lockDir);
-    const deadPid = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
-    NodeFS.writeFileSync(NodePath.join(lockDir, "pid"), String(deadPid));
+    for (const dir of dirs) NodeFS.mkdirSync(NodePath.join(lockDir, dir));
+    if (owner !== undefined) NodeFS.writeFileSync(NodePath.join(lockDir, "owner"), owner);
+    for (const path of old) NodeFS.utimesSync(NodePath.join(lockDir, path), 0, 0);
+    return lockDir;
+  };
+
+  it.each([
+    ["whose owner died", () => makeLock(`${deadPid()} 0`)],
+    [
+      "older than the timeout whose pid now belongs to another process",
+      () => makeLock(`${process.pid} 0`, ["owner"]),
+    ],
+    ["whose owner died before writing its record", () => makeLock(undefined, ["."])],
+    ["whose owner record stayed empty", () => makeLock("", ["owner"])],
+    [
+      "whose reclaimer died holding its turn",
+      () => makeLock(`${deadPid()} 0`, ["reclaim.1"], ["reclaim.1"]),
+    ],
+  ])("takes over a lock %s", (_name, lock) => {
+    const lockDir = lock();
     let installs = 0;
 
-    installOnce({ lockDir, needsInstall: () => true, install: () => installs++ });
+    installOnce({ lockDir, needsInstall: () => true, install: () => installs++, timeoutMs: 1 });
 
     assert.strictEqual(installs, 1);
     assert.isFalse(NodeFS.existsSync(lockDir));
   });
 
-  it("never takes over a lock whose owner is alive, however old it is", () => {
-    const lockDir = NodePath.join(tempDir(), "lock");
-    NodeFS.mkdirSync(lockDir);
-    NodeFS.writeFileSync(NodePath.join(lockDir, "pid"), String(process.pid));
-    NodeFS.utimesSync(lockDir, 0, 0);
+  it.each([
+    ["whose owner is alive, however old it is", () => makeLock(ownerRecord(), ["owner"])],
+    ["whose owner is still writing its record", () => makeLock("")],
+    ["while a live reclaimer holds its turn", () => makeLock(`${deadPid()} 0`, [], ["reclaim.1"])],
+  ])("never takes over a lock %s", (_name, lock) => {
+    const lockDir = lock();
+    const before = NodeFS.readdirSync(lockDir).toSorted();
     let installs = 0;
 
     assert.throws(
@@ -94,21 +121,28 @@ describe("installOnce", () => {
       /Timed out/,
     );
     assert.strictEqual(installs, 0);
-    assert.strictEqual(
-      NodeFS.readFileSync(NodePath.join(lockDir, "pid"), "utf8"),
-      String(process.pid),
-    );
+    assert.deepStrictEqual(NodeFS.readdirSync(lockDir).toSorted(), before);
   });
 
-  it("keeps a lock that a live process acquired after its dead owner was observed", () => {
-    const lockDir = NodePath.join(tempDir(), "lock");
-    NodeFS.mkdirSync(lockDir);
-    NodeFS.writeFileSync(NodePath.join(lockDir, "pid"), String(process.pid));
-    const deadPid = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
+  it.each([
+    // The stale owner died; a live one recreated the lock since.
+    ["a live owner's record", () => ownerRecord(), () => `${deadPid()} 0`, 0],
+    // The stale lock had no record either; only its identity tells the new one apart.
+    ["a new lock with no record yet", () => "", () => "", 1],
+  ])(
+    "keeps a lock that a live process acquired after its stale owner was observed: %s",
+    (_name, record, staleRecord, inoOffset) => {
+      const lockDir = makeLock(record());
+      const stale = {
+        ino: NodeFS.statSync(lockDir).ino + inoOffset,
+        record: staleRecord(),
+        ageMs: 0,
+      };
 
-    assert.isFalse(reclaimDeadLock(lockDir, deadPid));
-    assert.deepStrictEqual(NodeFS.readdirSync(lockDir), ["pid"]);
-  });
+      assert.isFalse(reclaimStaleLock(lockDir, stale));
+      assert.deepStrictEqual(NodeFS.readdirSync(lockDir), ["owner"]);
+    },
+  );
 
   it("releases the lock when the install fails", () => {
     const lockDir = NodePath.join(tempDir(), "lock");

@@ -15,8 +15,13 @@ const require = NodeModule.createRequire(import.meta.url);
 const hostPlatform = NodeOS.platform();
 
 const LOCK_POLL_MS = 250;
-// install.js downloads about 130 MB; a waiter gives up after this long.
+// install.js downloads about 130 MB; a waiter gives up after this long, and a lock this old whose
+// pid now belongs to another process is taken over.
 const LOCK_TIMEOUT_MS = 15 * 60_000;
+// How long a lock may lack its owner record, and a reclaimer may hold its turn, before they count as dead.
+const LOCK_GRACE_MS = 5_000;
+// `ps` reports start times in whole seconds.
+const START_TIME_TOLERANCE_MS = 3_000;
 
 const getPlatformPath = () => {
   switch (hostPlatform) {
@@ -100,31 +105,127 @@ const readText = (path: string) => {
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** The pid of a lock's owner when that owner died; a live or not yet recorded owner keeps it. */
-const deadOwner = (lockDir: string) => {
-  // An empty pid file belongs to an owner between mkdir and writing it.
-  const pid = Number(readText(NodePath.join(lockDir, "pid")));
-  return pid > 0 && !isAlive(pid) ? pid : undefined;
+/** Milliseconds since `path` last changed, or undefined when it is gone. */
+const ageOf = (path: string) => {
+  try {
+    return Date.now() - NodeFS.statSync(path).mtimeMs;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+/** This process's owner record: its pid and start time, which a reused pid does not share. */
+export const ownerRecord = () =>
+  `${process.pid} ${Math.round(Date.now() - process.uptime() * 1000)}`;
+
+/** When process `pid` started, in epoch milliseconds, or undefined when the OS does not say. */
+const processStartTime = (pid: number) => {
+  const result =
+    hostPlatform === "win32"
+      ? NodeChildProcess.spawnSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString("o")`,
+          ],
+          { encoding: "utf8" },
+        )
+      : NodeChildProcess.spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+          encoding: "utf8",
+          env: { ...process.env, LC_ALL: "C" },
+        });
+  const startedAt = Date.parse(result.stdout?.trim() ?? "");
+  return result.status === 0 && Number.isFinite(startedAt) ? startedAt : undefined;
+};
+
+/** A lock as one waiter saw it: `ino` tells a recreated lock from the one observed. */
+export interface LockObservation {
+  readonly ino: number;
+  readonly record: string;
+  readonly ageMs: number;
+}
+
+/** Reads the lock's owner record (`<pid> <start time>`), or undefined when the lock is gone. */
+const observeLock = (lockDir: string): LockObservation | undefined => {
+  const ownerFile = NodePath.join(lockDir, "owner");
+  let ino: number;
+  try {
+    ino = NodeFS.statSync(lockDir).ino;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  const record = readText(ownerFile);
+  const ageMs = ageOf(ownerFile) ?? ageOf(lockDir);
+  return ageMs === undefined ? undefined : { ino, record, ageMs };
 };
 
 /**
- * Removes the lock only if it still belongs to `deadPid`. The `reclaim` mkdir makes waiters take
- * turns, so none removes a lock another process acquired after it saw the dead owner.
+ * Whether the lock's owner is gone. The lock lives in node_modules and survives reboots, so a live
+ * pid only keeps a lock older than the timeout while it still belongs to the recorded process.
  */
-export const reclaimDeadLock = (lockDir: string, deadPid: number) => {
-  const mutex = NodePath.join(lockDir, "reclaim");
+const isStale = (
+  lock: LockObservation,
+  timeoutMs: number,
+  startTimeOf: (pid: number) => number | undefined,
+) => {
+  const match = /^(\d+) (\d+)$/.exec(lock.record);
+  // The owner writes its record right after mkdir, so one still missing after the grace died first.
+  if (!match) return lock.ageMs > LOCK_GRACE_MS;
+  const pid = Number(match[1]);
+  if (!isAlive(pid)) return true;
+  if (lock.ageMs <= timeoutMs) return false;
+  const startedAt = startTimeOf(pid);
+  return (
+    startedAt !== undefined && Math.abs(startedAt - Number(match[2])) > START_TIME_TOLERANCE_MS
+  );
+};
+
+/**
+ * Takes the next `reclaim.<n>` turn; mkdir lets one waiter win it. A turn older than the grace
+ * belongs to a reclaimer that died holding it, so the next one opens.
+ */
+const takeReclaimTurn = (lockDir: string) => {
+  let names: Array<string>;
   try {
-    NodeFS.mkdirSync(mutex);
+    names = NodeFS.readdirSync(lockDir);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EEXIST" || code === "ENOENT") return false;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
-  if (deadOwner(lockDir) === deadPid) {
+  const last = Math.max(
+    0,
+    ...names.flatMap((name) => /^reclaim\.(\d+)$/.exec(name)?.[1] ?? []).map(Number),
+  );
+  if (last > 0 && !((ageOf(NodePath.join(lockDir, `reclaim.${last}`)) ?? 0) > LOCK_GRACE_MS)) {
+    return undefined;
+  }
+  const turn = NodePath.join(lockDir, `reclaim.${last + 1}`);
+  try {
+    NodeFS.mkdirSync(turn);
+    return turn;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST" || code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+/**
+ * Removes the lock only if it is still the one observed stale. Waiters take reclaim turns, so
+ * none removes a lock another process acquired after the stale observation.
+ */
+export const reclaimStaleLock = (lockDir: string, stale: LockObservation) => {
+  const turn = takeReclaimTurn(lockDir);
+  if (turn === undefined) return false;
+  const current = observeLock(lockDir);
+  if (current?.ino === stale.ino && current.record === stale.record) {
     NodeFS.rmSync(lockDir, { recursive: true, force: true });
     return true;
   }
-  NodeFS.rmSync(mutex, { recursive: true, force: true });
+  NodeFS.rmSync(turn, { recursive: true, force: true });
   return false;
 };
 
@@ -141,6 +242,11 @@ export const installOnce = (options: {
 }) => {
   const timeoutMs = options.timeoutMs ?? LOCK_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
+  const startTimes = new Map<number, number | undefined>();
+  const startTimeOf = (pid: number) => {
+    if (!startTimes.has(pid)) startTimes.set(pid, processStartTime(pid));
+    return startTimes.get(pid);
+  };
   let waiting = false;
   for (;;) {
     try {
@@ -149,8 +255,9 @@ export const installOnce = (options: {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const deadPid = deadOwner(options.lockDir);
-    if (deadPid !== undefined && reclaimDeadLock(options.lockDir, deadPid)) continue;
+    const lock = observeLock(options.lockDir);
+    if (lock === undefined) continue;
+    if (isStale(lock, timeoutMs, startTimeOf) && reclaimStaleLock(options.lockDir, lock)) continue;
     if (Date.now() > deadline) {
       throw new Error(
         `Timed out waiting for another Electron install to finish. If none is running, delete ${options.lockDir}.`,
@@ -161,7 +268,7 @@ export const installOnce = (options: {
     sleepSync(LOCK_POLL_MS);
   }
   try {
-    NodeFS.writeFileSync(NodePath.join(options.lockDir, "pid"), String(process.pid));
+    NodeFS.writeFileSync(NodePath.join(options.lockDir, "owner"), ownerRecord());
     if (options.needsInstall()) options.install();
   } finally {
     NodeFS.rmSync(options.lockDir, { recursive: true, force: true });
