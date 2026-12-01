@@ -12,6 +12,10 @@
     "./desktop": {
       "types": "./src/desktop.ts",
       "import": "./src/desktop.ts"
+    },
+    "./desktopBootstrap": {
+      "types": "./src/desktopBootstrap.ts",
+      "import": "./src/desktopBootstrap.ts"
     }
   },
   "scripts": {

@@ -33,6 +33,7 @@ const resolve = (
   overrides: Partial<DesktopEnvironment.DesktopEnvironmentInput>,
   env: Record<string, string> = devRunnerEnv,
   args: ReadonlyArray<string> = ["electron", "."],
+  homedir: () => string = () => "/Users/alice",
 ) =>
   Effect.gen(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -46,6 +47,7 @@ const resolve = (
     ),
     Effect.provideService(HostProcess.Arguments, args),
     Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.HomeDirectory, homedir),
   );
 
 describe("DesktopEnvironment", () => {
@@ -56,6 +58,7 @@ describe("DesktopEnvironment", () => {
       assert.strictEqual(environment.userDataPath, "/repo/.toolspell/desktop");
       assert.deepStrictEqual(environment.logDir, Option.some("/repo/.toolspell/desktop/logs"));
       assert.strictEqual(environment.serverEntryPath, "/repo/apps/server/src/bin.ts");
+      assert.strictEqual(environment.serverHome, "/repo/.toolspell");
       assert.strictEqual(environment.preloadPath, "/repo/apps/desktop/dist-electron/preload.cjs");
       assert.deepStrictEqual(
         Option.map(environment.devIcons, (icons) => icons.dock),
@@ -92,6 +95,25 @@ describe("DesktopEnvironment", () => {
         environment.serverEntryPath,
         "/Applications/Toolspell.app/Contents/Resources/server/bin.mjs",
       );
+      assert.strictEqual(environment.serverHome, "/repo/.toolspell");
+      const { environment: installed } = yield* resolve({ isPackaged: true }, {});
+      assert.strictEqual(installed.serverHome, "/Users/alice/.toolspell");
+    }),
+  );
+
+  it.effect("never asks the OS for the account's home when the home is set", () =>
+    Effect.gen(function* () {
+      const { environment } = yield* resolve({ isPackaged: true }, devRunnerEnv, undefined, () => {
+        throw new Error("no HOME and no passwd entry");
+      });
+      assert.strictEqual(environment.serverHome, "/repo/.toolspell");
+    }),
+  );
+
+  it.effect("runs a development server without a configured home in the checkout's", () =>
+    Effect.gen(function* () {
+      const { environment } = yield* resolve({}, {});
+      assert.strictEqual(environment.serverHome, "/repo/.toolspell");
     }),
   );
 

@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - the OS account's home and the checkout are read before any Effect runtime.
 import { settingsOnly } from "@toolspell/shared/config";
+import { homeStateDir, type HomeHost } from "@toolspell/shared/runtimeState";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -46,14 +47,6 @@ export interface ServerConfigInput {
   readonly bootstrapToken: Option.Option<Redacted.Redacted<string>>;
 }
 
-export interface HomeHost {
-  /** Lazy: without HOME and a passwd entry (some containers) it throws, and a flag needs none. */
-  readonly homedir: () => string;
-  readonly platform: NodeJS.Platform;
-  /** The source checkout this server runs from, or `undefined` for an installed build. */
-  readonly checkout: () => string | undefined;
-}
-
 /**
  * The checkout root when `moduleDir` is `apps/server/src` (source) or `apps/server/dist` (a local
  * build) of a git clone or worktree. An install, even inside another git project, is neither.
@@ -67,24 +60,11 @@ export const findCheckout = (moduleDir: string) => {
     : undefined;
 };
 
-const nodeHost: HomeHost = {
+/** Where this server module finds the OS account's home and its checkout. */
+export const serverHomeHost: HomeHost = {
   homedir: NodeOS.homedir,
   platform: process.platform,
   checkout: () => findCheckout(import.meta.dirname),
-};
-
-/**
- * The `--home-dir` flag with a leading `~` expanded. Without one, a checkout uses its own dev home
- * (as `vp run dev` does), so running it from source can never open the live `~/.toolspell`. The
- * OS account's home, not `HOME`: Windows keeps it in USERPROFILE, and some services run without HOME.
- */
-export const resolveHomeDir = (flag: string | undefined, host: HomeHost = nodeHost) => {
-  const path = host.platform === "win32" ? NodePath.win32 : NodePath.posix;
-  const raw = flag?.trim() ?? "";
-  if (raw === "") return path.join(host.checkout() ?? host.homedir(), ".toolspell");
-  if (raw === "~") return host.homedir();
-  if (raw.startsWith("~/") || raw.startsWith("~\\")) return path.join(host.homedir(), raw.slice(2));
-  return raw;
 };
 
 /** In a checkout, its `.env` fills in what the environment leaves unset. An install reads none. */
@@ -103,7 +83,7 @@ export const envProvider = Effect.fn("ServerConfig.envProvider")(function* (
 const make = Effect.fn("ServerConfig.make")(function* (input: ServerConfigInput) {
   const path = yield* Path.Path;
   const homeDir = path.resolve(input.homeDir);
-  const stateDir = path.join(homeDir, "userdata");
+  const stateDir = homeStateDir(homeDir);
   const displayHost = input.host === "0.0.0.0" || input.host === "::" ? "localhost" : input.host;
   const webOrigin = Option.getOrElse(input.webOrigin, () => `http://${displayHost}:${input.port}`);
   return ServerConfig.of({

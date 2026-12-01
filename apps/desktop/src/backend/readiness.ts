@@ -2,6 +2,7 @@
 // HTTP answer on a port proves nothing: another process, even another OS user's, can take a port
 // the shell released.
 import { DEV_WEB_PROOF_PATH } from "@toolspell/contracts/desktop";
+import { ServerReady } from "@toolspell/contracts/desktopBootstrap";
 import * as DevWebProof from "@toolspell/shared/devWebProof";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -35,8 +36,7 @@ export class DesktopBackendReadySignalError extends Schema.TaggedError<DesktopBa
   }
 }
 
-const ReadySignal = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
-const decodeReadySignal = Schema.decodeUnknownOption(ReadySignal);
+const decodeReadySignal = Schema.decodeUnknownOption(Schema.fromJsonString(ServerReady));
 
 /** The server must report the origin this shell told it to listen on, or the shell loads nothing. */
 export const checkReadySignal = (line: string, expectedOrigin: string) => {

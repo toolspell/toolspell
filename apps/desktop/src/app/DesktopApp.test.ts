@@ -1,18 +1,27 @@
+// @effect-diagnostics nodeBuiltinImport:off - a real SQLite lock stands in for another server.
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Net from "@toolspell/shared/Net";
+import { homeLockPath, homeStateDir } from "@toolspell/shared/runtimeState";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as References from "effect/References";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
-vi.mock("electron", () => ({}));
+vi.mock("electron", () => ({
+  ipcMain: { handle: () => undefined, removeHandler: () => undefined },
+}));
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
@@ -40,6 +49,7 @@ interface DesktopDouble {
   readonly calls: Array<string>;
   readonly logs?: Array<string>;
   readonly background: boolean;
+  readonly environment?: Partial<DesktopEnvironment.DesktopEnvironment["Service"]>;
   readonly whenReady: Effect.Effect<void, ElectronApp.ElectronAppWhenReadyError>;
   readonly listeners?: Map<string, Listener>;
   readonly quitCalled?: Deferred.Deferred<void>;
@@ -50,6 +60,7 @@ const layerDesktop = ({
   calls,
   logs,
   background,
+  environment,
   whenReady,
   listeners,
   quitCalled,
@@ -57,7 +68,7 @@ const layerDesktop = ({
   DesktopLifecycle.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        DesktopEnvironment.layerTest({ background }),
+        DesktopEnvironment.layerTest({ background, ...environment }),
         DesktopState.layer,
         DesktopShutdown.layer,
         Layer.succeed(DesktopAppIdentity.DesktopAppIdentity, {
@@ -65,7 +76,7 @@ const layerDesktop = ({
           configureDock: Effect.void,
         }),
         Layer.succeed(DesktopBackendManager.DesktopBackendManager, {
-          start: () => Effect.void,
+          start: ({ port }) => Effect.sync(() => calls.push(`start server on ${port}`)),
           stop: Effect.sync(() => calls.push("stop server")),
         }),
         Layer.succeed(DesktopObservability.DesktopBackendOutputLog, {
@@ -74,7 +85,10 @@ const layerDesktop = ({
           tail: Effect.succeed(""),
         }),
         Layer.succeed(DesktopApplicationMenu.DesktopApplicationMenu, { configure: Effect.void }),
-        Layer.succeed(DesktopWindow.DesktopWindow, unused(DesktopWindow.DesktopWindow)),
+        Layer.succeed(DesktopWindow.DesktopWindow, {
+          ...unused(DesktopWindow.DesktopWindow),
+          ensureMain: Effect.void,
+        }),
         DesktopAppSettings.layerTest(),
         Layer.succeed(DesktopUncaughtErrors.DesktopUncaughtErrors, { reportToLog: Effect.void }),
         Layer.succeed(ElectronApp.ElectronApp, {
@@ -93,10 +107,15 @@ const layerDesktop = ({
           showErrorBox: (title, content) =>
             Effect.sync(() => calls.push(`error box ${title}: ${content}`)),
         }),
-        Layer.succeed(ElectronSession.ElectronSession, unused(ElectronSession.ElectronSession)),
+        Layer.succeed(ElectronSession.ElectronSession, {
+          ...unused(ElectronSession.ElectronSession),
+          denyAllPermissions: Effect.void,
+          cancelRequestsWhile: () => Effect.void,
+        }),
         Layer.succeed(ElectronTheme.ElectronTheme, {
           ...unused(ElectronTheme.ElectronTheme),
           onUpdated: () => Effect.void,
+          setSource: () => Effect.void,
         }),
         Layer.succeed(ElectronWindow.ElectronWindow, {
           ...unused(ElectronWindow.ElectronWindow),
@@ -191,6 +210,88 @@ describe("DesktopApp quit", () => {
       assert.isTrue(Exit.isSuccess(yield* Fiber.await(program)));
       yield* Deferred.await(quitCalled);
       assert.deepStrictEqual(calls, ["destroy windows", "stop server", "quit"]);
+    }),
+  );
+});
+
+/** Runs the app with Electron ready until it quits, then ends it. */
+const runUntilQuit = (double: Omit<DesktopDouble, "whenReady" | "quitCalled" | "background">) =>
+  Effect.gen(function* () {
+    const quitCalled = yield* Deferred.make<void>();
+    const program = yield* DesktopApp.program.pipe(
+      Effect.provide(
+        layerDesktop({ ...double, background: false, whenReady: Effect.void, quitCalled }),
+      ),
+      Effect.forkChild,
+    );
+    return { quitCalled, program };
+  });
+
+describe("DesktopApp first server", () => {
+  /** A home whose lock a test can take, as another server does. */
+  const makeHome = Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-app-home-" });
+    yield* fs.makeDirectory(homeStateDir(home), { recursive: true });
+    const lock = () => {
+      const db = new NodeSqlite.DatabaseSync(homeLockPath(homeStateDir(home)));
+      db.exec("BEGIN EXCLUSIVE");
+      return { [Symbol.dispose]: () => db.close() };
+    };
+    return { home, lock };
+  }).pipe(Effect.provide(NodeServices.layer));
+
+  it.effect("waits for a stopping server to release the home, then starts its own", () =>
+    Effect.gen(function* () {
+      const { home, lock } = yield* makeHome;
+      const calls: Array<string> = [];
+      const held = lock();
+      const { program } = yield* runUntilQuit({
+        calls,
+        environment: { serverHome: home, configuredPort: Option.some(4000) },
+      });
+      yield* TestClock.adjust("5 seconds");
+      assert.deepStrictEqual(calls, []);
+      held[Symbol.dispose]();
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(calls, ["start server on 4000"]);
+      yield* Fiber.interrupt(program);
+    }),
+  );
+
+  it.effect("reports a home another server keeps, and starts none", () =>
+    Effect.gen(function* () {
+      const { home, lock } = yield* makeHome;
+      const calls: Array<string> = [];
+      using _held = lock();
+      const { quitCalled, program } = yield* runUntilQuit({
+        calls,
+        environment: { serverHome: home, configuredPort: Option.some(4000) },
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* Deferred.await(quitCalled);
+      assert.deepStrictEqual(calls, [
+        `error box This Toolspell data is in use: Another Toolspell server is using ${home}. Quit it, or the Toolspell app that started it, then open Toolspell again.`,
+        "quit",
+      ]);
+      yield* Fiber.interrupt(program);
+    }),
+  );
+
+  it.effect("needs the dev runner's port in development", () =>
+    Effect.gen(function* () {
+      const { home } = yield* makeHome;
+      const calls: Array<string> = [];
+      const { quitCalled, program } = yield* runUntilQuit({
+        calls,
+        environment: { serverHome: home, isDevelopment: true, configuredPort: Option.none() },
+      });
+      yield* Deferred.await(quitCalled);
+      assert.isTrue(Exit.isFailure(yield* Fiber.await(program)));
+      assert.deepStrictEqual(calls.slice(0, 2), [
+        "error box Toolspell could not start: TOOLSPELL_PORT is missing; start the app with vp run dev:desktop.\n\nThe full log is in /logs/desktop.log.",
+        "quit",
+      ]);
     }),
   );
 });

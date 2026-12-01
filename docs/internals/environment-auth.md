@@ -29,8 +29,8 @@ client's authority.
 
 Whoever starts a server on a machine owns it: the server prints an admin pairing link at startup,
 and `toolspell pair` mints one from the same machine. A launcher such as the desktop app passes a
-one-time admin token over an inherited pipe (fd 3), not an environment variable, which every child
-process would inherit and process listings could show.
+one-time admin token in its typed bootstrap message on an inherited pipe (fd 3), not an
+environment variable, which every child process would inherit and process listings could show.
 
 A paired device creates further links from Settings. A device can grant at most the scopes it has;
 creating a link needs `admin`.

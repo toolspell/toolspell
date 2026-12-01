@@ -33,9 +33,6 @@ const SETTINGS = {
 
 /** What a launcher sets for the one process it starts. Nobody sets these by hand. */
 const LAUNCH = {
-  TOOLSPELL_BOOTSTRAP_FD: Config.Int,
-  TOOLSPELL_READY_FD: Config.Int,
-  TOOLSPELL_EXIT_WITH_STDIN: Config.Boolean,
   TOOLSPELL_DESKTOP_EXIT_WITH_STDIN: Config.Boolean,
   TOOLSPELL_DESKTOP_MODE: Config.String,
   TOOLSPELL_DESKTOP_CDP_PORT: Config.Port,
