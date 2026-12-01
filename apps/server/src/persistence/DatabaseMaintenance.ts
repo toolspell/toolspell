@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import { CliError } from "effect/cli";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { hasPendingMigrations } from "./Migrations.ts";
@@ -18,6 +19,10 @@ export class DatabaseMissingError extends Schema.TaggedError<DatabaseMissingErro
 ) {
   override get message() {
     return `No Toolspell database exists at ${this.path}. Pass the server's --home-dir.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 

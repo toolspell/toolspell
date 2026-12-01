@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { Argument, Command } from "effect/cli";
+import { Argument, CliError, Command } from "effect/cli";
 import type * as SqlError from "effect/sql/SqlError";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -115,7 +115,7 @@ const retryCommand = Command.make(
     ).pipe(
       Effect.flatMap((retried) =>
         typeof retried !== "boolean"
-          ? Effect.fail(retried)
+          ? Effect.fail(new CliError.UserError({ cause: retried }))
           : Console.log(
               retried
                 ? `Queued effect ${flags.id} for another round of attempts.`

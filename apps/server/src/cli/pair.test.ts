@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Runtime from "effect/Runtime";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
@@ -67,6 +68,12 @@ describe("toolspell pair", () => {
           "takes no pairing links",
         );
         assert.notInclude(printed, "pairingUrl:");
+        // A refusal prints its message and no stack: the CLI renders it and the runtime stays quiet.
+        assert.include((yield* TestConsole.errorLines).join("\n"), "takes no pairing links");
+        assert.strictEqual(
+          result._tag === "Failure" ? Runtime.getErrorReported(result.failure) : true,
+          false,
+        );
       }
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { CliError } from "effect/cli";
 
 import { ServerConfig } from "../config.ts";
 
@@ -18,6 +19,10 @@ class NoRunningServerError extends Schema.TaggedError<NoRunningServerError>()(
 ) {
   override get message() {
     return `No running Toolspell server uses ${this.homeDir}. Start one there first, or pass --home-dir.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 

@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { CliError } from "effect/cli";
 import * as RpcClient from "effect/rpc/RpcClient";
 import type { RpcClientError } from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
@@ -24,6 +25,10 @@ export class NoHomeError extends Schema.TaggedError<NoHomeError>()("NoHomeError"
 }) {
   override get message() {
     return `No Toolspell server has used ${this.homeDir}. Pass the server's --home-dir.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
