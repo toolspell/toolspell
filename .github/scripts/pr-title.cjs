@@ -28,8 +28,13 @@ function titleProblem(title) {
 // A change that works on the path tested and is missing on another surface is the commonest defect
 // (AGENTS.md "Hit every surface"), so the body says what was checked, or "none needed".
 function bodyProblem(body) {
-  const section = /^##[ \t]+Surfaces[ \t]*\r?\n([\s\S]*?)(?=^#{1,6}[ \t]|(?![\s\S]))/m.exec(body);
-  if (section && section[1].replace(/<!--[\s\S]*?(?:-->|$)/g, "").trim() !== "") return undefined;
+  const visible = body
+    .replace(/<!--[\s\S]*?(?:-->|(?![\s\S]))/g, "")
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1[ \t]*$|(?![\s\S]))/gm, "");
+  const section = /^##[ \t]+Surfaces[ \t]*\r?\n([\s\S]*?)(?=^#{1,2}[ \t]|(?![\s\S]))/m.exec(
+    visible,
+  );
+  if (section && section[1].trim() !== "") return undefined;
   return (
     'The PR body needs a "## Surfaces" section that says which surfaces you checked (entry points, ' +
     'clients, contracts, scopes, reverse states, docs), or "none needed". The PR template has it.'

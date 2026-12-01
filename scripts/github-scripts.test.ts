@@ -473,6 +473,9 @@ describe("pr-body", () => {
     ["### Surfaces\nnone needed", false],
     ["## Surfaces\n\n## Verification\nx\n\n🤖 Generated with Claude Code", false],
     ["## Surfaces\n<!-- unclosed", false],
+    ["## Surfaces\n### Clients\nweb and desktop checked\n## Verification\nx", true],
+    ["<!--\n## Surfaces\nnone needed\n-->", false],
+    ["```md\n## Surfaces\nnone needed\n```", false],
     ["", false],
   ])("%j passes: %s", (body, passes) => {
     expect(bodyProblem(body) === undefined).toBe(passes);
