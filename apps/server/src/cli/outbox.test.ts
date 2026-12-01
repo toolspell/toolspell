@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Runtime from "effect/Runtime";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
@@ -67,8 +68,11 @@ describe("outbox commands", () => {
         assert.include(yield* cli(["retry", ...flags, "1"]), "Queued effect 1");
         assert.include(yield* cli(["retry", ...flags, "1"]), "No failed effect found for 1.");
         const refused = yield* cli(["retry", ...flags, "2"]).pipe(Effect.flip);
-        assert.strictEqual(refused._tag, "OutboxRetryRefusedError");
+        assert.strictEqual(refused._tag, "UserError");
         assert.include(refused.message, "Start a new job instead.");
+        // A refusal prints its message and no stack: the CLI renders it and the runtime stays quiet.
+        assert.include((yield* TestConsole.errorLines).join("\n"), "Start a new job instead.");
+        assert.strictEqual(Runtime.getErrorReported(refused), false);
         assert.include(yield* cli(["list", ...flags]), "2 job.run (job:j2)");
       }).pipe(Effect.scoped),
     );
