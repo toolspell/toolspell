@@ -26,10 +26,8 @@ if (import.meta.main) {
   try {
     inputCwd = JSON.parse(NodeFS.readFileSync(0, "utf8")).cwd;
   } catch {}
-  const dirs = [inputCwd, process.env.CLAUDE_PROJECT_DIR ?? process.cwd()];
-  const reminder = dirs
-    .filter((dir): dir is string => typeof dir === "string")
-    .map(compactReminder)
-    .find((text) => text !== undefined);
+  const dir =
+    typeof inputCwd === "string" ? inputCwd : (process.env.CLAUDE_PROJECT_DIR ?? process.cwd());
+  const reminder = compactReminder(dir);
   if (reminder !== undefined) process.stdout.write(`${reminder}\n`);
 }
