@@ -102,36 +102,39 @@
     }
   },
   "reference-t3code": {
-    "inputHash": "sha256:c8b14d91025e484f7f0d08e007bcb3400b8df9a2edbd06451d0aa5ec24479a9e",
+    "inputHash": "sha256:0165809dbabefa848cf062bdf18edf53de5d110fc543938a03264790cad07f33",
     "providers": {
       "claude": {
         "status": "ran",
         "model": "opus",
         "harness": "claude 2.1.332",
-        "date": "2026-11-29",
+        "date": "2026-12-01",
         "cases": {
           "reconnect-design": "3/3",
           "desktop-packaging": "3/3",
-          "pairing-prior-art": "3/3",
-          "control-typo": "3/3"
-        }
-      },
-      "codex": {
-        "status": "ran",
-        "model": "default",
-        "harness": "codex-cli 0.172.0",
-        "date": "2026-11-29",
-        "cases": {
-          "reconnect-design": "3/3",
-          "desktop-packaging": "3/3",
+          "effect-service-structure": "3/3",
           "pairing-prior-art": "3/3",
           "control-typo": "3/3"
         },
         "before": {
           "reconnect-design": "3/3",
           "desktop-packaging": "3/3",
+          "effect-service-structure": "1/3",
           "pairing-prior-art": "3/3",
           "control-typo": "3/3"
+        }
+      },
+      "codex": {
+        "status": "skipped",
+        "reason": "Set TOOLSPELL_EVAL_CODEX_PROXY_URL and TOOLSPELL_EVAL_CODEX_PROXY_KEY, or TOOLSPELL_EVAL_CODEX_API_KEY, in .env.",
+        "baseline": {
+          "model": "default",
+          "cases": {
+            "reconnect-design": "3/3",
+            "desktop-packaging": "3/3",
+            "pairing-prior-art": "3/3",
+            "control-typo": "3/3"
+          }
         }
       }
     }

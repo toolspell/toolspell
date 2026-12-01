@@ -1,11 +1,12 @@
 ---
 name: reference-t3code
-description: Learn from T3 Code, the battle-proven app Toolspell grew from, before designing something it has likely solved. Use for the Electron desktop shell and server supervision, platform quirks (macOS, Windows, Linux), pairing and auth, connections and reconnects, CI and release tooling, packaging, and agent tooling.
+description: Adopt the solutions of T3 Code, the battle-proven app Toolspell grew from, before designing or structuring something it has likely solved. Use for architecture, Effect services, layers and errors, repo and package structure, the Electron desktop shell and server supervision, platform quirks (macOS, Windows, Linux), pairing and auth, connections and reconnects, CI and release tooling, packaging, and agent tooling.
 ---
 
 # Reference: T3 Code
 
-T3 Code is a reference, not a template. Read how it solved a problem, then decide for Toolspell.
+T3 Code is the battle-proven app Toolspell grew from, and its architecture is the role model.
+Adopt its solutions. Toolspell starts with fewer features, never with weaker solutions.
 
 ## Get the source
 
@@ -18,8 +19,18 @@ T3 Code is a reference, not a template. Read how it solved a problem, then decid
 
 ## How to use it
 
-1. Start at its `docs/internals` and the files they link, not at a code search.
-2. Adopt its approach when it fits Toolspell's size. Otherwise pick a simpler or better one and say
-   why.
-3. Never copy its feature scope or names, such as `t3` or `T3CODE_*`.
-4. Credit every adapted file in its header: `Adapted from T3 Code (MIT).`
+1. Start at its `docs/internals` and the files they link, then read the code and its tests. The
+   tests record the edge cases it learned the hard way.
+2. Adopt its architecture, structure, patterns and tooling as they are: services and layers,
+   package and folder layout, error and test patterns, CI and dev tooling.
+3. Leave out features Toolspell does not have yet (providers, terminal, git, preview, SSH, WSL,
+   relay, updates, i18n, mobile). When the subject of a T3 solution does not exist in Toolspell
+   yet, adopt the solution together with the feature that needs it, and keep the slots T3 leaves
+   (optional fields, credential kinds) so that feature drops in later.
+4. Never choose a lesser solution because Toolspell is small today. Deviate only for a concrete
+   improvement (a bug or gap in T3, a newer API, a stricter guarantee), and name it in a comment
+   where the code lives and in the PR.
+5. T3 has bugs too. Check adapted code against Toolspell's rules and fix it instead of copying the
+   flaw.
+6. Never copy its names (`t3`, `T3CODE_*`, `@t3tools`). Credit every adapted file in its header:
+   `Adapted from T3 Code (MIT).` plus the T3 path.

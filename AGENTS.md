@@ -158,7 +158,8 @@ screenshots.
   `@codex review` only after a significant change since its last review: new behavior, a redesign
   of reviewed logic, or a change to auth, stored formats, or the wire protocol.
 - Review findings beyond the task, issue, or PR scope are not automatically this PR's work. Weigh
-  whether one matters now; ask when in doubt.
+  whether one matters now; ask when in doubt. Code adapted from T3 Code is not exempt: "T3 does
+  the same" is no reason to decline a finding; T3 has bugs too.
 
 ## Code Review Rules
 
