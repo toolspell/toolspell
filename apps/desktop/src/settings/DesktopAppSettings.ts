@@ -16,10 +16,29 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 
+// Fits half and third tiles of common scaled displays (down to 480x432 DIP) on Wayland, where
+// Electron's client-side frame adds 32x42 DIP to the enforced minimum.
+export const MIN_MAIN_WINDOW_SIZE = { width: 400, height: 360 } as const;
+export const DEFAULT_MAIN_WINDOW_SIZE = { width: 1100, height: 780 } as const;
+
+export const DesktopWindowBounds = Schema.Struct({
+  x: Schema.Int,
+  y: Schema.Int,
+  width: Schema.Int.check(Schema.isGreaterThanOrEqualTo(MIN_MAIN_WINDOW_SIZE.width)),
+  height: Schema.Int.check(Schema.isGreaterThanOrEqualTo(MIN_MAIN_WINDOW_SIZE.height)),
+});
+export type DesktopWindowBounds = typeof DesktopWindowBounds.Type;
+/** None for bounds a window may report but the settings cannot hold, such as a minimized one's. */
+export const decodeMainWindowBounds = Schema.decodeUnknownOption(DesktopWindowBounds);
+const windowBoundsEquivalence = Schema.toEquivalence(DesktopWindowBounds);
+
 /** What the desktop shell keeps between runs; the app's own preferences live with the server. */
 export interface DesktopSettings {
   /** The theme the web app last chose, so the window opens in it before the app loads. */
   readonly theme: DesktopThemeSource;
+  /** The main window's normal (not maximized) bounds when it last moved or closed. */
+  readonly mainWindowBounds: DesktopWindowBounds | null;
+  readonly mainWindowMaximized: boolean;
 }
 
 export interface DesktopSettingsChange {
@@ -27,7 +46,11 @@ export interface DesktopSettingsChange {
   readonly changed: boolean;
 }
 
-const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = { theme: "system" };
+export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
+  theme: "system",
+  mainWindowBounds: null,
+  mainWindowMaximized: false,
+};
 
 // A value this build cannot read drops only its own key, so the rest of the file still loads and
 // is written back instead of every setting resetting to defaults.
@@ -36,6 +59,8 @@ const optionalReadableKey = <S extends Schema.Top>(schema: S) =>
 
 const DesktopSettingsDocument = Schema.Struct({
   theme: optionalReadableKey(DesktopIpcSchemas.DesktopThemeSource),
+  mainWindowBounds: optionalReadableKey(DesktopWindowBounds),
+  mainWindowMaximized: optionalReadableKey(Schema.Boolean),
 });
 type DesktopSettingsDocument = typeof DesktopSettingsDocument.Type;
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -65,24 +90,46 @@ export class DesktopAppSettings extends Context.Service<
     readonly setTheme: (
       theme: DesktopThemeSource,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setMainWindowBounds: (
+      bounds: DesktopWindowBounds,
+      isMaximized: boolean,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
   }
 >()("@toolspell/desktop/settings/DesktopAppSettings") {}
 
 const { logWarning } = makeComponentLogger("desktop-settings");
 
-const normalizeDesktopSettingsDocument = (parsed: DesktopSettingsDocument): DesktopSettings => ({
-  theme: parsed.theme ?? DEFAULT_DESKTOP_SETTINGS.theme,
-});
+const normalizeDesktopSettingsDocument = (parsed: DesktopSettingsDocument): DesktopSettings => {
+  const mainWindowBounds = parsed.mainWindowBounds ?? null;
+  return {
+    theme: parsed.theme ?? DEFAULT_DESKTOP_SETTINGS.theme,
+    mainWindowBounds,
+    mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
+  };
+};
 
 /** Only values that differ from the defaults, so a later default reaches users who never chose. */
 const toDesktopSettingsDocument = (settings: DesktopSettings): DesktopSettingsDocument => {
   const document: Mutable<DesktopSettingsDocument> = {};
   if (settings.theme !== DEFAULT_DESKTOP_SETTINGS.theme) document.theme = settings.theme;
+  if (settings.mainWindowBounds !== null) document.mainWindowBounds = settings.mainWindowBounds;
+  if (settings.mainWindowMaximized) document.mainWindowMaximized = true;
   return document;
 };
 
 const setTheme = (settings: DesktopSettings, theme: DesktopThemeSource): DesktopSettings =>
   settings.theme === theme ? settings : { ...settings, theme };
+
+const setMainWindowBounds = (
+  settings: DesktopSettings,
+  bounds: DesktopWindowBounds,
+  isMaximized: boolean,
+): DesktopSettings =>
+  settings.mainWindowBounds !== null &&
+  windowBoundsEquivalence(settings.mainWindowBounds, bounds) &&
+  settings.mainWindowMaximized === isMaximized
+    ? settings
+    : { ...settings, mainWindowBounds: bounds, mainWindowMaximized: isMaximized };
 
 // Fails only when the file may exist but could not be read; a missing or malformed file means defaults.
 const readSettings = (
@@ -165,6 +212,12 @@ const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ theme });
       return yield* persist((settings) => setTheme(settings, theme));
     }),
+    setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
+      function* (bounds, isMaximized) {
+        yield* Effect.annotateCurrentSpan({ ...bounds, isMaximized });
+        return yield* persist((settings) => setMainWindowBounds(settings, bounds, isMaximized));
+      },
+    ),
   });
 });
 
@@ -175,15 +228,22 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
     DesktopAppSettings,
     Effect.gen(function* () {
       const settingsRef = yield* SynchronizedRef.make(initialSettings);
+      const update = (f: (settings: DesktopSettings) => DesktopSettings) =>
+        SynchronizedRef.modify(settingsRef, (settings) => {
+          const next = f(settings);
+          return [{ settings: next, changed: next !== settings }, next] as const;
+        });
       return DesktopAppSettings.of({
         get: SynchronizedRef.get(settingsRef),
         load: SynchronizedRef.get(settingsRef),
         setTheme: Effect.fn("DesktopAppSettings.setTheme")(function (theme) {
-          return SynchronizedRef.modify(settingsRef, (settings) => {
-            const next = setTheme(settings, theme);
-            return [{ settings: next, changed: next !== settings }, next] as const;
-          });
+          return update((settings) => setTheme(settings, theme));
         }),
+        setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
+          function (bounds, isMaximized) {
+            return update((settings) => setMainWindowBounds(settings, bounds, isMaximized));
+          },
+        ),
       });
     }),
   );

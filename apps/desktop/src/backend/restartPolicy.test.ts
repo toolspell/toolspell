@@ -14,16 +14,16 @@ describe("decideRestart", () => {
       kind: "restart",
       failures,
       delayMs,
-      askFirst: false,
+      reportFailure: failures >= 3,
     });
   });
 
-  it("asks before every third restart in a row", () => {
-    const asks = [0, 1, 2, 3, 4, 5].map((before) => {
+  it("reports the failure from the third restart in a row on", () => {
+    const reports = [0, 1, 2, 3].map((before) => {
       const decision = decideRestart(before, { code: null, answeredForMs: undefined });
-      return decision.kind === "restart" && decision.askFirst;
+      return decision.kind === "restart" && decision.reportFailure;
     });
-    assert.deepStrictEqual(asks, [false, false, true, false, false, true]);
+    assert.deepStrictEqual(reports, [false, false, true, true]);
   });
 
   it("never retries a server refused by the home lock", () => {

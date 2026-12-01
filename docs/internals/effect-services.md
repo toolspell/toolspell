@@ -37,8 +37,10 @@ with the package, such as `"@toolspell/desktop/ipc/DesktopIpc"`.
   the preload import Electron values, so the rest of the shell runs on layer doubles in tests.
 - **Callbacks are runtime boundaries.** Electron calls listeners outside any fiber. Capture the
   context where the listener is registered and run with `Effect.runForkWith(context)` or
-  `runPromiseWith(context)`, so the work keeps its services and log annotations. Register with
-  `Effect.acquireRelease`, so the listener goes away with its scope.
+  `runPromiseWith(context)`, so the work keeps its services and log annotations. Register a
+  listener on an emitter that outlives its scope (the app, `ipcMain`, the process) with
+  `Effect.acquireRelease`, so it goes away with that scope. A listener on a window lives and dies
+  with the window, as in T3 Code.
 - **IPC methods are thin, like transports.** A method in
   [`ipc/methods/`](../../apps/desktop/src/ipc/methods) decodes its payload with a schema from
   [`desktopIpc.ts`](../../packages/contracts/src/desktopIpc.ts), calls one service method, and

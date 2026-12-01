@@ -52,13 +52,23 @@ const makeFakeWindow = (events: Queue.Queue<string>, url: () => string) => {
       openHandler = handler;
     },
   };
-  let minimized = true;
+  const frame = {
+    minimized: false,
+    maximized: false,
+    bounds: { x: 410, y: 150, width: 1100, height: 780 },
+    normalBounds: { x: 410, y: 150, width: 1100, height: 780 },
+  };
   const window = {
     webContents,
     isDestroyed: () => false,
-    isMinimized: () => minimized,
+    isMinimized: () => frame.minimized,
+    isMaximized: () => frame.maximized,
+    isFullScreen: () => false,
+    getBounds: () => frame.bounds,
+    getNormalBounds: () => frame.normalBounds,
+    maximize: () => record("maximize"),
     restore: () => {
-      minimized = false;
+      frame.minimized = false;
       record("restore");
     },
     show: () => record("show"),
@@ -73,25 +83,37 @@ const makeFakeWindow = (events: Queue.Queue<string>, url: () => string) => {
   } as unknown as Electron.BrowserWindow;
   return {
     window,
+    frame,
     emit: (name: string, ...args: Array<unknown>) => contentsListeners.get(name)?.(...args),
     emitWindow: (name: string) => windowListeners.get(name)?.(),
     open: (target: string) => openHandler({ url: target }),
   };
 };
 
-const layerDesktopWindow = (input: {
+const display = { x: 0, y: 0, width: 1920, height: 1080 };
+
+interface WindowSetup {
   readonly background: boolean;
-  readonly events: Queue.Queue<string>;
-  readonly windows: Array<Electron.BrowserWindow>;
-}) => {
+  readonly settings?: DesktopAppSettings.DesktopSettings;
+  readonly displays?: ReadonlyArray<Electron.Rectangle>;
+}
+
+const layerDesktopWindow = (
+  input: WindowSetup & {
+    readonly events: Queue.Queue<string>;
+    readonly windows: Array<Electron.BrowserWindow>;
+    readonly created: Array<Electron.BrowserWindowConstructorOptions>;
+  },
+) => {
   const record = (event: string) => Effect.sync(() => Queue.offerUnsafe(input.events, event));
   const electronWindow = Layer.effect(
     ElectronWindow.ElectronWindow,
     Effect.gen(function* () {
       const main = yield* Ref.make(Option.none<Electron.BrowserWindow>());
       return ElectronWindow.ElectronWindow.of({
-        create: () =>
+        create: (options) =>
           Effect.suspend(() => {
+            input.created.push(options);
             const window = input.windows.shift();
             return window === undefined ? Effect.die("no window left") : Effect.succeed(window);
           }),
@@ -99,9 +121,30 @@ const layerDesktopWindow = (input: {
         setMain: (window) => Ref.set(main, Option.some(window)),
         clearMain: () => Ref.set(main, Option.none()),
         destroyAll: Effect.void,
+        displays: Effect.succeed(input.displays ?? [display]),
       });
     }),
   );
+  // Each save the window asks for, as it lands.
+  const settings = Layer.effect(
+    DesktopAppSettings.DesktopAppSettings,
+    Effect.gen(function* () {
+      const inner = yield* DesktopAppSettings.DesktopAppSettings;
+      return DesktopAppSettings.DesktopAppSettings.of({
+        ...inner,
+        setMainWindowBounds: (bounds, isMaximized) =>
+          inner
+            .setMainWindowBounds(bounds, isMaximized)
+            .pipe(
+              Effect.tap(() =>
+                record(
+                  `save ${bounds.x},${bounds.y} ${bounds.width}x${bounds.height}${isMaximized ? " maximized" : ""}`,
+                ),
+              ),
+            ),
+      });
+    }),
+  ).pipe(Layer.provide(DesktopAppSettings.layerTest(input.settings)));
   const capturedLogs = Logger.make(({ message }) => {
     Queue.offerUnsafe(input.events, `log ${String(Array.isArray(message) ? message[0] : message)}`);
   });
@@ -141,7 +184,7 @@ const layerDesktopWindow = (input: {
             });
           }),
         ),
-        DesktopAppSettings.layerTest(),
+        settings,
         Layer.succeed(HttpClient.HttpClient, unused(HttpClient.HttpClient)),
         Layer.succeed(Mac.Mac, unused(Mac.Mac)),
         Layer.succeed(SecureRandom.SecureRandom, unused(SecureRandom.SecureRandom)),
@@ -153,11 +196,12 @@ const layerDesktopWindow = (input: {
 };
 
 /** A main window showing `url`, opened through the service with the app's origins known. */
-const openMain = (input: { readonly background: boolean; readonly url?: string }) =>
+const openMain = (input: WindowSetup & { readonly url?: string }) =>
   Effect.gen(function* () {
     const events = yield* Queue.unbounded<string>();
     const fake = makeFakeWindow(events, () => input.url ?? `${WEB}/`);
-    const layer = layerDesktopWindow({ ...input, events, windows: [fake.window] });
+    const created: Array<Electron.BrowserWindowConstructorOptions> = [];
+    const layer = layerDesktopWindow({ ...input, events, windows: [fake.window], created });
     const context = yield* Layer.build(layer);
     const state = Context.get(context, DesktopState.DesktopState);
     yield* Ref.set(state.origins, Option.some({ server: WEB, web: WEB }));
@@ -166,7 +210,7 @@ const openMain = (input: { readonly background: boolean; readonly url?: string }
     // Its callbacks run with the context that opened it, as the program does with its logger.
     yield* Effect.provide(desktopWindow.ensureMain, context);
     yield* Queue.take(events); // the startup page
-    return { ...fake, events, desktopWindow, settings };
+    return { ...fake, events, desktopWindow, settings, created };
   });
 
 const drain = (events: Queue.Queue<string>) => Queue.clear(events);
@@ -308,9 +352,145 @@ describe("DesktopWindow", () => {
       Effect.scoped(
         Effect.gen(function* () {
           const main = yield* openMain({ background });
+          main.frame.minimized = true;
           yield* main.desktopWindow.activate;
           assert.deepStrictEqual(yield* drain(main.events), shown);
         }),
       ),
+  );
+
+  const saved = { x: 80, y: 60, width: 1280, height: 840 };
+
+  it.effect.each([
+    {
+      name: "saved bounds on a connected display, maximized again on first show",
+      displays: [display],
+      opened: { ...saved, minWidth: 400, minHeight: 360 },
+      shown: ["maximize", "show"],
+    },
+    {
+      name: "the default size for saved bounds on a display that is gone",
+      displays: [{ x: 1920, y: 0, width: 1920, height: 1080 }],
+      opened: { width: 1100, height: 780, minWidth: 400, minHeight: 360 },
+      shown: ["maximize", "show"],
+    },
+  ])("opens at $name", ({ displays, opened, shown }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({
+          background: false,
+          displays,
+          settings: {
+            ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+            mainWindowBounds: saved,
+            mainWindowMaximized: true,
+          },
+        });
+        const { x, y, width, height, minWidth, minHeight } = main.created[0]!;
+        assert.deepStrictEqual(
+          Object.fromEntries(
+            Object.entries({ x, y, width, height, minWidth, minHeight }).filter(
+              ([, value]) => value !== undefined,
+            ),
+          ),
+          opened,
+        );
+        yield* drain(main.events);
+        main.emitWindow("ready-to-show");
+        assert.deepStrictEqual(yield* drain(main.events), shown);
+      }),
+    ),
+  );
+
+  it.effect("saves the bounds once a move settles, and a maximized window's normal bounds", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const displayTwo = { x: 1920, y: 0, width: 2560, height: 1440 };
+        const main = yield* openMain({ background: false, displays: [display, displayTwo] });
+        main.emitWindow("ready-to-show");
+        yield* drain(main.events);
+        main.frame.bounds = saved;
+        main.emitWindow("move");
+        main.emitWindow("move");
+        yield* TestClock.adjust("499 millis");
+        assert.deepStrictEqual(yield* drain(main.events), []);
+        yield* TestClock.adjust("1 millis");
+        assert.strictEqual(yield* Queue.take(main.events), "save 80,60 1280x840");
+
+        // Maximized on the second display, its normal bounds still on the first.
+        main.frame.maximized = true;
+        main.frame.bounds = displayTwo;
+        main.frame.normalBounds = { x: 220, y: 140, width: 1380, height: 920 };
+        main.emitWindow("maximize");
+        yield* TestClock.adjust("500 millis");
+        assert.strictEqual(yield* Queue.take(main.events), "save 2140,140 1380x920 maximized");
+      }),
+    ),
+  );
+
+  it.effect("a flush saves at once, and a minimized window keeps the bounds it had", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({ background: false });
+        main.emitWindow("ready-to-show");
+        yield* drain(main.events);
+        main.frame.bounds = saved;
+        main.emitWindow("resize");
+        yield* TestClock.adjust("250 millis");
+        // Windows reports a minimized window at -32000.
+        main.frame.minimized = true;
+        main.frame.bounds = { x: -32_000, y: -32_000, width: 160, height: 28 };
+        yield* main.desktopWindow.flushMainWindowBounds;
+        assert.deepStrictEqual(yield* drain(main.events), ["save 80,60 1280x840"]);
+        yield* TestClock.adjust("500 millis");
+        assert.deepStrictEqual(yield* drain(main.events), []);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    {
+      name: "saved bounds that fit no display",
+      saved: { x: 2040, y: 80, width: 1320, height: 880 },
+    },
+    { name: "the default size on a first launch", saved: null },
+  ])("writes nothing over $name until the person moves the window", ({ saved: before }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({
+          background: false,
+          settings: { ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, mainWindowBounds: before },
+        });
+        // Events before the first show are the window's own setup.
+        main.frame.bounds = { x: 0, y: 0, width: 1100, height: 780 };
+        main.emitWindow("move");
+        // The window manager places it as it shows, and reports that as a move.
+        main.frame.bounds = { x: 410, y: 175, width: 1100, height: 780 };
+        main.emitWindow("ready-to-show");
+        main.emitWindow("move");
+        yield* TestClock.adjust("500 millis");
+        yield* main.desktopWindow.flushMainWindowBounds;
+        assert.deepStrictEqual((yield* main.settings.get).mainWindowBounds, before);
+        assert.notInclude((yield* drain(main.events)).join(), "save");
+
+        main.frame.bounds = saved;
+        main.emitWindow("move");
+        yield* TestClock.adjust("500 millis");
+        assert.strictEqual(yield* Queue.take(main.events), "save 80,60 1280x840");
+      }),
+    ),
+  );
+
+  it.effect("saves nothing for a window in the background", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({ background: true });
+        main.frame.bounds = saved;
+        main.emitWindow("move");
+        yield* TestClock.adjust("500 millis");
+        yield* main.desktopWindow.flushMainWindowBounds;
+        assert.deepStrictEqual(yield* drain(main.events), []);
+      }),
+    ),
   );
 });

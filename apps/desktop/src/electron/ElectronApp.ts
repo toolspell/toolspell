@@ -1,4 +1,7 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/electron/ElectronApp.ts.
+// @effect-diagnostics nodeBuiltinImport:off - `--version` writes before any runtime exists, and synchronously so the line is out before Electron exits.
+import * as NodeFS from "node:fs";
+
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -62,6 +65,8 @@ export class ElectronApp extends Context.Service<
     readonly whenReady: Effect.Effect<void, ElectronAppWhenReadyError>;
     readonly requestSingleInstanceLock: Effect.Effect<boolean>;
     readonly quit: Effect.Effect<void>;
+    /** Ends the app at once, without before-quit. */
+    readonly exit: (code: number) => Effect.Effect<void>;
     readonly setPath: (name: ElectronPathName, path: string) => Effect.Effect<void>;
     /** Without a path, Electron picks its platform default. */
     readonly setAppLogsPath: (path: string | undefined) => Effect.Effect<void>;
@@ -133,6 +138,11 @@ const make = ElectronApp.of({
   quit: Effect.sync(() => {
     Electron.app.quit();
   }),
+  exit: Effect.fn("ElectronApp.exit")(function (code) {
+    return Effect.sync(() => {
+      Electron.app.exit(code);
+    });
+  }),
   setPath: Effect.fn("ElectronApp.setPath")(function (name, path) {
     return Effect.sync(() => {
       Electron.app.setPath(name, path);
@@ -167,3 +177,18 @@ const make = ElectronApp.of({
 });
 
 export const layer = Layer.succeed(ElectronApp, make);
+
+const writeStdout = (text: string) => {
+  NodeFS.writeSync(process.stdout.fd, text);
+};
+
+/** For `--version`: prints the app's version and exits, before the runtime or any window starts. */
+export const exitWithVersion = (write: (text: string) => void = writeStdout) => {
+  try {
+    write(`${Electron.app.getVersion()}\n`);
+  } catch (error) {
+    // A reader that closed the pipe, such as `head`, already has what it wanted.
+    if (!(error instanceof Error && "code" in error && error.code === "EPIPE")) throw error;
+  }
+  Electron.app.exit(0);
+};

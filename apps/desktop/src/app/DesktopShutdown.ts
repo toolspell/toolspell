@@ -11,6 +11,8 @@ export class DesktopShutdown extends Context.Service<
     readonly awaitRequest: Effect.Effect<void>;
     /** Done once every service has released, so the logs are on disk before the app exits. */
     readonly awaitComplete: Effect.Effect<void>;
+    /** For a synchronous check, such as in the process's exit event. */
+    readonly isComplete: Effect.Effect<boolean>;
   }
 >()("@toolspell/desktop/app/DesktopShutdown") {}
 
@@ -24,6 +26,7 @@ const make = Effect.gen(function* () {
     request: Deferred.succeed(requested, undefined).pipe(Effect.asVoid),
     awaitRequest: Deferred.await(requested),
     awaitComplete: Deferred.await(completed),
+    isComplete: Deferred.isDone(completed),
   });
 });
 

@@ -33,6 +33,14 @@ export const Arguments = Context.Reference<ReadonlyArray<string>>(
   },
 );
 
+/** Where signals and `exit` arrive; tests swap in their own emitter. */
+export const Events = Context.Reference<NodeJS.EventEmitter>(
+  "@toolspell/shared/HostProcess/Events",
+  {
+    defaultValue: () => process,
+  },
+);
+
 /** A thunk: without HOME and a passwd entry (some containers) it throws, and an explicit home needs none. */
 export const HomeDirectory = Context.Reference<() => string>(
   "@toolspell/shared/HostProcess/HomeDirectory",

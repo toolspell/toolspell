@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
@@ -14,7 +15,6 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronSession from "../electron/ElectronSession.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
-import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
@@ -26,6 +26,7 @@ import * as DesktopObservability from "./DesktopObservability.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
 import { describeCause, STARTUP_FAILURE_TITLE } from "./DesktopStartupFailure.ts";
+import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopUncaughtErrors from "./DesktopUncaughtErrors.ts";
 
 const { logInfo: logStartupInfo, logError: logStartupError } =
@@ -129,10 +130,8 @@ const session = Effect.gen(function* () {
   const output = yield* DesktopObservability.DesktopBackendOutputLog;
   const applicationMenu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
   const electronApp = yield* ElectronApp.ElectronApp;
-  const electronDialog = yield* ElectronDialog.ElectronDialog;
   const electronSession = yield* ElectronSession.ElectronSession;
   const electronTheme = yield* ElectronTheme.ElectronTheme;
-  const electronWindow = yield* ElectronWindow.ElectronWindow;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
@@ -141,30 +140,6 @@ const session = Effect.gen(function* () {
   // Electron calls back outside any fiber; this context keeps the run's log annotations.
   const context = yield* Effect.context<CallbackServices>();
   const run = Effect.runForkWith(context);
-
-  const keepTrying = Effect.fn("DesktopApp.keepTrying")(function* (failures: number) {
-    if (yield* Ref.get(state.quitting)) return false;
-    if (environment.background) {
-      yield* logWarning("The server keeps stopping; trying again without asking.", { failures });
-      return true;
-    }
-    const detail = `It stopped ${failures} times in a row.\n\n${yield* output.tail}`;
-    const main = yield* electronWindow.main;
-    const { response } = yield* electronDialog.showMessageBox(
-      {
-        type: "error",
-        message: "Toolspell's server keeps stopping.",
-        detail: withLogPath(detail, output.path),
-        buttons: ["Keep Trying", "Quit"],
-        defaultId: 0,
-        cancelId: 1,
-      },
-      Option.getOrUndefined(main),
-    );
-    if (response === 0) return true;
-    yield* electronApp.quit;
-    return false;
-  });
 
   const onBackendFatal = Effect.fn("DesktopApp.onBackendFatal")(function* (
     error: DesktopBackendManager.DesktopBackendFatalError,
@@ -241,16 +216,17 @@ const session = Effect.gen(function* () {
     );
     yield* backend.start({
       port,
-      onReady: desktopWindow.handleBackendReady,
+      // Only once the main window loads the app, so the recovery window never closes into nothing.
+      onReady: (token) =>
+        desktopWindow
+          .handleBackendReady(token)
+          .pipe(
+            Effect.andThen(SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" })),
+          ),
       onExit: desktopWindow.handleBackendNotReady,
       onFatal: (error) => onBackendFatal(error).pipe(Effect.provide(context)),
-      keepTrying: (failures) =>
-        keepTrying(failures).pipe(
-          Effect.catchTags({
-            ElectronDialogShowMessageBoxError: (error) =>
-              Effect.as(logWarning("Could not ask whether to keep trying.", { error }), true),
-          }),
-        ),
+      onStartupFailure: (failure) =>
+        SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Failing", ...failure }),
     });
   }).pipe(Effect.withSpan("DesktopApp.start"));
 
@@ -265,6 +241,7 @@ const session = Effect.gen(function* () {
       Effect.catchCause(fatalStartupCause("whenReady")),
     );
     yield* logStartupInfo("app ready");
+    yield* DesktopStartupRecovery.listen;
     yield* start.pipe(Effect.catchCause(fatalStartupCause("bootstrap")));
   });
   // A quit while startup still waits, for Electron or a port, ends it there.

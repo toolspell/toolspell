@@ -13,7 +13,8 @@ Open the Toolspell app. It starts its own server and signs itself in; there is n
 Only one copy of the app runs at a time. On macOS, closing the window keeps Toolspell running; click
 its Dock icon to open it again, and quit it from the menu to stop the server.
 
-If the server keeps stopping, the app shows the end of its log. The full log is `server.log` in
+If the server cannot start or keeps stopping, a window shows the end of its log while the app keeps
+trying in the background; it closes once the server runs again. The full log is `server.log` in
 `~/Library/Logs/Toolspell` on macOS, `%APPDATA%\Toolspell\logs` on Windows, and
 `~/.config/Toolspell/logs` on Linux.
 

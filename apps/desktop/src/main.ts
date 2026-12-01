@@ -3,7 +3,6 @@ import { ignoreStdioErrors } from "./app/stdioErrors.ts";
 
 ignoreStdioErrors([process.stdout, process.stderr]);
 
-import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeTty from "node:tty";
 import * as Net from "@toolspell/shared/Net";
@@ -12,6 +11,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Runtime from "effect/Runtime";
 
 import * as DesktopApp from "./app/DesktopApp.ts";
 import * as DesktopAppIdentity from "./app/DesktopAppIdentity.ts";
@@ -111,4 +111,15 @@ const main = Effect.gen(function* () {
   yield* DesktopApp.program.pipe(Effect.provide(services));
 }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(ElectronApp.layer, ElectronDialog.layer)));
 
-NodeRuntime.runMain(main);
+// NodeRuntime.runMain would interrupt the program on SIGINT and SIGTERM; the lifecycle owns them
+// and quits gracefully instead. A clean end leaves the exit to Electron's quit.
+const runMain = Runtime.makeRunMain(({ fiber, teardown }) => {
+  fiber.addObserver((exit) =>
+    teardown(exit, (code) => {
+      if (code !== 0) process.exit(code);
+    }),
+  );
+});
+
+if (process.argv.includes("--version")) ElectronApp.exitWithVersion();
+else runMain(main);

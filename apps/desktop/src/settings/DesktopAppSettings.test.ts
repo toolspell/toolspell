@@ -56,6 +56,36 @@ describe("DesktopAppSettings", () => {
     ),
   );
 
+  const bounds = { x: 80, y: 60, width: 1280, height: 840 };
+  it.effect.each([
+    {
+      name: "saved bounds and maximized",
+      contents: JSON.stringify({ mainWindowBounds: bounds, mainWindowMaximized: true }),
+      mainWindowBounds: bounds,
+      mainWindowMaximized: true,
+    },
+    {
+      name: "bounds below the minimum size",
+      contents: JSON.stringify({ mainWindowBounds: { ...bounds, width: 399 }, theme: "dark" }),
+      mainWindowBounds: null,
+      mainWindowMaximized: false,
+    },
+    {
+      name: "maximized without bounds",
+      contents: '{"mainWindowMaximized":true}',
+      mainWindowBounds: null,
+      mainWindowMaximized: false,
+    },
+  ])("loads $name", ({ contents, mainWindowBounds, mainWindowMaximized }) =>
+    withSettings(contents, ({ settings }) =>
+      Effect.gen(function* () {
+        const loaded = yield* settings.load;
+        assert.deepStrictEqual(loaded.mainWindowBounds, mainWindowBounds);
+        assert.strictEqual(loaded.mainWindowMaximized, mainWindowMaximized);
+      }),
+    ),
+  );
+
   it.effect("saves a changed theme through an atomic write, keeping only non-defaults", () =>
     withSettings('{"theme":"sepia"}', ({ settings, settingsPath }) =>
       Effect.gen(function* () {
@@ -63,13 +93,19 @@ describe("DesktopAppSettings", () => {
         const path = yield* Path.Path;
         yield* settings.load;
         assert.deepStrictEqual(yield* settings.setTheme("light"), {
-          settings: { theme: "light" },
+          settings: { ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, theme: "light" },
           changed: true,
         });
         assert.strictEqual(yield* fs.readFileString(settingsPath), '{"theme":"light"}\n');
         assert.isFalse((yield* settings.setTheme("light")).changed);
         yield* settings.setTheme("system");
         assert.strictEqual(yield* fs.readFileString(settingsPath), "{}\n");
+        assert.isTrue((yield* settings.setMainWindowBounds(bounds, true)).changed);
+        assert.isFalse((yield* settings.setMainWindowBounds({ ...bounds }, true)).changed);
+        assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(settingsPath)), {
+          mainWindowBounds: bounds,
+          mainWindowMaximized: true,
+        });
         // Nothing is left beside the file.
         assert.deepStrictEqual(yield* fs.readDirectory(path.dirname(settingsPath)), [
           "desktop-settings.json",
