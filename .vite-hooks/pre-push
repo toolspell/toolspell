@@ -1,4 +1,4 @@
-# The full check:changed takes minutes; a push checks only the PR title rule, which CI would fail.
+# The full check:changed takes minutes; a push checks only the PR title and body rules, which CI would fail.
 # It checks the checked-out branch, so skip pushes that do not include it (git lists them on stdin).
 branch=$(git branch --show-current)
 [ -n "$branch" ] || exit 0

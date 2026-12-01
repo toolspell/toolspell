@@ -1,5 +1,5 @@
 // What `check:changed` ends with: a short reminder for the agent, chosen by what changed, never a
-// fixed banner. At most one line per kind of change, so never more than five.
+// fixed banner. One line per kind of change; never more than five.
 const CODE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
 
@@ -13,7 +13,9 @@ export const reminders = (files: ReadonlyArray<string>) => {
   if (
     files.some(
       (file) =>
-        file === "AGENTS.md" || file.startsWith(".agents/skills/") || file.startsWith(".claude/"),
+        file === "AGENTS.md" ||
+        file.startsWith(".agents/skills/") ||
+        file.startsWith(".claude/agents/"),
     )
   ) {
     lines.push("agent instructions changed: fresh eval receipt (evals/README.md) and budget?");

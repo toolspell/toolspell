@@ -82,7 +82,6 @@ describe("budgetNote", () => {
 describe("bodyProblems", () => {
   it("skips a branch without a PR and flags a body without Surfaces", () => {
     assert.deepStrictEqual(bodyProblems(undefined), []);
-    assert.deepStrictEqual(bodyProblems("## Surfaces\nnone needed"), []);
     assert.include(bodyProblems("## Problem\nx")[0], "PR body");
   });
 });

@@ -17,6 +17,11 @@ language, such as "fix(web): job list no longer flickers on reconnect".
 <!-- Link the issue that shows the bug, or the issue where a maintainer agreed to this change.
 For a small fix of an obvious bug, say why it needs no issue. -->
 
+## Surfaces
+
+<!-- Required. What else this change could reach, and what you checked: entry points, clients
+(web, desktop), contracts, scopes, reverse states, docs. Or "none needed" with a reason. -->
+
 ## Verification
 
 <!-- The focused tests or manual checks you ran and what you observed. State anything you could
@@ -24,10 +29,5 @@ not check. "Tests pass" alone is not evidence.
 
 For UI changes, include before and after screenshots, and a short recording when motion or timing
 matters. Upload evidence to the PR; never commit PR-only assets. -->
-
-## Surfaces
-
-<!-- Required. What else this change could reach, and what you checked: entry points, clients
-(web, desktop), contracts, scopes, reverse states, docs. Or "none needed" with a reason. -->
 
 <!-- If you used an agent, end with the model and harness that did the work. -->

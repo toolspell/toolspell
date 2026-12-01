@@ -1,6 +1,6 @@
 // Runs the fast checks for this branch's changes, uncommitted and untracked files included.
 // `vp run check:changed [ref]` compares against the merge base with <ref>, by default origin/main
-// or main; on main itself, pass a ref such as HEAD~1. `--title-only` is the pre-push hook's check.
+// or main; on main itself, pass a ref such as HEAD~1. `--title-only` (PR title and body rules) is the pre-push hook's check.
 // Adapted from T3 Code's scripts/check-changed.ts (MIT).
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

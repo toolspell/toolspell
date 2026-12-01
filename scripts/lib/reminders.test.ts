@@ -12,7 +12,11 @@ describe("reminders", () => {
     ["a role file", [".claude/agents/fixer.md"], ["eval receipt"]],
     ["AGENTS.md", ["AGENTS.md"], ["eval receipt"]],
     ["a contract", ["packages/contracts/src/auth.ts"], ["docs checked", "wire"]],
-    ["everything", ["packages/contracts/src/auth.ts", "AGENTS.md"], ["eval receipt", "wire"]],
+    [
+      "a contract and AGENTS.md (a doc)",
+      ["packages/contracts/src/auth.ts", "AGENTS.md"],
+      ["eval receipt", "wire"],
+    ],
   ])("%s", (_name, files, expected) => {
     const lines = reminders(files);
     assert.strictEqual(lines.length, expected.length);

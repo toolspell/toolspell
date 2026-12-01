@@ -177,7 +177,8 @@ an ancestor of the branch.
   operation owners; never resolve/stage in the caller's tree unless the diagnostic names it.
 - There is no non-interactive reorder or removal. Errors may suggest `gh stack modify`, but it is
   TUI-only. Restructure with `unstack` then `init` instead.
-- PR titles and bodies are auto-generated. Use `gh pr edit` afterwards to change them.
+- PR titles and bodies are auto-generated. Use `gh pr edit` afterwards to change them; the body needs a `## Surfaces` section
+  (PR template).
 
 ## More detail
 

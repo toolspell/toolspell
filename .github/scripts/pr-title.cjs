@@ -1,5 +1,5 @@
 // PRs are squash merged with the PR title as the commit subject, so the title must be a
-// Conventional Commit subject. Run by pr-title.yml with the title in TITLE.
+// Conventional Commit subject. Run by pr-title.yml with the title in TITLE, the body in BODY and AUTHOR_IS_BOT.
 const TYPES = [
   "build",
   "chore",
@@ -29,7 +29,7 @@ function titleProblem(title) {
 // (AGENTS.md "Hit every surface"), so the body says what was checked, or "none needed".
 function bodyProblem(body) {
   const section = /^##[ \t]+Surfaces[ \t]*\r?\n([\s\S]*?)(?=^#{1,6}[ \t]|(?![\s\S]))/m.exec(body);
-  if (section && section[1].replace(/<!--[\s\S]*?-->/g, "").trim() !== "") return undefined;
+  if (section && section[1].replace(/<!--[\s\S]*?(?:-->|$)/g, "").trim() !== "") return undefined;
   return (
     'The PR body needs a "## Surfaces" section that says which surfaces you checked (entry points, ' +
     'clients, contracts, scopes, reverse states, docs), or "none needed". The PR template has it.'
@@ -44,7 +44,7 @@ if (require.main === module) {
     checkBody && bodyProblem(process.env.BODY),
   ];
   for (const problem of problems.filter(Boolean)) {
-    console.log(`::error title=PR title::${problem}`);
+    console.log(`::error title=PR rules::${problem}`);
     process.exitCode = 1;
   }
 }

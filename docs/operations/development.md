@@ -229,7 +229,8 @@ dash. It runs whole packages, not only the tests beside changed files.
 
 It also fails on a title the branch's PR would get that the `PR title` check rejects: the open
 PR's title when `gh` finds one, otherwise every commit subject on the branch, since
-`gh pr create --fill` and `gh stack submit --auto` take a single commit's subject. With several
+`gh pr create --fill` and `gh stack submit --auto` take a single commit's subject (and write a body
+without a Surfaces section, so edit it in right after). With several
 commits they take the branch name, so it reminds you to give the PR its title. The open PR's body
 must have a `## Surfaces` section (the PR template has it) that says what you checked, or "none
 needed"; the `PR title` check enforces it too, except for bot PRs. When the change grows
@@ -237,7 +238,7 @@ needed"; the `PR title` check enforces it too, except for bot PRs. When the chan
 label. It ends with at most five `remember:` lines chosen by what changed (docs, agent
 instructions, contracts); no line means nothing to recall.
 
-The pre-commit hook formats and lints staged files. The pre-push hook runs only that title check
+The pre-commit hook formats and lints staged files. The pre-push hook runs only that title and body check
 (`node scripts/check-changed.ts --title-only`) when the push includes the checked-out branch, not
 the full `check:changed`. The prepare-commit-msg hook adds a Codex
 `Co-authored-by` trailer to new commits made in a Codex session (Codex has no attribution setting;
