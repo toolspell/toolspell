@@ -1,7 +1,8 @@
 # Pairing and access
 
 Every browser or device signs in to your Toolspell server by opening a pairing link once. After
-that it stays signed in until you sign it out or revoke it.
+that it stays signed in for 30 days, unless you sign it out or revoke it sooner. Then it shows the
+pairing screen, and a new link signs it in again.
 
 ## Pair another device
 
@@ -29,10 +30,16 @@ device can sign itself out.
 
 - To sign out the browser you are using, open **Settings → This browser** and choose **Sign out**.
   The desktop app has no sign-out: it signs itself in each time it starts.
-- To revoke another device, open **Settings → Devices** on a device with admin and choose
-  **Revoke** next to it.
+- To revoke another device, open **Settings → Devices** on a device with admin, choose
+  **Revoke** next to it, and confirm.
+- From the server's machine: `toolspell auth session list` shows every signed-in device with its
+  id, and `toolspell auth session revoke <id>` revokes one. Pass the server's `--home-dir` if it
+  uses one.
 
-Confirm, and the device is disconnected right away and shows the pairing screen.
+Either way, the device is disconnected right away and shows the pairing screen.
+
+An unused pairing link can be revoked too: `toolspell auth pairing list` shows them, and
+`toolspell auth pairing revoke <id>` makes one stop working.
 
 ## If a link does not work
 

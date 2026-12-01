@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 import { DomainEvent, Job, Workspace } from "@toolspell/contracts";
 import * as Schema from "effect/Schema";
 
+import { GrantRow } from "../auth/PairingGrantStore.ts";
+import { SessionClaims, SessionRow } from "../auth/SessionStore.ts";
 import { OutboxEffect } from "./Decider.ts";
 
 // Rows as earlier builds stored them. Until the first release, update the rows together with each
@@ -41,6 +43,27 @@ const rows: ReadonlyArray<readonly [string, (json: string) => unknown, string]> 
     `{"id":"j1","workspaceId":"w1","input":"go","status":"succeeded","progress":100,` +
       `"message":null,"output":"Echo: go","error":null,"createdAt":1700000000000,` +
       `"updatedAt":1700000000001}`,
+  ],
+  [
+    "auth session",
+    decoder(SessionRow),
+    `{"id":"s1","subject":"one-time-token","method":"browser-session-cookie","label":"Phone",` +
+      `"scopes":"[\\"read\\",\\"operate\\"]","created_at":1700000000000,` +
+      `"expires_at":1702592000000,"last_seen_at":1700000000000}`,
+  ],
+  [
+    "auth pairing grant",
+    decoder(GrantRow),
+    `{"id":"g1","method":"desktop-bootstrap","subject":"desktop-bootstrap",` +
+      `"scopes":"[\\"read\\",\\"operate\\",\\"admin\\"]","created_at":1700000000000,` +
+      `"expires_at":1700000600000}`,
+  ],
+  // Clients hold session tokens until they expire, so their claims are stored data too.
+  [
+    "session token claims",
+    decoder(SessionClaims),
+    `{"v":1,"kind":"session","sid":"s1","sub":"one-time-token","method":"browser-session-cookie",` +
+      `"iat":1700000000000,"exp":1702592000000}`,
   ],
   ...Object.entries(events).map(([type, json]) => [type, decoder(DomainEvent), json] as const),
   ...Object.entries(effects).map(

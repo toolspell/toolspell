@@ -28,7 +28,7 @@ const { projects: _rootTestProjects, ...baseTestConfig } = rootTestConfig ?? {};
 
 // Dev is single-origin: the browser only talks to Vite, which proxies these to the
 // server. Never bake a server URL into the bundle; remote browsers would break.
-const PROXIED_PREFIXES = ["/api", "/ws", "/health"];
+const PROXIED_PREFIXES = ["/api", "/oauth", "/ws", "/health", "/.well-known/toolspell"];
 
 const env = readEnv(
   Config.all({
@@ -92,6 +92,12 @@ const browserTestProject = {
       "effect/SchemaTransformation",
       "effect/Stream",
       "effect/http",
+      "effect/http-api/HttpApi",
+      "effect/http-api/HttpApiClient",
+      "effect/http-api/HttpApiEndpoint",
+      "effect/http-api/HttpApiGroup",
+      "effect/http-api/HttpApiMiddleware",
+      "effect/http-api/HttpApiSchema",
       "effect/reactivity/AsyncResult",
       "effect/reactivity/Atom",
       "effect/reactivity/AtomRegistry",

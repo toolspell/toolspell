@@ -80,6 +80,7 @@ const layerDesktop = ({
         Layer.succeed(DesktopBackendManager.DesktopBackendManager, {
           start: ({ port }) => Effect.sync(() => calls.push(`start server on ${port}`)),
           stop: Effect.sync(() => calls.push("stop server")),
+          currentBootstrapToken: Effect.die("unused"),
         }),
         Layer.succeed(DesktopObservability.DesktopBackendOutputLog, {
           path: "/logs/server.log",
@@ -91,6 +92,7 @@ const layerDesktop = ({
           ...unused(DesktopWindow.DesktopWindow),
           ensureMain: Effect.void,
           flushMainWindowBounds: Effect.void,
+          handleBackendReady: () => Effect.void,
         }),
         DesktopAppSettings.layerTest(),
         DesktopIpc.layerTest({ invoke: new Map(), sync: new Map() }),

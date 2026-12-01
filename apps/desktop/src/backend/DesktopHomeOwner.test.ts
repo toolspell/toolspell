@@ -72,6 +72,8 @@ describe("DesktopHomeOwner.awaitHomeRelease", () => {
             pid: process.pid,
             origin: "http://127.0.0.1:3884",
             webOrigin: "http://127.0.0.1:3884",
+            mode: "web",
+            host: "127.0.0.1",
             startedAt: "2026-01-01T00:00:00.000Z",
           }),
         );
@@ -92,6 +94,8 @@ describe("DesktopHomeOwner.homeInUseMessage", () => {
       pid: 4242,
       origin: "http://127.0.0.1:3884",
       webOrigin: "http://127.0.0.1:3884",
+      mode: "web" as const,
+      host: "127.0.0.1",
       startedAt: "2026-01-01T00:00:00.000Z",
     };
     assert.include(

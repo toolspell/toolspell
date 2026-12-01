@@ -37,6 +37,9 @@ export type JobId = typeof JobId.Type;
 /** Client-generated per command, so a retried command is applied once. */
 export const CommandId = makeEntityId("CommandId");
 export type CommandId = typeof CommandId.Type;
+/** Created once per home, so clients recognize an environment across restarts and new ports. */
+export const EnvironmentId = makeEntityId("EnvironmentId");
+export type EnvironmentId = typeof EnvironmentId.Type;
 
 const UnknownArrayElement = Schema.Unknown.pipe(
   Schema.decodeTo(Schema.Undefined, {

@@ -8,12 +8,16 @@ human review. This includes file-level, line-level, and configuration-level over
 
 Any pull request that changes one of these is not auto-approvable and requires human review:
 
-- `apps/server/src/auth/**`, or the `RpcAuthorization` middleware it implements, declared in
-  `packages/contracts/src/auth.ts`. Pairing, sessions, and per-call scopes are the security
-  boundaries `SECURITY.md` lists.
+- `apps/server/src/auth/**`, or the middleware it implements, declared in
+  `packages/contracts/src/auth.ts` (`RpcAuthorization`) and
+  `packages/contracts/src/environmentHttp.ts` (the HTTP routes and their origin check). Pairing,
+  sessions, and per-call scopes are the security boundaries `SECURITY.md` lists.
 - The other enforcement points `SECURITY.md` lists under "Where enforcement lives":
-  `apps/server/src/{http,ws}.ts` (pairing, socket admission, Content Security Policy) and
-  `apps/desktop/src/ipc/**`, `packages/contracts/src/desktopIpc.ts` (its payload schemas),
+  `apps/server/src/{http,ws,server}.ts` (routes, socket admission, cross-origin reads, trace
+  redaction, Content Security Policy),
+  `packages/shared/src/desktopBootstrapToken.ts` (the desktop app's derived tokens),
+  `apps/server/src/cli/{auth,pair}.ts` (access changes from the server's machine),
+  `apps/desktop/src/ipc/**`, `packages/contracts/src/desktopIpc.ts`,
   `apps/desktop/src/preload.ts`, `apps/desktop/src/window/DesktopWindow.ts` and
   `apps/desktop/src/electron/ElectronSession.ts` (desktop window isolation), and
   `apps/desktop/src/backend/readiness.ts` and `apps/desktop/src/app/DesktopApp.ts` (the window

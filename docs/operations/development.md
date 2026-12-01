@@ -40,12 +40,12 @@ another setup runs in that worktree.
 
 ## Choosing a dev process
 
-| Command              | Starts                                                                    |
-| -------------------- | ------------------------------------------------------------------------- |
-| `vp run dev`         | Server and web. Vite proxies `/api`, `/ws`, and `/health` to the server.  |
-| `vp run dev:server`  | The server only, restarted when server or package sources change.         |
-| `vp run dev:web`     | Vite only, against the checkout's running server (or its default port).   |
-| `vp run dev:desktop` | Vite and the Electron shell, which starts its own server on the dev port. |
+| Command              | Starts                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `vp run dev`         | Server and web. Vite proxies `/api`, `/oauth`, `/ws`, `/health`, and `/.well-known/toolspell` to the server. |
+| `vp run dev:server`  | The server only, restarted when server or package sources change.                                            |
+| `vp run dev:web`     | Vite only, against the checkout's running server (or its default port).                                      |
+| `vp run dev:desktop` | Vite and the Electron shell, which starts its own server on the dev port.                                    |
 
 Web changes reload in place. Server changes restart the server, which fails jobs that were running
 (restart recovery). Desktop main-process and preload changes rebuild and restart Electron, which

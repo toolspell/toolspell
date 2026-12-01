@@ -1,10 +1,7 @@
 import {
-  AUTH_HTTP_PATHS,
   canCall,
-  PairRequest,
   PROTOCOL_QUERY_PARAM,
   PROTOCOL_VERSION,
-  SessionStatus,
   ToolspellRpcs,
   WS_PATH,
   type AuthScope,
@@ -20,7 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { FetchHttpClient } from "effect/http";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -28,6 +25,7 @@ import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
+import { makeEnvironmentHttpApiClient } from "./http.ts";
 import {
   applyJobsItem,
   applyWorkspacesItem,
@@ -56,12 +54,38 @@ class RpcConnection extends Context.Service<RpcConnection, Rpc>()(
   "@toolspell/client-runtime/atoms/RpcConnection",
 ) {}
 
-const Health = Schema.Struct({ protocolVersion: Schema.Int });
-const PairFailure = Schema.Struct({ message: Schema.String });
-
 class PairingError extends Schema.TaggedError<PairingError>()("PairingError", {
   message: Schema.String,
 }) {}
+
+/** Asks the server whether it speaks this client's protocol, then whether this client is paired. */
+export const readAccess = Effect.fn("Toolspell.readAccess")(function* (origin: string) {
+  const client = yield* makeEnvironmentHttpApiClient(origin);
+  const health = yield* client.metadata.health();
+  if (health.protocolVersion !== PROTOCOL_VERSION) {
+    const incompatible: Access = { status: "incompatible" };
+    return incompatible;
+  }
+  const session = yield* client.auth.session({ headers: {} });
+  const access: Access = session.authenticated
+    ? { status: "paired", scopes: session.scopes }
+    : { status: "unpaired" };
+  return access;
+});
+
+/** Exchanges a pairing token for a session cookie. A refusal carries the server's reason. */
+export const pairWithToken = Effect.fn("Toolspell.pair")(function* (origin: string, token: string) {
+  const client = yield* makeEnvironmentHttpApiClient(origin);
+  return yield* client.auth.pair({ payload: { token } }).pipe(
+    Effect.catchTags({
+      // A status the API does not declare, such as 400 for a rejected body. No answer stays as is.
+      HttpClientError: (error) =>
+        Effect.fail(
+          error.response === undefined ? error : new PairingError({ message: "Pairing failed." }),
+        ),
+    }),
+  );
+});
 
 /**
  * A view's subscription runs while something reads it and resumes from its cursor after a
@@ -72,29 +96,8 @@ export const makeToolspellAtoms = (options: { readonly origin: string }) => {
   const wsUrl = `${origin.replace(/^http/, "ws")}${WS_PATH}?${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION}`;
   const http = Atom.runtime(FetchHttpClient.layer);
 
-  const getJson = <A, I>(path: string, schema: Schema.Codec<A, I>) =>
-    HttpClient.get(`${origin}${path}`).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
-    );
-
   /** Refreshed on every disconnect, so a revoked device or an updated server shows up. */
-  const accessAtom = http
-    .atom(
-      Effect.gen(function* () {
-        const health = yield* getJson("/health", Health);
-        if (health.protocolVersion !== PROTOCOL_VERSION) {
-          return { status: "incompatible" } as Access;
-        }
-        const session = yield* getJson(AUTH_HTTP_PATHS.session, SessionStatus);
-        return (
-          session.authenticated
-            ? { status: "paired", scopes: session.scopes }
-            : { status: "unpaired" }
-        ) as Access;
-      }),
-    )
-    .pipe(Atom.keepAlive);
+  const accessAtom = http.atom(readAccess(origin)).pipe(Atom.keepAlive);
 
   /** Whether this session may call a method, from the server's scope table. It only hides UI. */
   const permissionAtom = Atom.family((method: RpcMethod) =>
@@ -220,21 +223,8 @@ export const makeToolspellAtoms = (options: { readonly origin: string }) => {
     }),
   );
 
-  /** Exchanges a pairing token for a session cookie. */
-  const pair = Effect.fn("Toolspell.pair")(function* (token: string) {
-    const request = yield* HttpClientRequest.post(`${origin}${AUTH_HTTP_PATHS.pair}`).pipe(
-      HttpClientRequest.schemaBodyJson(PairRequest)({ token }),
-    );
-    const response = yield* HttpClient.execute(request);
-    if (response.status !== 200) {
-      // The server explains why, such as an expired or already used link.
-      const body = yield* HttpClientResponse.schemaBodyJson(PairFailure)(response).pipe(
-        Effect.orElseSucceed(() => ({ message: "Pairing failed." })),
-      );
-      return yield* new PairingError({ message: body.message });
-    }
-    return yield* HttpClientResponse.schemaBodyJson(SessionStatus)(response);
-  }, Effect.provide(FetchHttpClient.layer));
+  const pair = (token: string) =>
+    pairWithToken(origin, token).pipe(Effect.provide(FetchHttpClient.layer));
 
   return {
     accessAtom,

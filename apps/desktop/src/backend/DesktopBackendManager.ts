@@ -4,14 +4,16 @@ import {
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
 } from "@toolspell/contracts/desktopBootstrap";
+import { currentDesktopBootstrapToken } from "@toolspell/shared/desktopBootstrapToken";
 import * as HostProcess from "@toolspell/shared/HostProcess";
-import { formatSecretToken, SECRET_TOKEN_BYTES } from "@toolspell/shared/secretToken";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -31,6 +33,7 @@ import { decideRestart } from "./restartPolicy.ts";
 
 const BOOTSTRAP_FD = 3;
 const READY_FD = 4;
+const BOOTSTRAP_SECRET_BYTES = 32;
 const MAX_READY_SIGNAL_CHARS = 4_096;
 /** The server's lifeline exits it this long after stdin closes, so this is enough for a clean stop. */
 const STOP_GRACE = Duration.seconds(5);
@@ -89,8 +92,8 @@ export interface BackendStartupFailure {
 
 export interface DesktopBackendStartInput {
   readonly port: number;
-  /** Each run that signals readiness gets a fresh one-time pairing token. */
-  readonly onReady: (token: Redacted.Redacted<string>) => Effect.Effect<void>;
+  /** A run signalled readiness. */
+  readonly onReady: Effect.Effect<void>;
   /** The run that signalled readiness ended, by exiting or by a stop. */
   readonly onExit: Effect.Effect<void>;
   readonly onFatal: (error: DesktopBackendFatalError) => Effect.Effect<void>;
@@ -105,6 +108,11 @@ export class DesktopBackendManager extends Context.Service<
     readonly start: (input: DesktopBackendStartInput) => Effect.Effect<void>;
     /** Asks the server to stop by closing its stdin, then kills it after a grace period. */
     readonly stop: Effect.Effect<void>;
+    /**
+     * The admin token the server accepts from this app now, derived from the launch's secret for
+     * the current time window. Derive it when signing in; an earlier one expires.
+     */
+    readonly currentBootstrapToken: Effect.Effect<Redacted.Redacted<string>>;
   }
 >()("@toolspell/desktop/backend/DesktopBackendManager") {}
 
@@ -179,9 +187,19 @@ const make = Effect.gen(function* () {
   const output = yield* DesktopObservability.DesktopBackendOutputLog;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const random = yield* SecureRandom.SecureRandom;
+  const mac = yield* Mac.Mac;
   const execPath = yield* HostProcess.ExecutablePath;
   const hostEnv = yield* HostProcess.Environment;
   const supervisor = yield* Ref.make(Option.none<Fiber.Fiber<void>>());
+  // One per app launch, shared by its server's restarts and kept only in memory, so the server
+  // accepts the tokens this app derives from it and no other's.
+  const bootstrapSecret = Hex.encode(yield* random.randomBytes(BOOTSTRAP_SECRET_BYTES));
+  const currentBootstrapToken = Clock.currentTimeMillis.pipe(
+    Effect.flatMap((now) => currentDesktopBootstrapToken(bootstrapSecret, now)),
+    Effect.provideService(Mac.Mac, mac),
+    Effect.map(Redacted.make),
+    Effect.withSpan("DesktopBackendManager.currentBootstrapToken"),
+  );
 
   const drainOutput = (name: "stdout" | "stderr", stream: Stream.Stream<Uint8Array, unknown>) =>
     stream.pipe(
@@ -198,13 +216,13 @@ const make = Effect.gen(function* () {
   const runOnce = Effect.fn("DesktopBackendManager.run")(function* (
     input: DesktopBackendStartInput,
   ) {
-    const token = formatSecretToken("pair", yield* random.randomBytes(SECRET_TOKEN_BYTES));
     const bootstrap: DesktopBackendBootstrapValue = {
       mode: "desktop",
       port: input.port,
       host: LOOPBACK,
       home: environment.serverHome,
-      bootstrapToken: token,
+      bootstrapToken: Redacted.value(yield* currentBootstrapToken),
+      bootstrapSecret,
       readyFd: READY_FD,
       // stdin stays open as a lifeline: if this app dies, the server sees it close and exits.
       exitWithStdin: true,
@@ -296,11 +314,11 @@ const make = Effect.gen(function* () {
 
     const readyAt = yield* Clock.currentTimeMillis;
     yield* logInfo("The server signalled ready.", { origin });
-    // At the exit or before a stop, so nothing uses the token of a run that is going away.
+    // At the exit or before a stop, so nothing signs in to a run that is going away.
     const notReady = yield* Effect.cached(input.onExit);
     yield* Effect.addFinalizer(() => notReady);
-    // The app's ready work can wait a long time (dev:desktop's Vite); the exit must not wait on it.
-    const readying = yield* Effect.forkScoped(input.onReady(Redacted.make(token)));
+    // The exit must not wait for the app's ready work, which can take long.
+    const readying = yield* Effect.forkScoped(input.onReady);
     const exit = yield* Fiber.join(exited);
     const answeredForMs = (yield* Clock.currentTimeMillis) - readyAt;
     yield* Fiber.interrupt(readying);
@@ -383,6 +401,7 @@ const make = Effect.gen(function* () {
       );
     }),
     stop,
+    currentBootstrapToken,
   });
 });
 

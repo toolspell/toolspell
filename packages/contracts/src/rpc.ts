@@ -8,6 +8,7 @@ import {
   AuthSession,
   AuthSessionId,
   PairingGrant,
+  PairingLinksDisabledError,
   ResponseScopes,
   RpcAuthorization,
   type AuthScope as AuthScopeType,
@@ -126,6 +127,7 @@ const AuthCreatePairingGrantRpc = Rpc.make(RPC_METHODS.authCreatePairingGrant, {
   defect: ServerDefect,
   payload: Schema.Struct({ scopes: Schema.Array(AuthScope) }),
   success: PairingGrant,
+  error: PairingLinksDisabledError,
 });
 
 const AuthListSessionsRpc = Rpc.make(RPC_METHODS.authListSessions, {

@@ -91,7 +91,7 @@ and closes it, and opens a sandboxed window on the server's origin. The message 
 only launch configuration and takes precedence over its env and the checkout's `.env`, which may
 name another port or home; no launcher value travels through the environment except
 `ELECTRON_RUN_AS_NODE`. A pipe, unlike an env var, is not inherited by every child process or
-visible in process listings, so it can carry the one-time pairing token. App and server ship
+visible in process listings, so it can carry the launch's bootstrap secret and token. App and server ship
 together, so the message needs no compatibility with older servers. New native capability goes
 behind the typed preload bridge ([`desktop.ts`](../../packages/contracts/src/desktop.ts)): a method
 in [`ipc/methods/`](../../apps/desktop/src/ipc/methods) with payload schemas from

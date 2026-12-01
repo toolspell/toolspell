@@ -1,9 +1,5 @@
-import {
-  AUTH_HTTP_PATHS,
-  PairRequest,
-  PROTOCOL_VERSION,
-  type SessionStatus,
-} from "@toolspell/contracts";
+// Browser API CORS adapted from T3 Code (MIT): apps/server/src/http.ts and httpCors.ts.
+import { DESKTOP_APP_ORIGINS, EnvironmentHttpApi, PROTOCOL_VERSION } from "@toolspell/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -12,27 +8,20 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Redacted from "effect/Redacted";
 import {
+  HttpEffect,
+  HttpMiddleware,
   HttpRouter,
   HttpServerRequest,
   HttpServerRespondable,
   HttpServerResponse,
   HttpStaticServer,
 } from "effect/http";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import { AuthStore } from "./auth/AuthStore.ts";
-import { isAllowedOrigin } from "./auth/origin.ts";
+import * as AuthHttp from "./auth/http.ts";
 import { ServerConfig } from "./config.ts";
-
-const SESSION_COOKIE_MAX_AGE = "400 days";
-
-const invalidRequest = HttpServerResponse.jsonUnsafe(
-  { message: "Invalid request." },
-  { status: 400 },
-);
-
-const unauthenticated: SessionStatus = { authenticated: false, scopes: [] };
+import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 
 // Every body and socket message this server reads is a small JSON request; nothing uploads.
 export const MAX_REQUEST_BYTES = 64 * 1024;
@@ -59,96 +48,89 @@ const bodySizeLimit = HttpRouter.middleware(
   { global: true },
 );
 
-/** Whether a browser request comes from a page this server (or its dev proxy) served. */
-export const isSameOriginRequest = Effect.fn("http.isSameOriginRequest")(function* (
-  request: HttpServerRequest.HttpServerRequest,
-) {
-  const config = yield* ServerConfig;
-  return isAllowedOrigin({
-    origin: request.headers.origin,
-    host: request.headers.host,
-    webOrigin: config.webOrigin,
-  });
-});
+const CORS_ALLOWED_METHODS = ["GET", "POST", "OPTIONS"];
+const CORS_ALLOWED_HEADERS = ["authorization", "b3", "traceparent", "content-type", "dpop"];
+const CORS_MAX_AGE_SECONDS = 600;
 
-const forbiddenOrigin = HttpServerResponse.jsonUnsafe(
-  { message: "Requests from other origins are not allowed." },
-  { status: 403 },
-);
+const withVaryOrigin = (response: HttpServerResponse.HttpServerResponse) => {
+  const vary = response.headers.vary;
+  if (vary?.split(",").some((token) => token.trim().toLowerCase() === "origin")) return response;
+  return HttpServerResponse.setHeader(response, "vary", vary ? `${vary}, Origin` : "Origin");
+};
 
-/** Reads the session cookie and resolves it to a live session, if any. */
-export const authenticateRequest = Effect.fn("http.authenticateRequest")(function* (
-  request: HttpServerRequest.HttpServerRequest,
-) {
-  const config = yield* ServerConfig;
-  const token = request.cookies[config.sessionCookieName];
-  if (token === undefined) return Option.none();
-  const auth = yield* AuthStore;
-  return yield* auth.authenticate(token).pipe(Effect.orDie);
-});
-
-const healthRoute = HttpRouter.add(
-  "GET",
-  "/health",
+/**
+ * Any origin reads the API without credentials, so bearer clients elsewhere work. In dev, Vite's
+ * and the desktop window's origins get a credentialed answer instead. A cookie never authenticates
+ * a page on another origin either way (`EnvironmentAuth.authenticateRequest`).
+ */
+const browserApiCors = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig;
-    return HttpServerResponse.jsonUnsafe({
-      ok: true,
-      version: config.version,
-      protocolVersion: PROTOCOL_VERSION,
+    const wildcardCors = HttpMiddleware.cors({
+      allowedMethods: CORS_ALLOWED_METHODS,
+      allowedHeaders: CORS_ALLOWED_HEADERS,
+      maxAge: CORS_MAX_AGE_SECONDS,
     });
-  }),
-);
-
-const pairRoute = HttpRouter.add(
-  "POST",
-  AUTH_HTTP_PATHS.pair,
-  Effect.gen(function* () {
-    const auth = yield* AuthStore;
-    const config = yield* ServerConfig;
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    if (!(yield* isSameOriginRequest(request))) return forbiddenOrigin;
-    const body = yield* HttpServerRequest.schemaBodyJson(PairRequest);
-    const label = body.label ?? request.headers["user-agent"] ?? "Unknown device";
-    const paired = yield* auth.pair(body.token, label.slice(0, 200));
-    const status: SessionStatus = { authenticated: true, scopes: paired.session.scopes };
-    return yield* HttpServerResponse.jsonUnsafe(status).pipe(
-      HttpServerResponse.setCookie(config.sessionCookieName, Redacted.value(paired.sessionToken), {
-        httpOnly: true,
-        sameSite: "strict",
-        path: "/",
-        maxAge: SESSION_COOKIE_MAX_AGE,
-        secure: config.secureCookies,
-      }),
+    if (Option.isNone(config.devWebOrigin)) {
+      return HttpRouter.middleware(wildcardCors, { global: true });
+    }
+    const devOrigins: ReadonlySet<string> = new Set([
+      config.devWebOrigin.value,
+      ...DESKTOP_APP_ORIGINS,
+      ...config.devAllowedOrigins,
+    ]);
+    const devCors = HttpMiddleware.cors({
+      allowedOrigins: [...devOrigins],
+      credentials: true,
+      allowedMethods: CORS_ALLOWED_METHODS,
+      allowedHeaders: CORS_ALLOWED_HEADERS,
+      maxAge: CORS_MAX_AGE_SECONDS,
+    });
+    // The answer depends on Origin, so a cache must not hand one origin's answer to another.
+    return HttpRouter.middleware(
+      (httpEffect) =>
+        Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) => {
+          const origin = request.headers.origin;
+          if (origin !== undefined && devOrigins.has(origin)) return devCors(httpEffect);
+          if (request.method === "OPTIONS") {
+            return Effect.map(wildcardCors(httpEffect), withVaryOrigin);
+          }
+          return HttpEffect.appendPreResponseHandler((_request, response) =>
+            Effect.succeed(withVaryOrigin(response)),
+          ).pipe(Effect.andThen(wildcardCors(httpEffect)));
+        }),
+      { global: true },
     );
-  }).pipe(
-    Effect.catchTags({
-      PairingFailedError: (error) =>
-        Effect.succeed(HttpServerResponse.jsonUnsafe({ message: error.message }, { status: 401 })),
-      SchemaError: () => Effect.succeed(invalidRequest),
-      HttpServerError: ({ reason }) =>
-        Effect.succeed(
-          reason._tag === "RequestParseError" && reason.reason === "BodyTooLarge"
-            ? bodyTooLarge
-            : invalidRequest,
-        ),
-    }),
-    Effect.orDie,
-  ),
+  }),
 );
 
-const sessionRoute = HttpRouter.add(
-  "GET",
-  AUTH_HTTP_PATHS.session,
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const session = yield* authenticateRequest(request);
-    const status: SessionStatus = Option.match(session, {
-      onNone: () => unauthenticated,
-      onSome: ({ scopes }) => ({ authenticated: true, scopes }),
-    });
-    return HttpServerResponse.jsonUnsafe(status);
+const layerMetadata = HttpApiBuilder.group(
+  EnvironmentHttpApi,
+  "metadata",
+  // Untraced: builds the handlers once, at startup.
+  Effect.fnUntraced(function* (handlers) {
+    const config = yield* ServerConfig;
+    const environment = yield* ServerEnvironment.ServerEnvironment;
+    return handlers
+      .handle("health", () =>
+        Effect.succeed({ ok: true, version: config.version, protocolVersion: PROTOCOL_VERSION }),
+      )
+      .handle(
+        "descriptor",
+        Effect.fn("environment.metadata.descriptor")(
+          function* ({ request }) {
+            return yield* environment.getDescriptor(request);
+          },
+          Effect.catchTags({ SqlError: Effect.die }),
+        ),
+      );
   }),
+);
+
+/** The typed API's routes: health, the environment descriptor, and auth. */
+const apiRoutes = HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
+  Layer.provide(Layer.mergeAll(layerMetadata, AuthHttp.layer)),
+  Layer.provide(Layer.mergeAll(AuthHttp.layerSameOrigin, AuthHttp.layerAuthenticated)),
 );
 
 const INLINE_SCRIPT = /<script>([\s\S]*?)<\/script>/g;
@@ -233,10 +215,4 @@ export const staticRoutes = Layer.unwrap(
   }),
 );
 
-export const routes = Layer.mergeAll(
-  bodySizeLimit,
-  healthRoute,
-  pairRoute,
-  sessionRoute,
-  staticRoutes,
-);
+export const routes = Layer.mergeAll(bodySizeLimit, browserApiCors, apiRoutes, staticRoutes);

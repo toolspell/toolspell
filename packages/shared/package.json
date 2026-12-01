@@ -13,6 +13,10 @@
       "types": "./src/config.ts",
       "import": "./src/config.ts"
     },
+    "./desktopBootstrapToken": {
+      "types": "./src/desktopBootstrapToken.ts",
+      "import": "./src/desktopBootstrapToken.ts"
+    },
     "./devWebProof": {
       "types": "./src/devWebProof.ts",
       "import": "./src/devWebProof.ts"

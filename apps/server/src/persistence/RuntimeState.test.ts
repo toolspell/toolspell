@@ -39,6 +39,8 @@ describe("runtime state", () => {
         pid: process.pid,
         origin: "http://127.0.0.1:25780",
         webOrigin: "http://localhost:29780",
+        mode: "web",
+        host: "127.0.0.1",
         startedAt: "2026-01-01T00:00:00.000Z",
       };
       yield* fs.makeDirectory(stateDir, { recursive: true });
@@ -50,8 +52,8 @@ describe("runtime state", () => {
       yield* Layer.buildWithScope(server, running);
       const found = yield* find;
       assert.deepStrictEqual(
-        [found.pid, found.origin, found.webOrigin],
-        [process.pid, "http://127.0.0.1:25780", "http://localhost:29780"],
+        [found.pid, found.origin, found.webOrigin, found.mode, found.host],
+        [process.pid, "http://127.0.0.1:25780", "http://localhost:29780", "web", "0.0.0.0"],
       );
 
       // A crashed server's record while a new server holds the lock: before the new server

@@ -51,22 +51,30 @@ export const migrations = {
     `;
     yield* sql`CREATE INDEX jobs_workspace ON jobs (workspace_id, created_at)`;
     yield* sql`CREATE INDEX jobs_status ON jobs (status)`;
+    // Pairing tokens are stored only as hashes. Session tokens are signed with a key kept outside
+    // the database, so neither table lets a copy of it sign in.
     yield* sql`
       CREATE TABLE auth_pairing_grants (
-        token_hash TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        method TEXT NOT NULL,
+        subject TEXT NOT NULL,
         scopes TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL,
-        consumed_at INTEGER
+        consumed_at INTEGER,
+        revoked_at INTEGER
       )
     `;
     yield* sql`
       CREATE TABLE auth_sessions (
         id TEXT PRIMARY KEY,
-        token_hash TEXT NOT NULL UNIQUE,
+        subject TEXT NOT NULL,
+        method TEXT NOT NULL,
         label TEXT NOT NULL,
         scopes TEXT NOT NULL,
         created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
         last_seen_at INTEGER NOT NULL,
         revoked_at INTEGER
       )

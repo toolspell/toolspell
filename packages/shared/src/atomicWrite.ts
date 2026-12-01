@@ -96,6 +96,24 @@ const resolveSymlinkTarget = Effect.fn("atomicWrite.resolveSymlinkTarget")(funct
   });
 });
 
+/**
+ * Persists the entries just created, linked or renamed in a directory, which syncing the files does
+ * not. A directory without read access cannot be opened to sync, and changing entries in one needs
+ * only write and search access, so that change stands; Windows cannot open a directory at all.
+ */
+export const syncDirectory = Effect.fn("atomicWrite.syncDirectory")(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem;
+  if ((yield* HostProcess.Platform) === "win32") return;
+  yield* fs.open(directory, { flag: "r" }).pipe(
+    Effect.flatMap((handle) => handle.sync),
+    Effect.scoped,
+    Effect.catchIf(
+      (error) => error.reason._tag === "PermissionDenied" || isUnsupportedSync(error),
+      (error) => Effect.logWarning(error),
+    ),
+  );
+});
+
 /** Writes beside the target and renames, so a reader never sees half a file. */
 export const writeFileStringAtomically = Effect.fn("atomicWrite.writeFileStringAtomically")(
   function* (input: { readonly filePath: string; readonly contents: string }) {
@@ -128,16 +146,7 @@ export const writeFileStringAtomically = Effect.fn("atomicWrite.writeFileStringA
     );
     if (platform !== "win32") {
       yield* fs.rename(tempPath, targetPath);
-      // Persists the rename. A directory without read access cannot be opened to sync, and
-      // replacing in one needs only write and search access, so that save stands.
-      return yield* fs.open(targetDirectory, { flag: "r" }).pipe(
-        Effect.flatMap((directory) => directory.sync),
-        Effect.scoped,
-        Effect.catchIf(
-          (error) => error.reason._tag === "PermissionDenied" || isUnsupportedSync(error),
-          (error) => Effect.logWarning(error),
-        ),
-      );
+      return yield* syncDirectory(targetDirectory);
     }
 
     // Stop retrying if another save changes the target; read-only targets also return permanent EPERM.
