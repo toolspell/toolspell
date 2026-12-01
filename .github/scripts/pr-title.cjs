@@ -28,8 +28,15 @@ function titleProblem(title) {
 // A change that works on the path tested and is missing on another surface is the commonest defect
 // (AGENTS.md "Hit every surface"), so the body says what was checked, or "none needed".
 function bodyProblem(body) {
+  // Split instead of a comment regex: CodeQL flags regex stripping of `<!--` as incomplete.
   const visible = body
-    .replace(/<!--[\s\S]*?(?:-->|(?![\s\S]))/g, "")
+    .split("<!--")
+    .map((part, index) => {
+      if (index === 0) return part;
+      const end = part.indexOf("-->");
+      return end === -1 ? "" : part.slice(end + 3);
+    })
+    .join("")
     .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^\1[ \t]*$|(?![\s\S]))/gm, "");
   const section = /^##[ \t]+Surfaces[ \t]*\r?\n([\s\S]*?)(?=^#{1,2}[ \t]|(?![\s\S]))/m.exec(
     visible,
