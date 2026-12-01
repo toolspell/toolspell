@@ -640,25 +640,27 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
             (events) => ({ type: "events" as const, events }),
           ),
         "jobs.subscribeProgress": ({ workspaceId }) =>
-          Stream.callback<JobProgressFrame>((queue) =>
-            Effect.gen(function* () {
-              const inWorkspace = (update: JobProgressUpdate) =>
-                jobs.get(update.jobId)?.workspaceId === workspaceId;
-              const current = [...progress.values()].filter(inWorkspace);
-              if (current.length > 0) {
-                Queue.offerUnsafe(queue, { type: "progress", updates: current });
-              }
-              const listener = (update: JobProgressUpdate) => {
-                if (inWorkspace(update)) {
-                  Queue.offerUnsafe(queue, { type: "progress", updates: [update] });
-                }
-              };
-              progressListeners.add(listener);
-              yield* Effect.addFinalizer(() =>
-                Effect.sync(() => progressListeners.delete(listener)),
-              );
-            }),
-          ),
+          brokenMethods.has("jobs.subscribeProgress")
+            ? Stream.die(DEFECT)
+            : Stream.callback<JobProgressFrame>((queue) =>
+                Effect.gen(function* () {
+                  const inWorkspace = (update: JobProgressUpdate) =>
+                    jobs.get(update.jobId)?.workspaceId === workspaceId;
+                  const current = [...progress.values()].filter(inWorkspace);
+                  if (current.length > 0) {
+                    Queue.offerUnsafe(queue, { type: "progress", updates: current });
+                  }
+                  const listener = (update: JobProgressUpdate) => {
+                    if (inWorkspace(update)) {
+                      Queue.offerUnsafe(queue, { type: "progress", updates: [update] });
+                    }
+                  };
+                  progressListeners.add(listener);
+                  yield* Effect.addFinalizer(() =>
+                    Effect.sync(() => progressListeners.delete(listener)),
+                  );
+                }),
+              ),
         "outbox.listFailed": () => Effect.succeed([]),
         "outbox.retry": () => Effect.succeed(false),
         "auth.createPairingGrant": ({ scopes }) =>

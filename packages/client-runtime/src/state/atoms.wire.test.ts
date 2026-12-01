@@ -247,6 +247,17 @@ describe("live views over the wire", () => {
     }),
   );
 
+  it.effect("a defect on the progress stream fails the jobs view", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      environment.breakMethod("jobs.subscribeProgress");
+      const client = yield* connect(environment);
+      const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
+      yield* client.mount(jobs);
+      yield* client.until(jobs, (result) => AsyncResult.isFailure(result));
+    }),
+  );
+
   it.effect("a stream the server ended for reading too slowly resumes from its cursor", () =>
     Effect.gen(function* () {
       const environment = makeFakeEnvironment();

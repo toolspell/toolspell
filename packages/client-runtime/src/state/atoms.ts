@@ -469,8 +469,8 @@ export const makeToolspellAtoms = <ER>(
 
   /**
    * Job progress is not in the event log; it streams beside the jobs view, opened after the
-   * view's first item so its first frame lands on the snapshot. A server without it leaves the
-   * view without live progress.
+   * view's first item so its first frame lands on the snapshot. A defect or any other failure of
+   * the progress stream fails the view.
    */
   const withJobProgress = <E>(
     client: RpcProtocolClient,
@@ -482,9 +482,6 @@ export const makeToolspellAtoms = <ER>(
         const ready = yield* Deferred.make<void>();
         const progress = Stream.fromEffect(Deferred.await(ready)).pipe(
           Stream.flatMap(() => client("jobs.subscribeProgress", { workspaceId })),
-          Stream.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause) ? Stream.failCause(cause) : Stream.empty,
-          ),
         );
         return Stream.merge(
           items.pipe(Stream.tap(() => Deferred.succeed(ready, undefined))),
