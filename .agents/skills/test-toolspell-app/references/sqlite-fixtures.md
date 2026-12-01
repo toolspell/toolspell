@@ -20,7 +20,7 @@ node -e 'const s=require("node:sqlite");const db=new s.DatabaseSync(process.argv
   .toolspell/userdata/state.sqlite "SELECT name FROM sqlite_schema WHERE type = 'table'"
 ```
 
-The schema lives in [`Migrations.ts`](../../../../apps/server/src/persistence/Migrations.ts).
+The schema lives in [`001_Initial.ts`](../../../../apps/server/src/persistence/Migrations/001_Initial.ts).
 
 ## Seed projection data carefully
 

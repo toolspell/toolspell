@@ -1,8 +1,11 @@
-// Adapted from T3 Code (https://github.com/pingdotgg/t3code, MIT).
+// Adapted from T3 Code (MIT): apps/web/src/lib/chunkReloadGuard.ts.
+import { APP_VERSION } from "../branding.ts";
+
 const RELOADED_KEY = "toolspell:chunk-load-reloaded";
 
-// The hashed URL of the chunk this module lands in stands in for a build id.
-const CURRENT_BUILD = import.meta.url;
+// Every development build shares one version, so the hashed URL of the chunk this module lands
+// in tells builds of one version apart.
+const CURRENT_BUILD = `${APP_VERSION} ${import.meta.url}`;
 
 /**
  * A deploy removes the old build's lazy chunks, so an open tab fails to load the next route.
@@ -38,4 +41,19 @@ export function isChunkLoadError(error: unknown): boolean {
     error instanceof Error &&
     CHUNK_LOAD_ERROR_PREFIXES.some((prefix) => error.message.startsWith(prefix))
   );
+}
+
+/** Set once a reload is on its way; nothing renders after that. */
+export const chunkLoadState = { reloadScheduled: false };
+
+/**
+ * Registered by the entry before `main` loads, so a failed `main` chunk and a failed route chunk
+ * share one decision. Vite raises this event when a chunk fails to load.
+ */
+export function handleChunkLoadErrors() {
+  window.addEventListener("vite:preloadError", (event) => {
+    if (!reloadOnceForChunkLoadError()) return;
+    chunkLoadState.reloadScheduled = true;
+    event.preventDefault();
+  });
 }

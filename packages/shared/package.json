@@ -53,6 +53,10 @@
       "types": "./src/observability.ts",
       "import": "./src/observability.ts"
     },
+    "./redaction": {
+      "types": "./src/redaction.ts",
+      "import": "./src/redaction.ts"
+    },
     "./runtimeState": {
       "types": "./src/runtimeState.ts",
       "import": "./src/runtimeState.ts"
@@ -60,6 +64,10 @@
     "./secretToken": {
       "types": "./src/secretToken.ts",
       "import": "./src/secretToken.ts"
+    },
+    "./semver": {
+      "types": "./src/semver.ts",
+      "import": "./src/semver.ts"
     },
     "./webClientHeaders": {
       "types": "./src/webClientHeaders.ts",

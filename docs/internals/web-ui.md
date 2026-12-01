@@ -43,25 +43,31 @@ Components use tokens and the `dark:` variant only, never a theme id.
 The inline script in [`index.html`](../../apps/web/index.html) applies the stored theme before the
 first paint. It keeps its own copy of each theme's appearance and chrome color, and
 [`theme.test.ts`](../../apps/web/src/theme.test.ts) fails when that copy and the registry disagree.
-The server's Content-Security-Policy allows inline scripts only by the hash of what `index.html`
-ships, and it hashes only `<script>` tags without attributes, so an inline script there must have
-none.
+The Content-Security-Policy, served by the server and by the desktop app's scheme
+([`webClientHeaders.ts`](../../packages/shared/src/webClientHeaders.ts)), allows an inline script
+only by the hash of what `index.html` ships, so editing the script needs no other change.
 
 The theme preference is a device preference: per browser, not per server. Device preferences are
 entries in [`preferences.ts`](../../packages/client-runtime/src/state/preferences.ts), each its own
 storage key with a schema and a default, so a value that no longer decodes resets only itself.
+Another tab's change reaches them through the platform's storage changes, so open tabs agree.
 Read them through their atoms, never from `localStorage` directly.
 
 ## State
 
 Views read atoms from [`client-runtime`](../../packages/client-runtime/src/state/atoms.ts) with
-`useAtomValue` and call mutations with `useAtomSet(atom, { mode: "promise" })`. A refreshing atom
-keeps its last value, so a reconnect does not flash a loading state. Local, ephemeral UI state
-stays in `useState`.
+`useAtomValue`. A refreshing atom keeps its last value, so a reconnect does not flash a loading
+state. Local, ephemeral UI state stays in `useState`.
+
+Mutations are commands ([`command.ts`](../../packages/client-runtime/src/state/command.ts)),
+started with [`useAtomCommand`](../../apps/web/src/hooks/useAtomCommand.ts) or `useAction`. A
+command settles into a result instead of rejecting, so a handler needs no `catch`: check for
+`Success`, treat an interrupt (an aborted run) as no error, and show anything else. Every failure
+is logged as a warning and every defect as an error, with only sanitized attributes.
 
 ## Feedback
 
-- A button's mutation runs through [`useAction`](../../apps/web/src/hooks/useAction.ts): the
+- A button's command runs through [`useAction`](../../apps/web/src/hooks/useAction.ts): the
   control disables while it runs, a spinner appears only if it is slow, and a failure becomes a
   toast. An error that belongs to a field, as in `InlineForm`, stays inline.
 - A page that reads a live view renders
@@ -73,8 +79,13 @@ stays in `useState`.
   [`useDelayedStatus`](../../apps/web/src/hooks/useDelayedStatus.ts), so it never flashes. Relative
   times read the one shared clock through `useRelativeTime`.
 - A route that throws or a URL that matches nothing renders the router's default error or
-  not-found view inside the app shell ([`router.ts`](../../apps/web/src/router.ts)). A chunk that
-  fails to load after a deploy reloads the page once per build.
+  not-found view inside the app shell ([`router.ts`](../../apps/web/src/router.ts)). The error
+  view shows a report to copy: the build's `APP_VERSION`, the route's path, and the error with its
+  causes, with hosts, queries and hashes removed, since tokens live there.
+- The page loads [`bootstrap.ts`](../../apps/web/src/bootstrap.ts), which imports the app. A
+  failed import or start replaces the page with the same report and a reload button. A chunk that
+  fails to load after a deploy reloads the page once per build instead, and nothing renders
+  once that reload is scheduled.
 
 ## Motion
 
@@ -118,7 +129,8 @@ with `.then(onSuccess, onFailure)` and continue after the `await`.
 
 React effects are for synchronizing with something outside React. Derive in render and act in
 handlers instead of syncing state. Work that must happen before the first render, such as
-exchanging a pairing token, runs in [`main.tsx`](../../apps/web/src/main.tsx), not in an effect.
+exchanging a pairing token, and services that live as long as the page, such as the theme and the
+document title, start in [`appInit.ts`](../../apps/web/src/appInit.ts), not in an effect.
 
 ## In review
 

@@ -7,19 +7,20 @@ everywhere keeps code, logs, docs, and the web on a single search term.
 
 ## Forms
 
-| Where                                                             | Form                                                                                                                              |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Text people read: docs, UI, window title, app name, chat          | Toolspell (dev builds: Toolspell Dev)                                                                                             |
-| Code, types, and trace names                                      | `Toolspell`: `ToolspellRpcs`, `makeToolspellAtoms`                                                                                |
-| Code, lower camel case                                            | `toolspell`: `toolspellDesktop`                                                                                                   |
-| CLI command                                                       | `toolspell`                                                                                                                       |
-| Packages                                                          | `@toolspell/*`; the server package is `toolspell`                                                                                 |
-| Folders                                                           | `~/.toolspell`, `.toolspell/`                                                                                                     |
-| Storage keys, cookies, internal messages, lint rules, service IDs | `toolspell:`, `toolspell_`, `toolspell/`                                                                                          |
-| Environment variables                                             | `TOOLSPELL_`                                                                                                                      |
-| Link scheme                                                       | `toolspell://`                                                                                                                    |
-| App IDs (desktop, stores)                                         | A reversed domain, such as `com.toolspell.desktop`, with `.dev` for dev builds. Fixed at the first signed build or store listing. |
-| Social handles, taken package names                               | The full name plus a suffix (`toolspellhq`) or a namespace (`@toolspell/…`), never `tspell`                                       |
+| Where                                                    | Form                                                                                                                              |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Text people read: docs, UI, window title, app name, chat | Toolspell (dev builds: Toolspell Dev)                                                                                             |
+| Code, types, and trace names                             | `Toolspell`: `ToolspellRpcs`, `makeToolspellAtoms`                                                                                |
+| Code, lower camel case                                   | `toolspell`: `toolspellDesktop`                                                                                                   |
+| CLI command                                              | `toolspell`                                                                                                                       |
+| Packages                                                 | `@toolspell/*`; the server package is `toolspell`                                                                                 |
+| Folders                                                  | `~/.toolspell`, `.toolspell/`                                                                                                     |
+| Storage keys, cookies, internal messages, lint rules     | `toolspell:`, `toolspell_`, `toolspell/`                                                                                          |
+| Service IDs                                              | `toolspell/` in the server, `@toolspell/<package>/` elsewhere                                                                     |
+| Environment variables                                    | `TOOLSPELL_`                                                                                                                      |
+| Link scheme                                              | `toolspell://`                                                                                                                    |
+| App IDs (desktop, stores)                                | A reversed domain, such as `com.toolspell.desktop`, with `.dev` for dev builds. Fixed at the first signed build or store listing. |
+| Social handles, taken package names                      | The full name plus a suffix (`toolspellhq`) or a namespace (`@toolspell/…`), never `tspell`                                       |
 
 ## Agents read one name
 

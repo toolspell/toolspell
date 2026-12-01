@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
@@ -14,11 +15,13 @@ import * as TestClock from "effect/testing/TestClock";
 import { CookieCredential } from "../authorization/credential.ts";
 import type { RpcProtocolClient } from "../rpc/protocol.ts";
 import * as RpcSession from "../rpc/session.ts";
+import * as Connectivity from "./connectivity.ts";
 import {
   ConnectionTransientError,
   ConnectionUnpairedError,
   PrimaryConnectionTarget,
   type ConnectionAttemptError,
+  type NetworkStatus,
   type PreparedConnection,
   type SupervisorConnectionState,
 } from "./model.ts";
@@ -40,6 +43,7 @@ const prepared: PreparedConnection = {
   socketUrl: `ws://toolspell.test/ws?protocol=${PROTOCOL_VERSION}`,
   scopes: ["read"],
   pairable: true,
+  serverVersion: "0.0.0-test",
   target,
 };
 const unavailable = new ConnectionTransientError({ environmentId, reason: "endpoint-unavailable" });
@@ -52,13 +56,15 @@ interface FakeSession {
 
 /**
  * A supervisor whose attempts and sessions the test answers: each `prepare` waits on a deferred
- * the test completes, `random` fixes the jitter, and wakeups come from a queue.
+ * the test completes, `random` fixes the jitter, and wakeups and network reports come from queues.
  */
-const setup = Effect.fn("test.setup")(function* (random: number) {
+const setup = Effect.fn("test.setup")(function* (random: number, httpBaseUrl = target.httpBaseUrl) {
   const attempts =
     yield* Queue.unbounded<Deferred.Deferred<PreparedConnection, ConnectionAttemptError>>();
   const sessions = yield* Queue.unbounded<FakeSession>();
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+  const networkStatus = yield* Ref.make<NetworkStatus>("online");
+  const networkReports = yield* Queue.unbounded<NetworkStatus>();
   const layer = Layer.mergeAll(
     Layer.succeed(
       ConnectionResolver.ConnectionResolver,
@@ -102,8 +108,14 @@ const setup = Effect.fn("test.setup")(function* (random: number) {
       }),
     ),
     ConnectionWakeups.layer({ changes: Stream.fromQueue(wakeups) }),
+    Connectivity.layer({
+      status: Ref.get(networkStatus),
+      changes: Stream.fromQueue(networkReports),
+    }),
   );
-  const supervisor = yield* EnvironmentSupervisor.make({ target }).pipe(
+  const supervisor = yield* EnvironmentSupervisor.make({
+    target: new PrimaryConnectionTarget({ ...target, httpBaseUrl }),
+  }).pipe(
     Effect.provide(layer),
     Effect.provideService(Random.Random, {
       nextDoubleUnsafe: () => random,
@@ -135,7 +147,10 @@ const setup = Effect.fn("test.setup")(function* (random: number) {
     const state = yield* SubscriptionRef.get(supervisor.state);
     return (state.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
   });
-  return { supervisor, attempts, wakeups, awaitState, answer, delay };
+  /** The device reports its network, as a browser's `online` and `offline` events do. */
+  const report = (network: NetworkStatus) =>
+    Ref.set(networkStatus, network).pipe(Effect.andThen(Queue.offer(networkReports, network)));
+  return { supervisor, attempts, wakeups, awaitState, answer, delay, report };
 });
 
 describe("EnvironmentSupervisor", () => {
@@ -241,5 +256,81 @@ describe("EnvironmentSupervisor", () => {
         yield* test.answer({ prepared });
         assert.strictEqual((yield* SubscriptionRef.get(test.supervisor.state)).generation, 2);
       }).pipe(Effect.scoped),
+  );
+  it.effect.each([
+    { signal: "the app coming back into view", delay: 1500 },
+    { signal: "a network report", delay: 24000 },
+  ] as const)("ends a backoff wait on $signal, retrying after $delay next", (row) =>
+    Effect.gen(function* () {
+      const test = yield* setup(0.5);
+      for (const _ of [1, 2, 3]) {
+        yield* test.answer(unavailable);
+        yield* TestClock.adjust(yield* test.delay);
+      }
+      yield* test.answer(unavailable);
+      assert.strictEqual(yield* test.delay, 12000);
+
+      if (row.signal === "a network report") yield* test.report("offline");
+      else yield* Queue.offer(test.wakeups, "application-active");
+      // Only the app coming back starts the ladder over; a network report alone is a hint.
+      yield* test.answer(unavailable);
+      assert.strictEqual(yield* test.delay, row.delay);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("restarts a stalled attempt once the network is back after an offline report", () =>
+    Effect.gen(function* () {
+      const test = yield* setup(0.5);
+      const stalled = yield* Queue.take(test.attempts);
+      yield* test.report("offline");
+      yield* test.report("online");
+      const restarted = yield* Queue.take(test.attempts);
+      assert.notStrictEqual(restarted, stalled);
+      yield* Deferred.succeed(restarted, prepared);
+      yield* test.awaitState((state) => state.phase === "connected");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("forgives one missed probe after the app comes back, and replaces on the second", () =>
+    Effect.gen(function* () {
+      const test = yield* setup(0.5);
+      const session = Option.getOrThrow(yield* test.answer({ prepared }));
+
+      yield* Queue.offer(test.wakeups, "application-active");
+      yield* Queue.take(session.probes);
+      yield* TestClock.adjust("15 seconds");
+      yield* Deferred.succeed(yield* Queue.take(session.probes), undefined);
+      assert.strictEqual((yield* SubscriptionRef.get(test.supervisor.state)).phase, "connected");
+
+      yield* Queue.offer(test.wakeups, "application-active");
+      yield* Queue.take(session.probes);
+      yield* TestClock.adjust("15 seconds");
+      yield* Queue.take(session.probes);
+      yield* TestClock.adjust("15 seconds");
+      yield* test.answer({ prepared });
+      assert.strictEqual((yield* SubscriptionRef.get(test.supervisor.state)).generation, 2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { signal: "network-changed", host: "http://127.0.0.1:3883/", timeout: 3000 },
+    { signal: "network-changed", host: "http://192.168.1.20:3883/", timeout: 3000 },
+    { signal: "network-changed", host: "http://100.101.102.103:3883/", timeout: 15000 },
+    { signal: "network-changed", host: "https://toolspell.example.com/", timeout: 15000 },
+    { signal: "offline", host: "https://toolspell.example.com/", timeout: 3000 },
+  ] as const)("probes a live session at $host on $signal within $timeout ms", (row) =>
+    Effect.gen(function* () {
+      const test = yield* setup(0.5, row.host);
+      const session = Option.getOrThrow(yield* test.answer({ prepared }));
+
+      if (row.signal === "offline") yield* test.report("offline");
+      else yield* Queue.offer(test.wakeups, row.signal);
+      yield* Queue.take(session.probes);
+      yield* TestClock.adjust(row.timeout - 1);
+      assert.strictEqual(yield* Queue.size(test.attempts), 0);
+      yield* TestClock.adjust(1);
+      yield* test.answer({ prepared });
+      assert.strictEqual((yield* SubscriptionRef.get(test.supervisor.state)).generation, 2);
+    }).pipe(Effect.scoped),
   );
 });

@@ -41,6 +41,14 @@
       "types": "./src/platform/source.ts",
       "import": "./src/platform/source.ts"
     },
+    "./platform/storageChanges": {
+      "types": "./src/platform/storageChanges.ts",
+      "import": "./src/platform/storageChanges.ts"
+    },
+    "./state/command": {
+      "types": "./src/state/command.ts",
+      "import": "./src/state/command.ts"
+    },
     "./state/atoms": {
       "types": "./src/state/atoms.ts",
       "import": "./src/state/atoms.ts"
@@ -56,6 +64,18 @@
     "./testing/fakeEnvironment": {
       "types": "./src/testing/fakeEnvironment.ts",
       "import": "./src/testing/fakeEnvironment.ts"
+    },
+    "./connection/connectivity": {
+      "types": "./src/connection/connectivity.ts",
+      "import": "./src/connection/connectivity.ts"
+    },
+    "./observability/clientTracing": {
+      "types": "./src/observability/clientTracing.ts",
+      "import": "./src/observability/clientTracing.ts"
+    },
+    "./state/requestLatency": {
+      "types": "./src/state/requestLatency.ts",
+      "import": "./src/state/requestLatency.ts"
     }
   },
   "scripts": {
@@ -64,6 +84,7 @@
   },
   "dependencies": {
     "@toolspell/contracts": "workspace:*",
+    "@toolspell/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

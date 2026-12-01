@@ -1,37 +1,45 @@
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommand,
+  type AtomCommandOptions,
+  type AtomCommandResult,
+} from "@toolspell/client-runtime/state/command";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 
 import { toastManager } from "~/components/ui/toast";
 import { errorMessage } from "~/client";
 
+import { useAtomCommand } from "./useAtomCommand";
 import { useDelayedStatus } from "./useDelayedStatus";
 
 /**
- * Runs a mutation from a button. `pending` is true while it runs (disable the control), `slow`
+ * Runs a command from a button. `pending` is true while it runs (disable the control), `slow`
  * once it has run long enough to show a spinner, and a failure becomes a toast titled
- * `failureTitle`. Errors that belong next to a field stay inline instead.
+ * `failureTitle`; an aborted run ends quietly. Errors that belong next to a field stay inline
+ * instead.
  */
-export function useAction<Args extends ReadonlyArray<unknown>>(
-  action: (...args: Args) => Promise<unknown>,
-  failureTitle: string,
-) {
+export function useAction<W, A, E>(command: AtomCommand<W, A, E>, failureTitle: string) {
   const [pending, setPending] = useState(false);
   const slow = useDelayedStatus(pending);
+  const start = useAtomCommand(command);
 
-  const run = async (...args: Args) => {
+  const run = async (
+    input: W,
+    call?: Pick<AtomCommandOptions, "signal">,
+  ): Promise<AtomCommandResult<A, E>> => {
     setPending(true);
-    // No try/finally: React Compiler skips functions that use it.
-    const failure = await action(...args).then(
-      () => null,
-      (cause: unknown) => ({ cause }),
-    );
+    const result = await start(input, call);
     setPending(false);
-    if (failure !== null) {
+    if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
         title: failureTitle,
-        description: errorMessage(failure.cause),
+        description: errorMessage(squashAtomCommandFailure(result)),
       });
     }
+    return result;
   };
 
   return { run, pending, slow };

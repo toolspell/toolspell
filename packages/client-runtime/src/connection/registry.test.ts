@@ -13,6 +13,7 @@ import { PrimaryConnectionRegistration } from "./catalog.ts";
 import { PrimaryConnectionTarget } from "./model.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionResolver from "./resolver.ts";
+import * as Connectivity from "./connectivity.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 
 const registration = (id: string, httpBaseUrl = "http://toolspell.test/") =>
@@ -43,6 +44,7 @@ const setup = Effect.fn("test.setup")(function* () {
           RpcSession.RpcSessionFactory,
           RpcSession.RpcSessionFactory.of({ connect: () => Effect.never }),
         ),
+        Connectivity.layer({ status: Effect.succeed("online"), changes: Stream.never }),
         ConnectionWakeups.layer({ changes: Stream.never }),
       ),
     ),

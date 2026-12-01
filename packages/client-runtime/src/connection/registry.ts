@@ -13,6 +13,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as RpcSession from "../rpc/session.ts";
 import type { ConnectionCatalogEntry, PrimaryConnectionRegistration } from "./catalog.ts";
+import type * as Connectivity from "./connectivity.ts";
 import type { SupervisorConnectionState } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
@@ -80,6 +81,7 @@ const make = Effect.gen(function* () {
   const context = yield* Effect.context<
     | ConnectionResolver.ConnectionResolver
     | RpcSession.RpcSessionFactory
+    | Connectivity.Connectivity
     | ConnectionWakeups.ConnectionWakeups
   >();
   const lock = yield* Semaphore.make(1);

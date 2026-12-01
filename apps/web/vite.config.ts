@@ -20,6 +20,7 @@ import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 
 import baseConfig from "../../vite.config.ts";
+import packageJson from "./package.json" with { type: "json" };
 
 // Workspace cache configuration is invalid on a package config. The root's test projects route
 // repo-root runs to package configs, this one included; inheriting them would nest projects.
@@ -83,9 +84,11 @@ const browserTestProject = {
       "effect/ConfigProvider",
       "effect/Context",
       "effect/Deferred",
+      "effect/Duration",
       "effect/Effect",
       "effect/Equal",
       "effect/Exit",
+      "effect/Fiber",
       "effect/Layer",
       "effect/Option",
       "effect/Predicate",
@@ -103,6 +106,7 @@ const browserTestProject = {
       "effect/Semaphore",
       "effect/Stream",
       "effect/SubscriptionRef",
+      "effect/Tracer",
       "effect/encoding/Hex",
       "effect/http",
       "effect/http-api/HttpApi",
@@ -113,6 +117,9 @@ const browserTestProject = {
       "effect/http-api/HttpApiMiddleware",
       "effect/http-api/HttpApiSchema",
       "effect/net/NetAddress",
+      "effect/observability/OtlpExporter",
+      "effect/observability/OtlpSerialization",
+      "effect/observability/OtlpTracer",
       "effect/persistence/KeyValueStore",
       "effect/reactivity/AsyncResult",
       "effect/reactivity/Atom",
@@ -238,6 +245,8 @@ const appConfig = mergeConfig(
       chunkCycleGuardPlugin(),
       devProofPlugin(),
     ],
+    // Adapted from T3 Code (MIT): apps/web/vite.config.ts. The server reports its own manifest's.
+    define: { "import.meta.env.APP_VERSION": JSON.stringify(packageJson.version) },
     resolve: {
       alias: { "~": new URL("./src", import.meta.url).pathname },
     },

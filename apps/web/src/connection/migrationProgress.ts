@@ -19,4 +19,4 @@ export const databaseMigrationProgressAtom = Atom.make(
     const read = Effect.promise(() => bridge.getDatabaseMigrationProgress().catch(() => null));
     return Stream.fromEffectSchedule(read, Schedule.spaced("1 second"));
   },
-);
+).pipe(Atom.withLabel("toolspell:database-migration-progress"));

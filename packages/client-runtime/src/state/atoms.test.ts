@@ -44,6 +44,7 @@ const prepared = (
     socketUrl: `ws://toolspell.test:3883/ws?protocol=${PROTOCOL_VERSION}`,
     scopes,
     pairable,
+    serverVersion: "1.2.3",
     target: new PrimaryConnectionTarget({
       environmentId,
       label: "Test server",

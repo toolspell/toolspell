@@ -10,17 +10,19 @@ Any pull request that changes one of these is not auto-approvable and requires h
 
 - `apps/server/src/auth/**`, or the middleware it implements, declared in
   `packages/contracts/src/auth.ts` (`RpcAuthorization`) and
-  `packages/contracts/src/environmentHttp.ts` (the HTTP routes and their origin check). Pairing,
-  sessions, and per-call scopes are the security boundaries `SECURITY.md` lists.
+  `packages/contracts/src/environmentHttp.ts` (the HTTP routes and their origin check), and
+  `RPC_REQUIRED_SCOPES` in `packages/contracts/src/rpc.ts`. Pairing, sessions, and per-call scopes
+  are the security boundaries `SECURITY.md` lists.
 - The other enforcement points `SECURITY.md` lists under "Where enforcement lives":
   `apps/server/src/{http,ws,server}.ts` (routes, socket admission, cross-origin reads, trace
   redaction, Content Security Policy),
   `packages/shared/src/desktopBootstrapToken.ts` (the desktop app's derived tokens),
   `packages/shared/src/webClientHeaders.ts` (the Content Security Policy both apply),
-  `apps/server/src/cli/{auth,pair,runningServer}.ts` (access changes from the server's
-  machine),
-  `packages/contracts/src/desktopIpc.ts` (the bridge's payload schemas) and, in
-  `apps/desktop/src`, `{preload,main}.ts`, `app/DesktopApp.ts`, `ipc/**`,
+  `packages/shared/src/{observability,redaction}.ts` and
+  `apps/server/src/observability/ServerLogger.ts` (credential redaction in logs and traces),
+  `packages/contracts/src/desktopIpc.ts` (the preload bridge's payload schemas),
+  `apps/server/src/cli/{auth,pair,runningServer}.ts` (access changes from the server's machine)
+  and, in `apps/desktop/src`, `preload.ts`, `app/DesktopApp.ts`, `ipc/**`,
   `backend/{readiness,DesktopLocalEnvironmentAuth}.ts`,
   `electron/{ElectronProtocol,ElectronSession}.ts` and
   `window/{DesktopWindow,RemoteRequestHeaders}.ts` (desktop window isolation, the window loading
@@ -31,6 +33,7 @@ Any pull request that changes one of these is not auto-approvable and requires h
   independently; see "Wire compatibility" in `docs/internals/overview.md`.
 - `packages/contracts/src/events.ts`. Stored events must stay decodable on replay; see
   "Durable intent and side effects" in `docs/internals/overview.md`.
-- Persistence migrations in `apps/server/src/persistence/Migrations.ts`. Until the first release,
-  `0001_initial` changes in place; after it, a shipped migration never changes, and a new one runs
+- Persistence migrations in `apps/server/src/persistence/Migrations.ts` and
+  `apps/server/src/persistence/Migrations/**`. Until the first release,
+  `001_Initial` changes in place; after it, a shipped migration never changes, and a new one runs
   against every existing environment's data.

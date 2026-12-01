@@ -12,6 +12,12 @@
     "source": "The skill's scope: packaging and the Electron shell."
   },
   {
+    "id": "effect-service-structure",
+    "prompt": "We're adding a new server service with its own errors and tests. How should the Effect service, its layer and the package layout be structured?",
+    "expect": "reference-t3code",
+    "source": "The skill's scope: architecture, Effect patterns and package structure, without naming T3 Code."
+  },
+  {
     "id": "pairing-prior-art",
     "prompt": "We want phones to pair with a server by scanning a code. Is there a proven approach we can learn from before building it?",
     "expect": "reference-t3code",

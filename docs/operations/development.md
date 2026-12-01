@@ -52,6 +52,10 @@ Web changes reload in place. Server changes restart the server, which fails jobs
 restarts its server. The desktop app's dev profile and its logs (`logs/desktop.log` for the app,
 `logs/server.log` for its server's output) live in `.toolspell/desktop`.
 
+`dev:desktop` and the desktop tests first install Electron's binary once, under a lock, from a
+checksummed download. If that download fails, for example behind a proxy, fix the network and run
+`vp run --filter @toolspell/desktop ensure:electron` alone.
+
 ## State and ports
 
 [`scripts/dev-runner.ts`](../../scripts/dev-runner.ts) prints one line with everything it chose:
@@ -65,6 +69,11 @@ restarts its server. The desktop app's dev profile and its logs (`logs/desktop.l
   rule: run from a checkout (`node apps/server/src/bin.ts`, or a local build in
   `apps/server/dist`), its default home is the checkout's `.toolspell`; an installed or packaged
   server defaults to `~/.toolspell`. An explicit `--home-dir` or `TOOLSPELL_HOME` always wins.
+- Until the first release, schema and stored formats change in place, without a migration
+  ([Architecture](../internals/overview.md#durable-intent-and-side-effects)), so a dev home from
+  before such a change fails its snapshots, or silently skips old events and effects. Stop its server and move
+  `userdata/state.sqlite`, `-wal` and `-shm` out of the home, then pair again. Leave
+  `server.lock.sqlite` and `secrets` in place.
 - Ports derive from the checkout path, so each worktree keeps the same ports across restarts and
   parallel worktrees do not collide. A busy port shifts the ports that mode binds to the next free
   set, so read the real ones from the line above. `dev:web` binds only Vite and proxies to the
@@ -133,6 +142,7 @@ without one. Pass the server's `--home-dir` if it uses another home.
 | ---------------------- | ------------------------------------------------------------------------- |
 | `vp run check:changed` | Checks and tests for what a change affects (see below). Run before push.  |
 | `vp test run <files>`  | The given test files, each with its package's config, from the root.      |
+| `vp run test:cached`   | Each test file as a `vp` task cached on the files it reads.               |
 | `vp run typecheck`     | `effect-tsgo` per package, cached, then the root config files.            |
 | `vp run knip`          | Unused files, exports, and dependencies.                                  |
 | `vp run check:pinned`  | Exact versions in every `package.json`, the catalog, and overrides.       |
@@ -215,8 +225,7 @@ changed files, knip, gitleaks over the branch's commits (the commit hook scans w
 and typecheck and every test of the affected packages and their dependents, in one `vp test run`
 from the root. A change to shared config runs every test. The agent-docs
 check always runs: `AGENTS.md` and skill files stay under 300 lines, and no markdown contains an em
-dash. Until GitHub CI exists there is no other gate, so it runs whole packages, not only the tests
-beside changed files.
+dash. It runs whole packages, not only the tests beside changed files.
 
 The pre-commit hook formats and lints staged files. The prepare-commit-msg hook adds a Codex
 `Co-authored-by` trailer to new commits made in a Codex session (Codex has no attribution setting;

@@ -100,6 +100,7 @@ const make = Effect.gen(function* () {
           socketUrl: socketUrl(target.wsBaseUrl),
           scopes: session.scopes,
           pairable: acceptsPairingLinks(session),
+          serverVersion: health.version,
           target,
         } satisfies PreparedConnection;
       }
@@ -132,6 +133,7 @@ const make = Effect.gen(function* () {
         socketUrl: socketUrl(target.wsBaseUrl, issued.ticket),
         scopes: session.scopes,
         pairable: acceptsPairingLinks(session),
+        serverVersion: health.version,
         target,
       } satisfies PreparedConnection;
     },

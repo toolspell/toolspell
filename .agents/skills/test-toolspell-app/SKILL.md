@@ -19,6 +19,27 @@ Test with meaningful workspaces and jobs. Read
 [references/sqlite-fixtures.md](references/sqlite-fixtures.md) only when inspecting or seeding
 SQLite. Stop the test server before direct fixture writes.
 
+A dev server that fails with SQL or decode errors after a schema change needs a dev home reset:
+schemas change in place until the first release
+([State and ports](../../../docs/operations/development.md#state-and-ports)).
+
+## Inspect the server
+
+Ask the running dev server instead of clicking through the UI. From the repository root:
+
+```bash
+node apps/server/src/bin.ts status --home-dir .toolspell
+node apps/server/src/bin.ts outbox list --home-dir .toolspell
+node apps/server/src/bin.ts trace summary --home-dir .toolspell --since 10m
+node apps/server/src/bin.ts auth session list --home-dir .toolspell
+```
+
+To count sessions, query `auth_sessions` read-only
+([references/sqlite-fixtures.md](references/sqlite-fixtures.md#inspect)). A CLI command that acts
+through the running server (`auth session revoke`, `outbox retry`) signs in with its own
+short-lived admin session, labeled `toolspell CLI`, and revokes it afterwards. That new revoked
+row is not a client re-pairing.
+
 ## Drive jobs for free
 
 The dev server uses the fake runner: a job reports four progress steps about 400 ms apart, then
@@ -60,7 +81,15 @@ as a person launching it. Check its output for `[dev-electron] Launch mode: back
 foreground, stop it and do not continue. In the background the window is never shown and never
 takes focus, but it renders, and the app signs itself in. Dialogs, context menus, and external links
 are written to the log (`.toolspell/desktop/logs/desktop.log` and the terminal) instead of
-appearing. Never pass `--foreground` without the maintainer's go-ahead.
+appearing.
+
+Headed checks (window bounds, native dialogs, the Dock) need `--foreground` and the maintainer's
+go-ahead, since they share the maintainer's screen. On macOS, with Accessibility permission for the
+host, click native dialog buttons by name with System Events UI scripting, never by coordinates.
+
+To prove the app restarts its server, kill only the child it spawned: the `pid` from the latest
+`Starting the server.` line in `desktop.log`. Expect `The server exited; restarting.`, a new
+`Starting the server.` line on the same port, and the window to stay signed in.
 
 Drive the window with Playwright over the Chrome DevTools Protocol on `cdpPort` from the
 `[dev-runner]` line (the `CDP for agents:` line repeats it). The window loads the app from
@@ -76,8 +105,12 @@ const page = browser
   .contexts()[0]
   .pages()
   .find((candidate) => candidate.url().startsWith("toolspell-dev://app/"));
+const errors = []; // Console errors include CSP violations.
+page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
+page.on("pageerror", (error) => errors.push(error.message));
 await page.getByRole("link", { name: "Settings" }).click();
 await page.screenshot({ path: "/tmp/toolspell-settings.png" });
+console.log(errors);
 await browser.close(); // Disconnects; the app keeps running.
 ```
 

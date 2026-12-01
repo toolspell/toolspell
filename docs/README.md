@@ -4,13 +4,14 @@
 
 - [Run Toolspell](./user/install.md)
 - [Pairing and access](./user/pairing-and-access.md)
+- [Troubleshooting](./user/troubleshooting.md)
 
 ---
 
 ## Working on Toolspell
 
 Start with the [development runbook](./operations/development.md) and [AGENTS.md](../AGENTS.md).
-To see what a server did, read its [trace file](./operations/observability.md).
+To see what a server or the desktop app did, read its [logs and trace file](./operations/observability.md).
 Outside contributions follow [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 Internal notes preserve architectural decisions, constraints, and implementation traps that the

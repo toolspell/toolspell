@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
 import { Button } from "~/components/ui/button";
 import { Toaster } from "~/components/ui/toast";
+import { VersionSkewNotice } from "~/components/VersionSkewNotice";
 import { atoms, pairingErrorAtom } from "~/client";
 import { databaseMigrationProgressAtom } from "~/connection/migrationProgress";
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
@@ -139,6 +140,7 @@ function AppShell() {
           </span>
         )}
       </header>
+      <VersionSkewNotice />
       <main>
         <Outlet />
       </main>

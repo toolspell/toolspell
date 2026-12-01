@@ -85,6 +85,7 @@ describe("access check before the socket", () => {
       if (result._tag !== "Success") return;
       assert.deepStrictEqual(result.success.scopes, ["read", "operate"]);
       assert.isTrue(result.success.pairable);
+      assert.strictEqual(result.success.serverVersion, "1.2.3");
       assert.strictEqual(
         result.success.socketUrl,
         `ws://toolspell.test:3883/ws?protocol=${PROTOCOL_VERSION}`,

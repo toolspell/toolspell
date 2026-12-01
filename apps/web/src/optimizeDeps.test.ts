@@ -23,14 +23,32 @@ const IMPORT =
 const needsPrebundle = (specifier: string) =>
   !/^[.~]|^node:|^@toolspell\//.test(specifier) && specifier !== "vite-plus/test";
 
+const sharedSource = NodePath.join(repoRoot, "packages/shared/src");
+
+// `@toolspell/shared` holds Node-only modules too, so only the subpaths browser code imports count,
+// with the modules they import in turn.
+const sharedModule = (specifier: string, importer: string) => {
+  const subpath = /^@toolspell\/shared\/(.+)$/.exec(specifier)?.[1];
+  if (subpath !== undefined) return NodePath.join(sharedSource, `${subpath}.ts`);
+  return importer.startsWith(sharedSource) && specifier.startsWith(".")
+    ? NodePath.resolve(NodePath.dirname(importer), specifier)
+    : undefined;
+};
+
 const importedPackages = () => {
   const found = new Set<string>();
-  for (const file of browserReachable.flatMap(sourceFiles)) {
+  const files = browserReachable.flatMap(sourceFiles);
+  const seen = new Set(files);
+  for (const file of files) {
     const source = NodeFS.readFileSync(file, "utf8");
     for (const [, typeOnly, from, dynamic, bare] of source.matchAll(IMPORT)) {
       const specifier = from ?? dynamic ?? bare;
-      if (typeOnly === undefined && specifier !== undefined && needsPrebundle(specifier)) {
-        found.add(specifier);
+      if (typeOnly !== undefined || specifier === undefined) continue;
+      if (needsPrebundle(specifier)) found.add(specifier);
+      const shared = sharedModule(specifier, file);
+      if (shared !== undefined && !seen.has(shared)) {
+        seen.add(shared);
+        files.push(shared);
       }
     }
   }

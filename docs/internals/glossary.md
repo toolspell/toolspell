@@ -4,15 +4,16 @@ Shared vocabulary for code, docs, and conversations. It defines terms; it is not
 
 ## Environment
 
-| Term           | Meaning                                                                          |
-| -------------- | -------------------------------------------------------------------------------- |
-| environment    | One running Toolspell server and the machine, files, and state it owns.          |
-| Toolspell home | The base data directory (`~/.toolspell`, or the checkout's `.toolspell` in dev). |
-| userdata       | The home's runtime state directory: the database and the server lock.            |
-| client         | The web or desktop UI. Clients control an environment; they never own its state. |
-| session        | A paired client's credential, carried as an HttpOnly cookie, with scopes.        |
-| pairing grant  | A one-time, short-lived token that opens a session.                              |
-| scope          | `read`, `operate`, or `admin`: what a session may call.                          |
+| Term           | Meaning                                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| environment    | One running Toolspell server and the machine, files, and state it owns.                                                                |
+| Toolspell home | The base data directory (`~/.toolspell`, or the checkout's `.toolspell` in dev).                                                       |
+| userdata       | The home's runtime state directory: the database, the server lock, the signing key, logs, and the running server's runtime file.       |
+| client         | The web or desktop UI. Clients control an environment; they never own its state.                                                       |
+| session        | A paired client's credential with scopes: an HttpOnly cookie in a browser, a bearer token for other clients. The UI calls it a device. |
+| pairing grant  | A one-time, short-lived token that opens a session. A pairing link carries it in its URL fragment.                                     |
+| ticket         | A single-use, minutes-long credential a bearer client mints to open one WebSocket.                                                     |
+| scope          | `read`, `operate`, or `admin`: what a session may call.                                                                                |
 
 ## Domain
 

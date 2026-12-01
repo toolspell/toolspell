@@ -41,7 +41,8 @@ boundary.
    environment descriptor, the session check, and pairing (the pair and token routes).
 2. A session calls an RPC its scopes do not allow, ends another session without `admin`, or a
    device grants more than it holds.
-3. A pairing token works twice, after expiry, or is recoverable from stored data. A session token
+3. A pairing token works twice, after expiry, on a server whose auth policy takes no pairing links
+   (the desktop app's), or is recoverable from stored data. A session token
    or WebSocket ticket is forged, or signs in with a copy of the database but not the home's
    secrets directory. A desktop bootstrap token works outside its time windows, without the
    run's secret, or anywhere but the token route.
@@ -89,7 +90,8 @@ boundary.
 - Cross-origin reads, trace redaction, and client span uploads (`operate` scope):
   [`http.ts`](apps/server/src/http.ts), [`server.ts`](apps/server/src/server.ts)
 - Credentials kept out of logs and the trace file:
-  [`observability.ts`](packages/shared/src/observability.ts) (`redactCredentials`),
+  [`redaction.ts`](packages/shared/src/redaction.ts) (`redactCredentials`),
+  [`observability.ts`](packages/shared/src/observability.ts) (applies it to spans),
   [`ServerLogger.ts`](apps/server/src/observability/ServerLogger.ts)
 - Desktop window isolation: [`DesktopWindow.ts`](apps/desktop/src/window/DesktopWindow.ts)
   (sandbox, navigation and redirects), [`ElectronSession.ts`](apps/desktop/src/electron/ElectronSession.ts)
@@ -103,7 +105,9 @@ boundary.
   proof in development), [`DesktopApp.ts`](apps/desktop/src/app/DesktopApp.ts) (no request to the
   server's origin before it),
   [`DesktopLocalEnvironmentAuth.ts`](apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts) (the
-  bearer token, exchanged only with a ready run)
+  bearer token, exchanged only with a ready run),
+  [`RemoteRequestHeaders.ts`](apps/desktop/src/window/RemoteRequestHeaders.ts) (strips the
+  window's synthetic `Origin` and `Sec-Fetch-*` headers from its requests in production)
 - Content Security Policy on the served app: [`http.ts`](apps/server/src/http.ts), and in the
   desktop app [`ElectronProtocol.ts`](apps/desktop/src/electron/ElectronProtocol.ts), both from
   [`webClientHeaders.ts`](packages/shared/src/webClientHeaders.ts)

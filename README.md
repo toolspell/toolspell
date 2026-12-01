@@ -15,7 +15,7 @@ Toolspell is early and has no release yet; run it from source as [Develop](#deve
   React Compiler.
 - **Desktop** ([`apps/desktop`](apps/desktop)): Electron, running the bundled server.
 - **Shared** ([`packages`](packages)): the typed wire contract and the client runtime every client
-  uses.
+  uses, and runtime helpers shared by server, desktop and web.
 
 ## Develop
 

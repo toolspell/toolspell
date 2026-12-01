@@ -137,57 +137,67 @@ or assumptions about elapsed time.
 
 ## Desktop
 
-The Electron main process stays small. It starts the bundled server with Electron's own Node and
-`--bootstrap-fd 3`, writes one schema-typed message
-([`desktopBootstrap.ts`](../../packages/contracts/src/desktopBootstrap.ts)) on that inherited pipe
-and closes it, and opens a sandboxed window on an origin of its own: `toolspell://app`
-(`toolspell-dev://app` in development), a privileged custom scheme the main process serves
-([`ElectronProtocol.ts`](../../apps/desktop/src/electron/ElectronProtocol.ts)) with the built web
-client from the app's files, or in `dev:desktop` by forwarding to the dev runner's Vite. The origin
-never depends on the server's port, so the page's storage survives a new one. The main process
-sets the page's Content Security Policy as strictly as the server does: an inline script runs only
-by its hash (in development hashed from the HTML Vite serves, which carries a module preamble), and
-`connect-src` names the server's origin. The page keeps browser history: the scheme answers a
-reload on any client route with the app, so deep links survive it. The message is the server's
-only launch configuration and takes precedence over its env and the checkout's `.env`, which may
-name another port, home or web origin; it names Vite as the web origin in `dev:desktop`, and
-otherwise none, so the server's links name its own origin. No launcher value travels through the
-environment except `ELECTRON_RUN_AS_NODE`. A pipe, unlike an env var, is not inherited by every child process or
-visible in process listings, so it can carry the run's bootstrap secret and token. App and server ship
-together, so the message needs no compatibility with older servers. New native capability goes
-behind the typed preload bridge ([`desktop.ts`](../../packages/contracts/src/desktop.ts)): a method
-in [`ipc/methods/`](../../apps/desktop/src/ipc/methods) with payload schemas from
+The Electron main process stays small. Anything the server can do belongs in the RPC contract, so
+remote clients get it too. New native capability goes behind the typed preload bridge
+([`desktop.ts`](../../packages/contracts/src/desktop.ts)): a method in
+[`ipc/methods/`](../../apps/desktop/src/ipc/methods) with payload schemas from
 [`desktopIpc.ts`](../../packages/contracts/src/desktopIpc.ts), registered through
 [`DesktopIpc`](../../apps/desktop/src/ipc/DesktopIpc.ts), which answers only the main window's
 top frame showing the app. The web app reads the bridge only through
 [`localApi.ts`](../../apps/web/src/localApi.ts) and [`env.ts`](../../apps/web/src/env.ts).
-Anything the server can do belongs in the RPC contract instead, so remote clients get it too.
+
+### The window's own origin
+
+The sandboxed window loads `toolspell://app` (`toolspell-dev://app` in development), a privileged
+custom scheme the main process serves
+([`ElectronProtocol.ts`](../../apps/desktop/src/electron/ElectronProtocol.ts)): the built web client
+from the app's files, or in `dev:desktop` the dev runner's Vite. The origin never depends on the
+server's port, so the page's storage survives a new one. The page is not on the server's origin,
+where a cookie would be cross-site, so the window is a bearer client like any other
+([environment auth](./environment-auth.md#who-can-grant-what)). The scheme sets the page's Content
+Security Policy as strictly as the server does: an inline script runs only by its hash (in
+development hashed from the HTML Vite serves, which carries a module preamble), and `connect-src`
+names the server's origin. It answers a reload on any client route with the app, so deep links
+survive it.
+
+In `dev:desktop` the scheme forwards to Vite only after Vite answers a fresh challenge with a
+secret the dev runner gives it and the app
+([`readiness.ts`](../../apps/desktop/src/backend/readiness.ts)). Vite binds `127.0.0.1`, since
+`localhost` binds one address family and leaves the other free for another process.
+
+### Launching the server
+
+The app starts the bundled server with Electron's own Node and `--bootstrap-fd 3`, writes one
+schema-typed message ([`desktopBootstrap.ts`](../../packages/contracts/src/desktopBootstrap.ts)) on
+that inherited pipe and closes it. A pipe, unlike an env var, is not inherited by every child
+process or visible in process listings, so it can carry the run's bootstrap secret and token; no
+launcher value travels through the environment except `ELECTRON_RUN_AS_NODE`. The message is the
+server's only launch configuration and beats its env and the checkout's `.env`, which may name
+another port, home or web origin. It names Vite as the web origin in `dev:desktop`, and otherwise
+none, so the server's links name its own origin. App and server ship together, so the message needs
+no compatibility with older servers.
 
 The app trusts only its own child, never an answer on the port: it picks a port free on every
-interface and releases it before the server binds, and between restarts the port is free again,
-so another process, even another OS user's, can take it. The server writes `ServerReady` (the
-origin it serves) to the ready fd once it listens and holds the token. Until the current run has
-said so, the bridge gives the window no address and a guard cancels the window's requests to the
-server's origin, so a process holding the port between runs never receives the bearer token. The
-main process trades the run's bootstrap credential at `/oauth/token` for that token
-([`DesktopLocalEnvironmentAuth.ts`](../../apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts))
-and keeps it: each exchange ends the app's earlier desktop session, so it exchanges again only for
-a token the window reports refused. The token comes only while a run is ready, so the web app waits
-on it for its server instead of timing out, and meanwhile shows the database upgrade's step, which
-the main process reads from the server's output. In `dev:desktop` the scheme forwards to Vite, which binds
-`127.0.0.1` (`localhost` binds one address family and leaves the other free), and only after Vite
-answers a fresh challenge with a secret the dev runner gives it and the app
-([`readiness.ts`](../../apps/desktop/src/backend/readiness.ts)). Vite's HMR client cannot find Vite
-from the custom scheme's origin, so in `dev:desktop` Vite names its own loopback address to it,
-which the page's policy allows.
+interface and releases it before the server binds, so another process, even another OS user's, can
+take it between runs. The server writes `ServerReady` (the origin it serves) to the ready fd once
+it listens. Until the current run has, the bridge gives the window no address and no token, and a
+guard cancels the window's requests to the server's origin, so a process holding the port never
+receives the bearer token. Waiting for the token is how the web app waits for its server, so a long
+database upgrade never times it out; meanwhile it shows the upgrade's step, which the main process
+reads from the server's output.
+
+The port is chosen once per launch: a server that dies on its own is restarted on the same port.
+The page's `connect-src` and the address the bridge hands out rely on that, and the window keeps
+its session while the client reconnects. A recovery window shows the server's output, so a broken
+build still reports itself
+([`DesktopStartupRecovery.ts`](../../apps/desktop/src/app/DesktopStartupRecovery.ts)).
+
+### Stopping, and one home
 
 The server's stdin is the app's lifeline: closing it is how quit asks the server to stop, and it
 closes by itself when the app dies, even by SIGKILL, so finalizers run and the home lock is
 released. No app is left then to kill a shutdown that hangs, so the server exits with 1 after the
-app's 5 s grace ([`lifeline.ts`](../../apps/server/src/lifeline.ts)). The port is chosen once per
-launch and never changes while the app runs: a server that dies on its own is restarted on the
-same port. The page's `connect-src` and the address the bridge hands out rely on that, and the
-window keeps its session while the client reconnects.
+app's 5 s grace ([`lifeline.ts`](../../apps/server/src/lifeline.ts)).
 
 Before its first server, the app waits a few seconds for the home lock to come free: a quick
 relaunch can outrun the previous app's server, which still holds the lock while it stops. If
