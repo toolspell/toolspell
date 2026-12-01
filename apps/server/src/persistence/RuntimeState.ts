@@ -51,6 +51,7 @@ export const layer = Layer.effectDiscard(
       mode: config.mode,
       host: config.host,
       startedAt: DateTime.formatIso(yield* DateTime.now),
+      serverVersion: config.version,
     };
     const publish = Effect.gen(function* () {
       const json = yield* encodeRunningServer(record).pipe(Effect.orDie);

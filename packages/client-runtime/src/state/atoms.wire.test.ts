@@ -114,15 +114,14 @@ describe("live views over the wire", () => {
       const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
       yield* client.mount(jobs);
       yield* client.mount(client.atoms.connectionAtom);
-      yield* client.view(jobs, jobProgress(40));
+      yield* client.view(jobs, (view) => view.jobs.length > 0);
       const seen = environment.emit({
-        type: "job.progressed",
-        jobId: RUNNING_JOB_ID,
+        type: "job.queued",
+        jobId: JobId.make("job-glossary"),
         workspaceId: DOCS_WORKSPACE_ID,
-        progress: 50,
-        message: "Tokenized 200 of 400 pages",
+        input: "Build the glossary",
       });
-      yield* client.view(jobs, jobProgress(50));
+      yield* client.view(jobs, (view) => view.sequence === seen.sequence);
 
       environment.dropConnections();
       yield* client.connection("reconnecting");
@@ -143,7 +142,43 @@ describe("live views over the wire", () => {
         { method: "jobs.subscribe", afterSequence: seen.sequence },
       ]);
       assert.strictEqual(resumed.jobs.filter((job) => job.id === "job-sitemap").length, 1);
-      assert.strictEqual(resumed.jobs.length, 4);
+      assert.strictEqual(resumed.jobs.length, 5);
+    }),
+  );
+
+  it.effect("a cursor older than the server's kept history starts over from a snapshot", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
+      yield* client.mount(jobs);
+      yield* client.mount(client.atoms.connectionAtom);
+      const seen = yield* client.view(jobs, (view) => view.jobs.length > 0);
+
+      environment.dropConnections();
+      yield* client.connection("reconnecting");
+      environment.emit({
+        type: "job.queued",
+        jobId: JobId.make("job-sitemap"),
+        workspaceId: DOCS_WORKSPACE_ID,
+        input: "Generate the sitemap",
+      });
+      // The newest event, the only one retention keeps, belongs to another workspace.
+      const head = environment.emit({
+        type: "workspace.renamed",
+        workspaceId: BILLING_WORKSPACE_ID,
+        name: "Billing and invoicing",
+      });
+      environment.pruneHistory();
+      yield* TestClock.adjust("1 second");
+      const reset = yield* client.view(jobs, (view) => view.sequence === head.sequence);
+
+      assert.deepStrictEqual(environment.record.subscriptions, [
+        { method: "jobs.subscribe" },
+        { method: "jobs.subscribe", afterSequence: seen.sequence as EventSequence },
+      ]);
+      assert.strictEqual(reset.jobs.filter((job) => job.id === "job-sitemap").length, 1);
+      assert.strictEqual(reset.jobs.length, seen.jobs.length + 1);
     }),
   );
 
@@ -162,14 +197,13 @@ describe("live views over the wire", () => {
       const docsJobs = yield* client.view(jobs, (view) => view.jobs.length > 0);
 
       yield* client.dropAndReconnect;
-      const progressed = environment.emit({
-        type: "job.progressed",
-        jobId: RUNNING_JOB_ID,
+      const queued = environment.emit({
+        type: "job.queued",
+        jobId: JobId.make("job-changelog"),
         workspaceId: DOCS_WORKSPACE_ID,
-        progress: 70,
-        message: null,
+        input: "Write the changelog",
       });
-      yield* client.view(jobs, (view) => view.sequence === progressed.sequence);
+      yield* client.view(jobs, (view) => view.sequence === queued.sequence);
 
       const resumes = environment.record.subscriptions.slice(2);
       assert.deepStrictEqual(
@@ -180,6 +214,55 @@ describe("live views over the wire", () => {
         ],
       );
       assert.strictEqual(environment.record.socketUrls.length, 2);
+    }),
+  );
+
+  it.effect("progress streams beside the view, without moving its cursor", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
+      yield* client.mount(jobs);
+      const first = yield* client.view(jobs, jobProgress(40));
+      environment.reportProgress({
+        jobId: RUNNING_JOB_ID,
+        progress: 50,
+        message: "Tokenized 200 of 400 pages",
+      });
+      const next = yield* client.view(jobs, jobProgress(50));
+      assert.strictEqual(next.sequence, first.sequence);
+      assert.strictEqual(
+        next.jobs.find((job) => job.id === RUNNING_JOB_ID)?.message,
+        "Tokenized 200 of 400 pages",
+      );
+    }),
+  );
+
+  it.effect("a stream the server ended for reading too slowly resumes from its cursor", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
+      yield* client.mount(jobs);
+      const loaded = yield* client.view(jobs, (view) => view.jobs.length > 0);
+
+      environment.overflowSubscriptions();
+      // Committed after the stream ended; only the resume can deliver it.
+      environment.emit({
+        type: "job.queued",
+        jobId: JobId.make("job-sitemap"),
+        workspaceId: DOCS_WORKSPACE_ID,
+        input: "Generate the sitemap",
+      });
+      yield* TestClock.adjust("1 second");
+      yield* client.view(jobs, (view) => view.jobs.some((job) => job.id === "job-sitemap"));
+
+      assert.deepStrictEqual(environment.record.subscriptions, [
+        { method: "jobs.subscribe" },
+        { method: "jobs.subscribe", afterSequence: loaded.sequence as EventSequence },
+      ]);
+      // The socket stayed up; only the stream started over.
+      assert.strictEqual(environment.record.socketUrls.length, 1);
     }),
   );
 

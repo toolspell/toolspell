@@ -1,5 +1,5 @@
 // Each scenario mounts the real app on the workspace page against a fake environment, streams
-// events over its wire, asserts the render budgets, and writes the counts for
+// events and job progress over its wire, asserts the render budgets, and writes the counts for
 // scripts/render-metrics.ts through writeRenderReport.
 import { makeFakeEnvironment } from "@toolspell/client-runtime/testing/fakeEnvironment";
 import { JobId, WorkspaceId, type DomainEvent, type Job } from "@toolspell/contracts";
@@ -26,7 +26,7 @@ const WORKSPACE_ID = WorkspaceId.make("workspace-renders");
 const OTHER_WORKSPACE_ID = WorkspaceId.make("workspace-other");
 const RUNNING_JOB_ID = JobId.make("job-0");
 const JOB_COUNT = 20;
-const PROGRESS_EVENTS = 30;
+const PROGRESS_UPDATES = 30;
 const RENAMES = 10;
 const SETTLED = ["succeeded", "failed", "cancelled", "queued"] as const;
 
@@ -108,19 +108,17 @@ it("stream-job-progress", async () => {
   await expect.element(screen.getByText("Job 0: index the documentation")).toBeVisible();
 
   startCounting();
-  for (let step = 1; step <= PROGRESS_EVENTS; step++) {
-    environment.emit({
-      type: "job.progressed",
+  for (let step = 1; step <= PROGRESS_UPDATES; step++) {
+    environment.reportProgress({
       jobId: RUNNING_JOB_ID,
-      workspaceId: WORKSPACE_ID,
       progress: step * 3,
       message: `Indexed page ${step}`,
     });
     await expect.element(screen.getByText(`Indexed page ${step}`, { exact: true })).toBeVisible();
   }
   const counts = await report("stream-job-progress");
-  // Only the running job's row renders, once per event; the other rows keep their render.
-  expect(counts.components.JobRow).toBe(PROGRESS_EVENTS);
+  // Only the running job's row renders, once per update; the other rows keep their render.
+  expect(counts.components.JobRow).toBe(PROGRESS_UPDATES);
 });
 
 it("rename-another-workspace", async () => {

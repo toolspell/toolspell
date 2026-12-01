@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
@@ -44,6 +45,7 @@ const makeFakeWindow = (events: Queue.Queue<string>, url: () => string) => {
   const windowListeners = new Map<string, Listener>();
   const contentsListeners = new Map<string, Listener>();
   let openHandler: Listener = () => undefined;
+  let localPage = "";
   const record = (event: string) => {
     Queue.offerUnsafe(events, event);
   };
@@ -77,6 +79,7 @@ const makeFakeWindow = (events: Queue.Queue<string>, url: () => string) => {
     show: () => record("show"),
     focus: () => record("focus"),
     loadURL: (target: string) => {
+      if (target.startsWith("data:")) localPage = decodeURIComponent(target);
       record(target.startsWith("data:") ? "load local page" : `load ${target}`);
       return Promise.resolve();
     },
@@ -90,6 +93,8 @@ const makeFakeWindow = (events: Queue.Queue<string>, url: () => string) => {
     emit: (name: string, ...args: Array<unknown>) => contentsListeners.get(name)?.(...args),
     emitWindow: (name: string) => windowListeners.get(name)?.(),
     open: (target: string) => openHandler({ url: target }),
+    /** The text of the local page it loaded last. */
+    localPage: () => localPage,
   };
 };
 
@@ -217,7 +222,7 @@ const openMain = (input: WindowSetup & { readonly url?: string }) =>
     // Its callbacks run with the context that opened it, as the program does with its logger.
     yield* Effect.provide(desktopWindow.ensureMain, context);
     yield* Queue.take(events); // the startup page
-    return { ...fake, events, desktopWindow, settings, created };
+    return { ...fake, events, desktopWindow, settings, created, state };
   });
 
 const drain = (events: Queue.Queue<string>) => Queue.clear(events);
@@ -253,6 +258,20 @@ describe("DesktopWindow", () => {
         assert.isTrue(prevented);
         // Without a ready server, loading the app shows the startup page.
         assert.strictEqual(yield* Queue.take(main.events), "load local page");
+      }),
+    ),
+  );
+
+  it.effect("the startup page shows the server's database upgrade step by step", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({ background: false, url: "data:text/html,starting" });
+        yield* SubscriptionRef.set(main.state.databaseMigrationProgress, { current: 2, total: 7 });
+        assert.strictEqual(yield* Queue.take(main.events), "load local page");
+        assert.include(main.localPage(), "Upgrading the database (2 of 7)");
+        yield* SubscriptionRef.set(main.state.databaseMigrationProgress, null);
+        assert.strictEqual(yield* Queue.take(main.events), "load local page");
+        assert.include(main.localPage(), "Starting Toolspell");
       }),
     ),
   );

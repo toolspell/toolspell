@@ -52,8 +52,15 @@ describe("runtime state", () => {
       yield* Layer.buildWithScope(server, running);
       const found = yield* find;
       assert.deepStrictEqual(
-        [found.pid, found.origin, found.webOrigin, found.mode, found.host],
-        [process.pid, "http://127.0.0.1:25780", "http://localhost:29780", "web", "0.0.0.0"],
+        [found.pid, found.origin, found.webOrigin, found.mode, found.host, found.serverVersion],
+        [
+          process.pid,
+          "http://127.0.0.1:25780",
+          "http://localhost:29780",
+          "web",
+          "0.0.0.0",
+          "0.0.0-test",
+        ],
       );
 
       // A crashed server's record while a new server holds the lock: before the new server

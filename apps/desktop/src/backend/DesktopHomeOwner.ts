@@ -50,6 +50,6 @@ export const homeInUseMessage = (home: string, owner: Option.Option<RunningServe
   Option.match(owner, {
     onNone: () =>
       `Another Toolspell server is using ${home}. Quit it, or the Toolspell app that started it, then open Toolspell again.`,
-    onSome: ({ pid, origin }) =>
-      `Another Toolspell server is using ${home} (PID ${pid}, port ${portOf(origin)}). Quit it, or the Toolspell app that started it, then open Toolspell again.`,
+    onSome: ({ pid, origin, serverVersion }) =>
+      `Another Toolspell server${serverVersion === undefined ? "" : ` (version ${serverVersion})`} is using ${home} (PID ${pid}, port ${portOf(origin)}). Quit it, or the Toolspell app that started it, then open Toolspell again.`,
   });

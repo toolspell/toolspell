@@ -1,25 +1,12 @@
-// Adapted from T3 Code (MIT): apps/server/src/cli/auth.ts and cli/runningServer.ts.
-import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import {
-  AuthSessionId,
-  PROTOCOL_QUERY_PARAM,
-  PROTOCOL_VERSION,
-  ToolspellRpcs,
-  WS_PATH,
-} from "@toolspell/contracts";
+// Adapted from T3 Code (MIT): apps/server/src/cli/auth.ts.
+import { AuthSessionId } from "@toolspell/contracts";
 import { readRunningServer, type RunningServer } from "@toolspell/shared/runtimeState";
 import * as Console from "effect/Console";
-import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
-import { Argument, Command, Flag } from "effect/cli";
-import * as RpcClient from "effect/rpc/RpcClient";
-import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import { Argument, Command } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import type { PairingGrantRecord } from "../auth/PairingGrantStore.ts";
@@ -27,24 +14,8 @@ import type { StoredSession } from "../auth/SessionStore.ts";
 import { ServerConfig } from "../config.ts";
 import * as HomeLock from "../persistence/HomeLock.ts";
 import { layerAuth, layerAuthBesideServer } from "../server.ts";
-import { homeDirFlag, layerCommandConfig } from "./config.ts";
-
-class NoHomeError extends Schema.TaggedError<NoHomeError>()("NoHomeError", {
-  homeDir: Schema.String,
-}) {
-  override get message() {
-    return `No Toolspell server has used ${this.homeDir}. Pass the server's --home-dir.`;
-  }
-}
-
-class RunningServerError extends Schema.TaggedError<RunningServerError>()("RunningServerError", {
-  origin: Schema.String,
-  cause: Schema.Defect(),
-}) {
-  override get message() {
-    return `The Toolspell server at ${this.origin} did not confirm the change. Check with \`toolspell auth session list\` before you retry.`;
-  }
-}
+import { homeDirFlag, iso, jsonFlag, layerCommandConfig } from "./config.ts";
+import { NoHomeError, withServerClient } from "./runningServer.ts";
 
 /**
  * Runs `use` on the home's auth storage: beside its running server, or, with none running, under
@@ -64,80 +35,28 @@ const withHomeAuth = Effect.fn("cli.auth.withHomeAuth")(
     if (Option.isNone(running) && !(yield* fs.exists(config.databasePath))) {
       return yield* new NoHomeError({ homeDir: config.homeDir });
     }
-    const storage = Option.isSome(running)
-      ? layerAuthBesideServer
-      : layerAuth.pipe(Layer.provide(HomeLock.layer));
-    return yield* EnvironmentAuth.EnvironmentAuth.pipe(
-      Effect.flatMap((auth) => use(auth, running)),
-      Effect.provide(storage),
-    );
+    const run = EnvironmentAuth.EnvironmentAuth.pipe(Effect.flatMap((auth) => use(auth, running)));
+    return yield* Option.isSome(running)
+      ? run.pipe(Effect.provide(layerAuthBesideServer))
+      : run.pipe(Effect.provide(layerAuth.pipe(Layer.provide(HomeLock.layer))));
   },
   (effect, homeDir) => effect.pipe(Effect.provide(layerCommandConfig(homeDir))),
 );
 
-// The scope revokes the CLI's own session; the TTL bounds it if that never runs.
-const CLI_SESSION_TTL = Duration.minutes(2);
-const REQUEST_TIMEOUT = Duration.seconds(30);
-
-/**
- * Revokes through the running server, which closes the session's open sockets; a write beside
- * it would not reach them. The CLI signs in for it as a short-lived admin session.
- */
-const revokeThroughServer = Effect.fn("cli.auth.revokeThroughServer")(
-  function* (
-    auth: EnvironmentAuth.EnvironmentAuth["Service"],
-    server: RunningServer,
-    sessionId: AuthSessionId,
-  ) {
-    const { token } = yield* Effect.acquireRelease(
-      auth.issueSession({
-        subject: EnvironmentAuth.AUTH_SUBJECTS.cli,
-        scopes: ["admin"],
-        label: "toolspell CLI",
-        ttl: CLI_SESSION_TTL,
-      }),
-      ({ session }) => auth.revokeSession(session.id).pipe(Effect.ignore),
-    );
-    const url = `${server.origin.replace(/^http/, "ws")}${WS_PATH}?${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION}`;
-    const protocol = yield* Layer.build(
-      RpcClient.layerProtocolSocket().pipe(
-        Layer.provide([
-          NodeSocket.layerWebSocket(url, {
-            headers: { authorization: `Bearer ${Redacted.value(token)}` },
-          }),
-          RpcSerialization.layerJson,
-        ]),
-      ),
-    );
-    const call = yield* RpcClient.make(ToolspellRpcs, { flatten: true }).pipe(
-      Effect.provide(protocol),
-    );
-    const active = yield* call("auth.listSessions", undefined);
-    if (!active.some((session) => session.id === sessionId)) return false;
-    yield* call("auth.revokeSession", { sessionId });
-    return true;
-  },
-  Effect.timeout(REQUEST_TIMEOUT),
-  Effect.scoped,
-  (effect, _auth, server) =>
-    effect.pipe(
-      Effect.catchTags({
-        RpcClientError: (cause) =>
-          Effect.fail(new RunningServerError({ origin: server.origin, cause })),
-        AuthorizationError: (cause) =>
-          Effect.fail(new RunningServerError({ origin: server.origin, cause })),
-        TimeoutError: (cause) =>
-          Effect.fail(new RunningServerError({ origin: server.origin, cause })),
-      }),
-    ),
-);
-
-const jsonFlag = Flag.Boolean("json").pipe(
-  Flag.withDescription("Print JSON instead of text."),
-  Flag.withDefault(false),
-);
-
-const iso = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
+/** Revokes through the running server, which closes the session's open sockets. */
+const revokeThroughServer = (
+  auth: EnvironmentAuth.EnvironmentAuth["Service"],
+  server: RunningServer,
+  sessionId: AuthSessionId,
+) =>
+  withServerClient(auth, server, "toolspell auth session list", (call) =>
+    Effect.gen(function* () {
+      const active = yield* call("auth.listSessions", undefined);
+      if (!active.some((session) => session.id === sessionId)) return false;
+      yield* call("auth.revokeSession", { sessionId });
+      return true;
+    }),
+  );
 
 const formatSessions = (sessions: ReadonlyArray<StoredSession>, json: boolean) => {
   if (json) {

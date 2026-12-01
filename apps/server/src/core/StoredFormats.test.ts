@@ -20,7 +20,6 @@ const events: Record<DomainEvent["type"], string> = {
   "workspace.renamed": `{"type":"workspace.renamed","workspaceId":"w1","name":"Renamed"}`,
   "job.queued": `{"type":"job.queued",${ids},"input":"go"}`,
   "job.started": `{"type":"job.started",${ids}}`,
-  "job.progressed": `{"type":"job.progressed",${ids},"progress":50,"message":null}`,
   "job.succeeded": `{"type":"job.succeeded",${ids},"output":"Echo: go"}`,
   "job.failed": `{"type":"job.failed",${ids},"error":"disk full"}`,
   "job.cancelled": `{"type":"job.cancelled",${ids}}`,

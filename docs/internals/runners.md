@@ -16,9 +16,10 @@ and the decider decides what that means for the job.
 ## The contract
 
 `run({ jobId, input })` returns a stream of `progress` updates followed by exactly one `completed`
-update. The [effect worker](../../apps/server/src/core/EffectWorker.ts) turns each update into an
-internal command, so a report that arrives after a cancel is dropped by the decider instead of
-reviving the job.
+update. The [effect worker](../../apps/server/src/core/EffectWorker.ts) sends progress to the
+[job progress hub](../../apps/server/src/core/JobProgressHub.ts), which streams it to clients
+without storing it, and turns the result into an internal command, so a result that arrives after
+a cancel is dropped by the decider instead of reviving the job.
 
 - **Cancel stops the outside work.** Cancelling interrupts the stream. The runner must release what
   it started: kill the process tree, abort the request. A stream that ignores interruption leaves
@@ -31,6 +32,8 @@ reviving the job.
   Translate the outside system's codes; keep raw output for logs.
 - **Report only what the system does.** Progress is an integer from 0 to 100 (the worker clamps
   loose values). If the outside system reports no progress, send messages, not invented numbers.
+  Report as often as the system does: clients get the latest value at most every 100 ms, and it
+  is not stored, so a client that connects mid-job sees the latest one and a restart loses it.
 - **Jobs do not resume across restarts.** A job left `running` when the server stopped fails on the
   next start, because its runner is gone. A runner that can reattach to outside work (it has an
   external job ID) is a future capability, not something to imitate by rerunning the input.

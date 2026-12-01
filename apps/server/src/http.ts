@@ -1,5 +1,12 @@
 // Browser API CORS adapted from T3 Code (MIT): apps/server/src/http.ts and httpCors.ts.
-import { DESKTOP_APP_ORIGINS, EnvironmentHttpApi, PROTOCOL_VERSION } from "@toolspell/contracts";
+import {
+  CLIENT_TRACES_PATH,
+  DESKTOP_APP_ORIGINS,
+  EnvironmentHttpApi,
+  PROTOCOL_VERSION,
+  WS_PATH,
+} from "@toolspell/contracts";
+import { OtlpTraceData } from "@toolspell/shared/observability";
 import * as ByteSize from "effect/ByteSize";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -8,6 +15,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import {
   HttpEffect,
   HttpMiddleware,
@@ -19,12 +28,24 @@ import {
 } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as AuthHttp from "./auth/http.ts";
 import { ServerConfig } from "./config.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as ClientTraces from "./observability/ClientTraces.ts";
 
 // Every body and socket message this server reads is a small JSON request; nothing uploads.
 export const MAX_REQUEST_BYTES = 64 * 1024;
+// A client's span batch, which its exporter sends about once a few seconds.
+export const CLIENT_TRACES_MAX_BYTES = 1024 * 1024;
+
+const pathOf = (url: string) => {
+  const query = url.indexOf("?");
+  return query === -1 ? url : url.slice(0, query);
+};
+
+const maxBodyBytes = (url: string) =>
+  pathOf(url) === CLIENT_TRACES_PATH ? CLIENT_TRACES_MAX_BYTES : MAX_REQUEST_BYTES;
 
 const bodyTooLarge = HttpServerResponse.jsonUnsafe(
   { message: "Request body is too large." },
@@ -40,11 +61,12 @@ const bodySizeLimit = HttpRouter.middleware(
   (httpEffect) =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
-      if (Number(request.headers["content-length"] ?? 0) > MAX_REQUEST_BYTES) return bodyTooLarge;
-      return yield* httpEffect;
-    }).pipe(
-      Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(MAX_REQUEST_BYTES)),
-    ),
+      const maxBytes = maxBodyBytes(request.url);
+      if (Number(request.headers["content-length"] ?? 0) > maxBytes) return bodyTooLarge;
+      return yield* httpEffect.pipe(
+        Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(maxBytes)),
+      );
+    }),
   { global: true },
 );
 
@@ -215,4 +237,82 @@ export const staticRoutes = Layer.unwrap(
   }),
 );
 
-export const routes = Layer.mergeAll(bodySizeLimit, browserApiCors, apiRoutes, staticRoutes);
+const decodeTraceData = Schema.decodeUnknownEffect(OtlpTraceData);
+
+const jsonResponse = (status: number, message: string) =>
+  HttpServerResponse.jsonUnsafe({ message }, { status });
+
+/** A client's spans, from the OTLP/HTTP JSON exporter of a paired session that may operate. */
+const clientTracesRoute = HttpRouter.add(
+  "POST",
+  CLIENT_TRACES_PATH,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const session = yield* auth.authenticateRequest(request).pipe(
+      Effect.asSome,
+      Effect.catchTags({
+        MissingSessionCredentialError: () => Effect.succeedNone,
+        SessionCredentialInvalidError: () => Effect.succeedNone,
+        SqlError: Effect.die,
+      }),
+    );
+    if (Option.isNone(session)) return jsonResponse(401, "Pair this device first.");
+    if (!session.value.scopes.includes("operate")) {
+      return jsonResponse(403, "This session may not send traces.");
+    }
+    if (!request.headers["content-type"]?.startsWith("application/json")) {
+      return jsonResponse(415, "Send OTLP/HTTP JSON.");
+    }
+    const data = yield* request.json.pipe(Effect.flatMap(decodeTraceData), Effect.result);
+    if (Result.isFailure(data)) {
+      // A chunked body has no declared length to refuse it by up front.
+      const { failure } = data;
+      return failure._tag === "HttpServerError" &&
+        failure.reason._tag === "RequestParseError" &&
+        failure.reason.reason === "BodyTooLarge"
+        ? bodyTooLarge
+        : jsonResponse(400, "Expected an OTLP trace export request.");
+    }
+    const traces = yield* ClientTraces.ClientTraces;
+    return yield* traces.ingest(data.success).pipe(
+      Effect.as(HttpServerResponse.jsonUnsafe({})),
+      Effect.catchTags({
+        ClientTraceExportError: (error) =>
+          Effect.as(
+            Effect.logWarning("Could not forward client spans.", error),
+            jsonResponse(502, "Trace export failed."),
+          ),
+      }),
+    );
+  }).pipe(
+    // A span per export would add more to the trace file than the export brings.
+    Effect.withTracerEnabled(false),
+  ),
+);
+
+// Health checks poll, and a page load fetches a dozen files; their spans would bury the rest.
+const TRACED_PREFIXES = ["/api/", "/.well-known/", "/oauth/"];
+
+/** Health, client spans, and the web client's files go untraced. */
+const isUntracedRequest = (request: HttpServerRequest.HttpServerRequest) => {
+  const path = pathOf(request.url);
+  if (path === "/health" || path === CLIENT_TRACES_PATH) return true;
+  return (
+    request.method === "GET" &&
+    path !== WS_PATH &&
+    !TRACED_PREFIXES.some((prefix) => path.startsWith(prefix))
+  );
+};
+
+export const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)(
+  isUntracedRequest,
+);
+
+export const routes = Layer.mergeAll(
+  bodySizeLimit,
+  browserApiCors,
+  apiRoutes,
+  clientTracesRoute,
+  staticRoutes,
+);

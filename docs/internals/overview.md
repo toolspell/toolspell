@@ -26,19 +26,42 @@ unreachable. A fallback would show the wrong environment's data as if it were th
 ## Durable intent and side effects
 
 State is decided as events, and projections are the source of truth once they apply them. The
-[orchestrator](../../apps/server/src/core/Orchestrator.ts) serializes commands and the
-[decider](../../apps/server/src/core/Decider.ts) decides events without performing I/O. The
-[event sink](../../apps/server/src/core/EventSink.ts) commits events, projections, the accepted
-command receipt, and outbox effects in one database transaction. Subscribers receive events after
-that commit. This keeps command retries idempotent and prevents a projection from getting ahead of
-the event log.
+[orchestrator](../../apps/server/src/core/Orchestrator.ts) decides the commands on one entity (a
+workspace or a job) one at a time, under a lock per entity, so commands on different entities
+never wait on each other. A decision may read another record only for a fact that never reverts,
+such as a workspace existing. The [decider](../../apps/server/src/core/Decider.ts) decides events
+without performing I/O. The [event sink](../../apps/server/src/core/EventSink.ts) commits events,
+projections, the command receipt, and outbox effects in one database transaction, one commit at a
+time, so events publish in sequence order. Subscribers receive events after that commit. This
+keeps a projection from getting ahead of the event log.
+
+A receipt records a rejection too, and the entity the command targeted, so a command id answers
+the same way every time: a retry gets the recorded result or rejection, and an id reused for
+another record is refused.
 
 The [effect worker](../../apps/server/src/core/EffectWorker.ts) performs side effects after intent
 has been recorded, then feeds results back into the orchestrator as commands. A command
 acknowledgement therefore means the intent committed, not that its follow-up work finished. Keep
 external I/O out of command decisions and the database transaction.
-An effect whose handler fails stays pending and retries with a capped backoff, so handlers must be
-idempotent. Only a row this build cannot decode is dropped, so it cannot stall the queue.
+The worker leases an [outbox](../../apps/server/src/core/EffectOutbox.ts) row while its handler
+runs, a few at once, and runs the rows of one entity in the order they were queued, so a cancel
+never overtakes the start it cancels. A failing handler retries with a backoff, so handlers must be
+idempotent. After 5 attempts the row fails and waits until an admin retries it (`outbox.retry`,
+or `toolspell outbox` on the server's machine); a job whose start row fails fails with it, so it
+never stays queued without a reason. When storage cannot record even that, the row keeps retrying.
+A row this build cannot decode fails at once, so it
+cannot stall its entity. Rows a stopped server held run again at the next start.
+
+High-rate output stays out of the event log, which records state changes. Job progress goes from
+the worker to the [job progress hub](../../apps/server/src/core/JobProgressHub.ts), which keeps
+each running job's latest value and sends subscribers coalesced frames
+(`jobs.subscribeProgress`). An event and a transaction per report would grow the log and wake
+every subscriber for a value whose latest is all that matters.
+
+A subscriber's live events wait in a [bounded buffer](../../apps/server/src/core/LiveStreamBudget.ts)
+of 1.000 events or 8 MiB while its client reads slowly. Past it, the stream fails with
+`LiveStreamBufferError` and the client subscribes again from its cursor, so one stalled client
+cannot grow the server's memory.
 
 Effects tied to a lost runner cannot simply replay. When the server starts, jobs left `running`
 fail before new work starts; queued jobs still run. Runner reports that arrive after a cancel are
@@ -58,6 +81,24 @@ rows. Add new event types instead
 of repurposing one. [Stored formats](../../apps/server/src/core/StoredFormats.test.ts) keeps a
 literal row of each.
 
+## Retention and the replay window
+
+Retention bounds every history except failed outbox rows that a retry could still run, which
+stay until an admin retries them. Each hour the server's
+[database storage](../../apps/server/src/persistence/DatabaseStorage.ts) deletes what outlived its
+use: outbox rows a week after they succeeded or failed to start a job that has since finished,
+command receipts after a week (retries come within minutes), and sessions and pairing links a week
+after they ended. Each minute it hands a bounded number of free pages back with
+`PRAGMA incremental_vacuum`, which only a database created with `auto_vacuum = INCREMENTAL`
+supports, so the setup switches a new one.
+
+The event log keeps a replay window of at least a day, since projections are the source of truth
+and events only serve resumes. A pass prunes through the head the previous pass marked, once that
+mark is a day old, and always keeps the newest event, whose sequence is the head cursors compare
+with. It records the pruned-through sequence before it deletes anything, and a resume reads that
+boundary and the events in one transaction: a cursor below both the boundary and the head gets a
+snapshot, which clients apply as a reset like any other, never a replay with a gap.
+
 ## Wire compatibility
 
 Clients and servers update independently, so responses tolerate values a client does not know.
@@ -74,6 +115,18 @@ exclusive SQLite transaction on `userdata/server.lock.sqlite`. The OS releases i
 exits, even by SIGKILL, so a crash never blocks the next start. Never delete that file: a new server
 would lock a fresh one while the old server still holds the deleted one. CLI commands that run
 beside a live server, such as `pair`, use the storage and auth layers only, never the effect worker.
+
+Only the home's owner migrates its database: the server, or a CLI command that holds the home lock
+because no server runs. A command beside a server would otherwise change the schema an older
+server runs on; with migrations pending it takes the lock for them, or refuses while a server
+holds it, and with none pending it only reads the recorded history. Each migration runs in its own
+transaction, so a restart resumes after the last finished one.
+
+The server listens before it opens storage, and answers 503 until its routes attach: while the
+database migrates, with the step it is on. The desktop app reads the same steps from the server's
+log lines ([`databaseMigrationLog.ts`](../../packages/shared/src/databaseMigrationLog.ts)), shows
+them on its startup page, and lets an upgrade outlast its readiness budget. Routes still attach
+only after every service is built, so no request reaches a handler before its service exists.
 
 ## Waiting for asynchronous work
 

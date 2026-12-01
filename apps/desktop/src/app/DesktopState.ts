@@ -1,4 +1,5 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/app/DesktopState.ts.
+import type { DatabaseMigrationProgress } from "@toolspell/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,6 +34,8 @@ export class DesktopState extends Context.Service<
      */
     readonly bootstrapToken: Ref.Ref<Option.Option<Effect.Effect<Redacted.Redacted<string>>>>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
+    /** While a starting server upgrades its database, the step it is in; shown on the startup page. */
+    readonly databaseMigrationProgress: SubscriptionRef.SubscriptionRef<DatabaseMigrationProgress | null>;
   }
 >()("@toolspell/desktop/app/DesktopState") {}
 
@@ -41,6 +44,7 @@ const make = Effect.all({
   origins: Ref.make(Option.none<DesktopOrigins>()),
   bootstrapToken: Ref.make(Option.none<Effect.Effect<Redacted.Redacted<string>>>()),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
+  databaseMigrationProgress: SubscriptionRef.make<DatabaseMigrationProgress | null>(null),
 });
 
 export const layer = Layer.effect(DesktopState, make);

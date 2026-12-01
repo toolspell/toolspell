@@ -62,12 +62,6 @@ const cases: ReadonlyArray<{
     expect: [],
   },
   {
-    name: "a cancelled job ignores late progress",
-    command: { type: "job.reportProgress", jobId, progress: 50, message: null },
-    state: { workspace, job: jobWith("cancelled") },
-    expect: [],
-  },
-  {
     name: "a cancelled job ignores a late result",
     command: { type: "job.complete", jobId, output: "done" },
     state: { workspace, job: jobWith("cancelled") },

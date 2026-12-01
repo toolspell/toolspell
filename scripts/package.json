@@ -8,6 +8,8 @@
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@toolspell/contracts": "workspace:*",
     "@toolspell/shared": "workspace:*",
     "effect": "catalog:"
   },

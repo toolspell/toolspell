@@ -21,20 +21,27 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { isSameOriginRequest } from "./auth/http.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import { ServerConfig } from "./config.ts";
+import { EffectOutbox } from "./core/EffectOutbox.ts";
+import { JobProgressHub } from "./core/JobProgressHub.ts";
 import { Orchestrator } from "./core/Orchestrator.ts";
 import { Subscriptions } from "./core/Subscriptions.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
+import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
+
+const ServerRpcs = ToolspellRpcs.middleware(RpcInstrumentation.RpcInstrumentation);
 
 // Storage failures are defects here: the reporter logs each once with its cause in the request's
 // span, and the contracts' defect schema sends the client a generic error.
 const handlersFor = (session: EnvironmentAuth.AuthenticatedSession) =>
-  ToolspellRpcs.toLayer(
+  ServerRpcs.toLayer(
     Effect.gen(function* () {
       const config = yield* ServerConfig;
       const orchestrator = yield* Orchestrator;
       const subscriptions = yield* Subscriptions;
+      const progress = yield* JobProgressHub;
+      const outbox = yield* EffectOutbox;
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
-      return ToolspellRpcs.of({
+      return ServerRpcs.of({
         "server.getInfo": () =>
           Effect.succeed({
             version: config.version,
@@ -44,9 +51,15 @@ const handlersFor = (session: EnvironmentAuth.AuthenticatedSession) =>
         "commands.dispatch": (command) =>
           orchestrator.dispatch(command).pipe(Effect.catchTags({ SqlError: Effect.die })),
         "workspaces.subscribe": ({ afterSequence }) =>
-          subscriptions.workspaces(afterSequence).pipe(Stream.orDie),
+          subscriptions.workspaces(afterSequence).pipe(Stream.catchTags({ SqlError: Stream.die })),
         "jobs.subscribe": ({ workspaceId, afterSequence }) =>
-          subscriptions.jobs(workspaceId, afterSequence).pipe(Stream.orDie),
+          subscriptions
+            .jobs(workspaceId, afterSequence)
+            .pipe(Stream.catchTags({ SqlError: Stream.die })),
+        "jobs.subscribeProgress": ({ workspaceId }) => progress.subscribe(workspaceId),
+        "outbox.listFailed": () => outbox.listFailed.pipe(Effect.orDie),
+        "outbox.retry": ({ id }) =>
+          outbox.retryFailed(id).pipe(Effect.catchTags({ SqlError: Effect.die })),
         // A device can hand out at most the permissions it has itself.
         "auth.createPairingGrant": ({ scopes }) =>
           auth
@@ -67,7 +80,8 @@ const handlersFor = (session: EnvironmentAuth.AuthenticatedSession) =>
   );
 
 // By default a defect also goes out as a socket-level frame that ends every pending request.
-export const RPC_SERVER_OPTIONS = { disableFatalDefects: true } as const;
+// `RpcInstrumentation` traces each call as its own root span instead of the server's tracing.
+export const RPC_SERVER_OPTIONS = { disableTracing: true, disableFatalDefects: true } as const;
 
 const incompatibleProtocol = HttpServerResponse.jsonUnsafe(
   {
@@ -128,10 +142,14 @@ export const route = HttpRouter.add(
       return HttpServerResponse.jsonUnsafe({ message: "Pair this device first." }, { status: 401 });
     }
     const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
-    yield* RpcServer.make(ToolspellRpcs, RPC_SERVER_OPTIONS).pipe(
+    yield* RpcServer.make(ServerRpcs, RPC_SERVER_OPTIONS).pipe(
       Effect.provideService(RpcServer.Protocol, protocol),
       Effect.provide(
-        Layer.merge(handlersFor(session.value), RpcAuthorization.layer(session.value)),
+        Layer.mergeAll(
+          handlersFor(session.value),
+          RpcAuthorization.layer(session.value),
+          RpcInstrumentation.layer,
+        ),
       ),
       Effect.forkScoped,
     );

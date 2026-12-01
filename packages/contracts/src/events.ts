@@ -7,10 +7,10 @@ import {
   TrimmedNonEmptyString,
   WorkspaceId,
 } from "./baseSchemas.ts";
-import { JobProgress } from "./domain.ts";
 
 // Events are stored and replayed, so a change here must still decode old rows.
 // Add optional fields or new event types; never repurpose an existing one.
+// Events record state changes. Job progress is not one: it streams through `jobs.subscribeProgress`.
 
 const WorkspaceCreatedEvent = Schema.Struct({
   type: Schema.tag("workspace.created"),
@@ -35,14 +35,6 @@ const JobStartedEvent = Schema.Struct({
   type: Schema.tag("job.started"),
   jobId: JobId,
   workspaceId: WorkspaceId,
-});
-
-const JobProgressedEvent = Schema.Struct({
-  type: Schema.tag("job.progressed"),
-  jobId: JobId,
-  workspaceId: WorkspaceId,
-  progress: JobProgress,
-  message: Schema.NullOr(Schema.String),
 });
 
 const JobSucceededEvent = Schema.Struct({
@@ -70,7 +62,6 @@ export const DomainEvent = Schema.Union([
   WorkspaceRenamedEvent,
   JobQueuedEvent,
   JobStartedEvent,
-  JobProgressedEvent,
   JobSucceededEvent,
   JobFailedEvent,
   JobCancelledEvent,

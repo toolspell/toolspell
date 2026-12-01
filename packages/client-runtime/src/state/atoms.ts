@@ -6,10 +6,12 @@ import {
   type EnvironmentId,
   type ClientCommand,
   type EventSequence,
+  type JobsStreamItem,
   type RpcMethod,
   type WorkspaceId,
 } from "@toolspell/contracts";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
@@ -29,7 +31,7 @@ import * as PlatformConnectionSource from "../platform/source.ts";
 import { currentClient, EnvironmentRpcUnavailableError, followSessions } from "../rpc/client.ts";
 import { makeEnvironmentHttpApiClient } from "../rpc/http.ts";
 import type { RpcProtocolClient } from "../rpc/protocol.ts";
-import { resubscribeOnTransportFailure } from "./resubscribe.ts";
+import { resubscribeOnTransientFailure } from "./resubscribe.ts";
 import {
   applyJobsItem,
   applyWorkspacesItem,
@@ -319,7 +321,7 @@ export const makeToolspellAtoms = <ER>(
         const environmentId = yield* primary;
         return registry.runStream(
           environmentId,
-          followSessions((client) => open(client).pipe(resubscribeOnTransportFailure)),
+          followSessions((client) => open(client).pipe(resubscribeOnTransientFailure)),
         );
       }),
     );
@@ -352,13 +354,43 @@ export const makeToolspellAtoms = <ER>(
     (view: WorkspacesView) => view.sequence,
   );
 
+  /**
+   * Job progress is not in the event log; it streams beside the jobs view, opened after the
+   * view's first item so its first frame lands on the snapshot. A server without it leaves the
+   * view without live progress.
+   */
+  const withJobProgress = <E>(
+    client: RpcProtocolClient,
+    workspaceId: WorkspaceId,
+    items: Stream.Stream<JobsStreamItem, E>,
+  ) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const ready = yield* Deferred.make<void>();
+        const progress = Stream.fromEffect(Deferred.await(ready)).pipe(
+          Stream.flatMap(() => client("jobs.subscribeProgress", { workspaceId })),
+          Stream.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Stream.failCause(cause) : Stream.empty,
+          ),
+        );
+        return Stream.merge(
+          items.pipe(Stream.tap(() => Deferred.succeed(ready, undefined))),
+          progress,
+        );
+      }),
+    );
+
   const jobsAtom = Atom.family((workspaceId: WorkspaceId) =>
     liveView(
       emptyJobsView(workspaceId),
       (client, afterSequence) =>
-        client(
-          "jobs.subscribe",
-          afterSequence === undefined ? { workspaceId } : { workspaceId, afterSequence },
+        withJobProgress(
+          client,
+          workspaceId,
+          client(
+            "jobs.subscribe",
+            afterSequence === undefined ? { workspaceId } : { workspaceId, afterSequence },
+          ),
         ),
       applyJobsItem,
       (view: JobsView) => view.sequence,

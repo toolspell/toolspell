@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { AuthorizationError } from "@toolspell/contracts";
+import { AuthorizationError, LiveStreamBufferError } from "@toolspell/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -9,7 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { RpcClientDefect, RpcClientError } from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 
-import { resubscribeOnTransportFailure } from "./resubscribe.ts";
+import { resubscribeOnTransientFailure } from "./resubscribe.ts";
 
 const dropped = new RpcClientError({
   reason: new Socket.SocketCloseError({ code: 1006 }),
@@ -26,16 +26,22 @@ const subscribeAfter = (first: Exit.Exit<never, unknown>) =>
     const fiber = yield* Stream.suspend(() => {
       opens++;
       return opens === 1 ? Stream.fromEffect(first) : Stream.make("item");
-    }).pipe(resubscribeOnTransportFailure, Stream.runCollect, Effect.exit, Effect.forkChild);
+    }).pipe(resubscribeOnTransientFailure, Stream.runCollect, Effect.exit, Effect.forkChild);
     yield* TestClock.adjust("1 second");
     const exit = yield* Fiber.join(fiber);
     return { opens, exit };
   });
 
-describe("resubscribeOnTransportFailure", () => {
-  it.effect("resubscribes after a dropped socket", () =>
+describe("resubscribeOnTransientFailure", () => {
+  it.effect.each([
+    ["a dropped socket", Exit.fail(dropped)],
+    [
+      "a full server buffer",
+      Exit.fail(new LiveStreamBufferError({ message: "The live event buffer is full." })),
+    ],
+  ] as const)("resubscribes after %s", ([, first]) =>
     Effect.gen(function* () {
-      const { opens, exit } = yield* subscribeAfter(Exit.fail(dropped));
+      const { opens, exit } = yield* subscribeAfter(first);
       assert.strictEqual(opens, 2);
       assert.deepStrictEqual(exit, Exit.succeed(["item"]));
     }),

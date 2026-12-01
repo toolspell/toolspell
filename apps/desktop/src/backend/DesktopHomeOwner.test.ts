@@ -110,6 +110,10 @@ describe("DesktopHomeOwner.homeInUseMessage", () => {
       "(PID 4242, port 80)",
     );
     assert.include(
+      DesktopHomeOwner.homeInUseMessage("/data", Option.some({ ...owner, serverVersion: "1.2.3" })),
+      "Another Toolspell server (version 1.2.3) is using /data (PID 4242, port 3884)",
+    );
+    assert.include(
       DesktopHomeOwner.homeInUseMessage("/data", Option.none()),
       "Another Toolspell server is using /data.",
     );

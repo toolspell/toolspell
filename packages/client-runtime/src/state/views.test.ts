@@ -39,6 +39,38 @@ describe("applyJobsItem", () => {
     );
     assert.strictEqual(twice.jobs[1], once.jobs[1]);
   });
+
+  it("applies progress to unsettled jobs and keeps the cursor", () => {
+    const view = applyJobsItem(emptyJobsView(workspaceId), {
+      type: "events",
+      events: [
+        at(1, { type: "job.queued", jobId, workspaceId, input: "go" }),
+        at(2, { type: "job.queued", jobId: JobId.make("done"), workspaceId, input: "go" }),
+        at(3, { type: "job.cancelled", jobId: JobId.make("done"), workspaceId }),
+      ],
+    });
+    const progressed = applyJobsItem(view, {
+      type: "progress",
+      updates: [
+        { jobId, progress: 30, message: "Step 1" },
+        { jobId: JobId.make("done"), progress: 90, message: null },
+      ],
+    });
+    assert.strictEqual(progressed.sequence, view.sequence);
+    assert.deepStrictEqual(
+      progressed.jobs.map((job) => [job.progress, job.message]),
+      [
+        [30, "Step 1"],
+        [0, null],
+      ],
+    );
+    assert.strictEqual(progressed.jobs[1], view.jobs[1]);
+    const again = applyJobsItem(progressed, {
+      type: "progress",
+      updates: [{ jobId, progress: 30, message: "Step 1" }],
+    });
+    assert.strictEqual(again, progressed);
+  });
 });
 
 describe("applyWorkspacesItem", () => {

@@ -224,6 +224,8 @@ const session = Effect.gen(function* () {
       onFatal: (error) => onBackendFatal(error).pipe(Effect.provide(context)),
       onStartupFailure: (failure) =>
         SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Failing", ...failure }),
+      onMigrationProgress: (progress) =>
+        SubscriptionRef.set(state.databaseMigrationProgress, progress),
     });
   }).pipe(Effect.withSpan("DesktopApp.start"));
 

@@ -8,7 +8,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-/** The record a running server keeps in its state directory, so `pair` and launchers find it. */
+/**
+ * The record a running server keeps in its state directory, so `pair` and launchers find it.
+ * Pre-alpha, it changes in place: an older record does not decode, so `pair` and `status` report
+ * no running server until that server restarts.
+ */
 export const RunningServer = Schema.Struct({
   version: Schema.Literal(1),
   pid: Schema.Int,
@@ -21,6 +25,7 @@ export const RunningServer = Schema.Struct({
   /** The interface the server binds. */
   host: Schema.String,
   startedAt: Schema.String,
+  serverVersion: Schema.optional(Schema.String),
 });
 export type RunningServer = typeof RunningServer.Type;
 

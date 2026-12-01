@@ -191,6 +191,17 @@ Two more checks drive that Chromium and are not part of `check:changed` or `read
   `git worktree add ../main-check main` works), then
   `node scripts/render-metrics.ts compare <main.json> <branch.json>` for a markdown table.
 
+**Server metrics.** `vp run report:server run` starts servers on temp homes, drives them over
+the WebSocket RPC like a client with the fake runner, and records CPU, wakeups, RSS, heap,
+event-loop delay and job latency: at rest, per idle workspace, per attached client and on
+reconnect, for jobs back to back, and for many workspaces running jobs at once. `--soak <minutes>`
+measures heap and RSS slopes under churn, to spot leaks. It runs alone; to add it to scenarios,
+name them, as in `run --soak 30 --only quiet,working`. `--quick` shortens every window. Timings
+drift with machine load, so compare refs with `ab <main checkout> .` on one machine: it
+alternates the checkouts round by round and gates on noise floors. Calibrate the floors per machine
+with `ab . .`, then `noise <out dir> --out floors.json`, and pass `--floors floors.json`. `--help`
+says which scenario answers what.
+
 `check:changed` compares against the merge base with `main`, or a ref you pass, and counts
 uncommitted and untracked files. On `main` the merge base is `HEAD`, so it checks only uncommitted
 files and says so; pass a ref such as `HEAD~1` to check commits. It runs format and lint on the

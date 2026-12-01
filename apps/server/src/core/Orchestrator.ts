@@ -1,20 +1,21 @@
 import { CommandRejectedError, CommandId, type DispatchResult } from "@toolspell/contracts";
+import * as KeyedLock from "@toolspell/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Semaphore from "effect/Semaphore";
 import type * as SqlError from "effect/sql/SqlError";
 
-import { decide, type Command } from "./Decider.ts";
-import { EventSink } from "./EventSink.ts";
+import { commandEntity, decide, type Command } from "./Decider.ts";
+import { EventSink, type CommandReceipt, type ReceiptInput } from "./EventSink.ts";
 import { ProjectionStore } from "./ProjectionStore.ts";
 
 export interface OrchestratorShape {
   /**
    * Decides and commits one command. Success means the intent is durable, not that
-   * its side effects ran; those follow through the effect worker.
+   * its side effects ran; those follow through the effect worker. A command id answers
+   * the same way every time: a retry returns the recorded result, a rejection included.
    */
   readonly dispatch: (
     command: Command,
@@ -30,8 +31,10 @@ const INTERNAL_COMMAND_ID = CommandId.make("internal");
 const make = Effect.gen(function* () {
   const sink = yield* EventSink;
   const projections = yield* ProjectionStore;
-  // Commands are decided one at a time, so each decision sees the result of the previous one.
-  const serialized = yield* Semaphore.make(1);
+  // Commands on one entity are decided one at a time, so each decision sees the result of the
+  // previous one. A decision reads other records only for facts that never revert, such as a
+  // workspace existing.
+  const entities = yield* KeyedLock.make<string>();
 
   const loadState = (command: Command) =>
     Effect.all({
@@ -45,25 +48,69 @@ const make = Effect.gen(function* () {
           : Effect.undefined,
     });
 
-  const dispatch = Effect.fn("Orchestrator.dispatch")(
-    function* (command: Command) {
-      const commandId = "commandId" in command ? Option.some(command.commandId) : Option.none();
-      if (Option.isSome(commandId)) {
-        const receipt = yield* sink.receiptSequence(commandId.value);
-        if (Option.isSome(receipt)) return { sequence: receipt.value };
-      }
-      const decision = decide(command, yield* loadState(command));
-      if (Result.isFailure(decision)) {
-        return yield* new CommandRejectedError({
-          commandId: Option.getOrElse(commandId, () => INTERNAL_COMMAND_ID),
-          message: decision.failure,
+  const replay = (input: ReceiptInput, receipt: CommandReceipt) => {
+    // A receipt proves the result only for the record it was recorded against.
+    if (receipt.entity !== input.entity) {
+      return Effect.fail(
+        new CommandRejectedError({
+          commandId: input.commandId,
+          message: "This command id was already used for another record.",
+        }),
+      );
+    }
+    if (receipt.status === "rejected") {
+      return Effect.fail(
+        new CommandRejectedError({ commandId: input.commandId, message: receipt.error }),
+      );
+    }
+    return Effect.succeed({ sequence: receipt.sequence });
+  };
+
+  const replayRecorded = (input: ReceiptInput) =>
+    sink.receipt(input.commandId).pipe(
+      Effect.map(Option.getOrThrow),
+      Effect.flatMap((receipt) => replay(input, receipt)),
+    );
+
+  const decideAndCommit = Effect.fnUntraced(function* (command: Command, entity: string) {
+    const receiptInput: Option.Option<ReceiptInput> =
+      "commandId" in command
+        ? Option.some({ commandId: command.commandId, entity, commandType: command.type })
+        : Option.none();
+    if (Option.isSome(receiptInput)) {
+      const recorded = yield* sink.receipt(receiptInput.value.commandId);
+      if (Option.isSome(recorded)) return yield* replay(receiptInput.value, recorded.value);
+    }
+    const decision = decide(command, yield* loadState(command));
+    if (Result.isFailure(decision)) {
+      if (Option.isSome(receiptInput)) {
+        const recorded = yield* sink.recordRejection({
+          ...receiptInput.value,
+          error: decision.failure,
         });
+        if (!recorded) return yield* replayRecorded(receiptInput.value);
       }
-      const sequence = yield* sink.commit({ commandId, ...decision.success });
-      return { sequence };
-    },
-    (effect) => serialized.withPermits(1)(effect),
-  );
+      return yield* new CommandRejectedError({
+        commandId: Option.match(receiptInput, {
+          onNone: () => INTERNAL_COMMAND_ID,
+          onSome: ({ commandId }) => commandId,
+        }),
+        message: decision.failure,
+      });
+    }
+    return yield* sink.commit({ receipt: receiptInput, ...decision.success }).pipe(
+      Effect.map((sequence): DispatchResult => ({ sequence })),
+      Effect.catchTags({
+        ReceiptTakenError: () => replayRecorded(Option.getOrThrow(receiptInput)),
+      }),
+    );
+  });
+
+  const dispatch = Effect.fn("Orchestrator.dispatch")(function* (command: Command) {
+    const entity = commandEntity(command);
+    yield* Effect.annotateCurrentSpan({ "command.type": command.type, "command.entity": entity });
+    return yield* entities.withLock(entity, decideAndCommit(command, entity));
+  });
 
   return Orchestrator.of({ dispatch });
 });
