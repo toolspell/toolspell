@@ -26,6 +26,11 @@ describe("inlineScriptSources", () => {
       html: `<script type="module" src="/@vite/client"></script><script></script><SCRIPT>\n  boot();\n</SCRIPT>`,
       hashes: [BOOT],
     },
+    {
+      name: "scripts whose end tags carry whitespace, attributes or a slash, as browsers allow",
+      html: "<script>\n  boot();\n</script\t\n bar><script>\n  boot();\n</script/>",
+      hashes: [BOOT, BOOT],
+    },
   ])("hashes $name", ({ html, hashes }) =>
     Effect.gen(function* () {
       assert.deepStrictEqual(yield* inlineScriptSources(html), hashes);

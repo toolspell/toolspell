@@ -34,12 +34,16 @@ const fakeServer = (routes: Record<string, Response>) => {
 };
 
 const environmentId = EnvironmentId.make("environment-test");
-const prepared = (scopes: PreparedConnection["scopes"]): Option.Option<PreparedConnection> =>
+const prepared = (
+  scopes: PreparedConnection["scopes"],
+  pairable = true,
+): Option.Option<PreparedConnection> =>
   Option.some({
     environmentId,
     httpBaseUrl: ORIGIN,
     socketUrl: `ws://toolspell.test:3883/ws?protocol=${PROTOCOL_VERSION}`,
     scopes,
+    pairable,
     target: new PrimaryConnectionTarget({
       environmentId,
       label: "Test server",
@@ -59,7 +63,7 @@ describe("presentConnection", () => {
   it("keeps the app on screen through a reconnect, and the same answer keeps its identity", () => {
     const connected = presentConnection(connecting, state("connected"), prepared(["read"]));
     assert.deepStrictEqual(connected, {
-      access: { status: "paired", scopes: ["read"] },
+      access: { status: "paired", scopes: ["read"], pairable: true },
       connection: "connected",
     });
     const lost = presentConnection(connected, state("backoff", unavailable), Option.none());
@@ -67,6 +71,12 @@ describe("presentConnection", () => {
     assert.strictEqual(lost.connection, "reconnecting");
     const back = presentConnection(lost, state("connected"), prepared(["read"]));
     assert.strictEqual(back.access, connected.access);
+    const unpairable = presentConnection(back, state("connected"), prepared(["read"], false));
+    assert.deepStrictEqual(unpairable.access, {
+      status: "paired",
+      scopes: ["read"],
+      pairable: false,
+    });
   });
 
   it.each([

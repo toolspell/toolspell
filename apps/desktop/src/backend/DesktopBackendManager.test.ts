@@ -302,31 +302,43 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
-  it.effect("derives the token it signs in with from the launch's secret, for the time now", () =>
-    withManager((recorded, manager) =>
-      Effect.gen(function* () {
-        const server = yield* Queue.take(recorded.spawned);
-        const { bootstrapSecret = "", bootstrapToken } = yield* decodeBootstrap(
-          server.bootstrap.trim(),
-        );
-        const accepts = (token: string) =>
-          Effect.flatMap(Clock.currentTimeMillis, (now) =>
-            isValidDesktopBootstrapToken(bootstrapSecret, token, now),
-          ).pipe(Effect.provide(NodeCrypto.layer));
-        assert.strictEqual(Redacted.value(yield* manager.currentBootstrapToken), bootstrapToken);
-        assert.isTrue(yield* accepts(bootstrapToken));
+  it.effect(
+    "derives the token it signs in with from the ready run's secret, for the time now",
+    () =>
+      withManager((recorded, manager) =>
+        Effect.gen(function* () {
+          const server = yield* Queue.take(recorded.spawned);
+          const { bootstrapSecret = "", bootstrapToken } = yield* decodeBootstrap(
+            server.bootstrap.trim(),
+          );
+          const accepts = (token: string) =>
+            Effect.flatMap(Clock.currentTimeMillis, (now) =>
+              isValidDesktopBootstrapToken(bootstrapSecret, token, now),
+            ).pipe(Effect.provide(NodeCrypto.layer));
+          const current = manager.currentBootstrapToken.pipe(
+            Effect.map(Option.map(Redacted.value)),
+          );
+          assert.isTrue(Option.isNone(yield* current));
+          yield* server.signal(`{"origin":"${ORIGIN}"}\n`);
+          yield* Queue.take(recorded.ready);
+          assert.deepStrictEqual(yield* current, Option.some(bootstrapToken));
+          assert.isTrue(yield* accepts(bootstrapToken));
 
-        // A window later the launch token still works, and the current one is new.
-        yield* TestClock.adjust(Duration.millis(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS));
-        const later = Redacted.value(yield* manager.currentBootstrapToken);
-        assert.notStrictEqual(later, bootstrapToken);
-        assert.isTrue(yield* accepts(later));
-        // Two windows later only the current one does.
-        yield* TestClock.adjust(Duration.millis(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS));
-        assert.isFalse(yield* accepts(bootstrapToken));
-        assert.isTrue(yield* accepts(Redacted.value(yield* manager.currentBootstrapToken)));
-      }),
-    ),
+          // A window later the run's first token still works, and the current one is new.
+          yield* TestClock.adjust(Duration.millis(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS));
+          const later = Option.getOrThrow(yield* current);
+          assert.notStrictEqual(later, bootstrapToken);
+          assert.isTrue(yield* accepts(later));
+          // Two windows later only the current one does.
+          yield* TestClock.adjust(Duration.millis(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS));
+          assert.isFalse(yield* accepts(bootstrapToken));
+          assert.isTrue(yield* accepts(Option.getOrThrow(yield* current)));
+
+          yield* server.exit(1);
+          yield* Queue.take(recorded.exits);
+          assert.isTrue(Option.isNone(yield* current));
+        }),
+      ),
   );
 
   it.effect.each([
@@ -453,24 +465,26 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
-  it.effect("restarts a run that was ready, and clears its token first", () =>
-    withManager((recorded) =>
-      Effect.gen(function* () {
-        const first = yield* Queue.take(recorded.spawned);
-        yield* first.signal(`{"origin":"${ORIGIN}"}\n`);
-        yield* Queue.take(recorded.ready);
-        yield* first.exit(1);
-        yield* Queue.take(recorded.exits);
-        yield* TestClock.adjust(Duration.millis(500));
-        const second = yield* Queue.take(recorded.spawned);
-        // The launch's secret stays, so the tokens the app derived from it keep working.
-        assert.strictEqual(
-          (yield* decodeBootstrap(second.bootstrap.trim())).bootstrapSecret,
-          (yield* decodeBootstrap(first.bootstrap.trim())).bootstrapSecret,
-        );
-        assert.strictEqual(yield* Queue.size(recorded.exits), 0);
-      }),
-    ),
+  it.effect(
+    "restarts a run that was ready, clears its token first, and gives the next a new secret",
+    () =>
+      withManager((recorded) =>
+        Effect.gen(function* () {
+          const first = yield* Queue.take(recorded.spawned);
+          yield* first.signal(`{"origin":"${ORIGIN}"}\n`);
+          yield* Queue.take(recorded.ready);
+          yield* first.exit(1);
+          yield* Queue.take(recorded.exits);
+          yield* TestClock.adjust(Duration.millis(500));
+          const second = yield* Queue.take(recorded.spawned);
+          // A token sent to the port after the first run let it go opens no later run.
+          assert.notStrictEqual(
+            (yield* decodeBootstrap(second.bootstrap.trim())).bootstrapSecret,
+            (yield* decodeBootstrap(first.bootstrap.trim())).bootstrapSecret,
+          );
+          assert.strictEqual(yield* Queue.size(recorded.exits), 0);
+        }),
+      ),
   );
 
   it.effect("handles an exit while the app is still busy with the run's readiness", () =>

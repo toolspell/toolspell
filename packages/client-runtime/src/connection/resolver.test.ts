@@ -84,6 +84,7 @@ describe("access check before the socket", () => {
       assert.isTrue(result._tag === "Success");
       if (result._tag !== "Success") return;
       assert.deepStrictEqual(result.success.scopes, ["read", "operate"]);
+      assert.isTrue(result.success.pairable);
       assert.strictEqual(
         result.success.socketUrl,
         `ws://toolspell.test:3883/ws?protocol=${PROTOCOL_VERSION}`,
@@ -137,6 +138,12 @@ describe("access check before the socket", () => {
     }),
   );
 
+  const DESKTOP_AUTH = {
+    policy: "desktop-managed-local",
+    bootstrapMethods: ["desktop-bootstrap"],
+    sessionMethods: ["bearer-access-token"],
+  };
+
   it.effect("tells a browser when the server takes no pairing links", () =>
     Effect.gen(function* () {
       const { result } = yield* prepare({
@@ -144,16 +151,26 @@ describe("access check before the socket", () => {
         "/api/auth/session": Response.json({
           authenticated: false,
           scopes: [],
-          auth: {
-            policy: "desktop-managed-local",
-            bootstrapMethods: ["desktop-bootstrap"],
-            sessionMethods: ["bearer-access-token"],
-          },
+          auth: DESKTOP_AUTH,
         }),
       });
       assert.isTrue(result._tag === "Failure" && result.failure._tag === "ConnectionUnpairedError");
       if (result._tag !== "Failure" || result.failure._tag !== "ConnectionUnpairedError") return;
       assert.isFalse(result.failure.pairable);
+    }),
+  );
+
+  it.effect("tells a paired client when the server takes no pairing links", () =>
+    Effect.gen(function* () {
+      const { result } = yield* prepare({
+        "/health": health(PROTOCOL_VERSION),
+        "/api/auth/session": Response.json({
+          authenticated: true,
+          scopes: ["read", "operate", "admin"],
+          auth: DESKTOP_AUTH,
+        }),
+      });
+      assert.isTrue(result._tag === "Success" && !result.success.pairable);
     }),
   );
 

@@ -16,8 +16,7 @@ const isLocalBackend = (value: unknown): value is DesktopLocalBackend =>
   "httpBaseUrl" in value &&
   typeof value.httpBaseUrl === "string" &&
   "wsBaseUrl" in value &&
-  typeof value.wsBaseUrl === "string" &&
-  (!("webBaseUrl" in value) || typeof value.webBaseUrl === "string");
+  typeof value.wsBaseUrl === "string";
 
 // The sandboxed preload exposes only this bridge. Anything the server can do belongs
 // in the RPC contract instead, so remote clients get it too.

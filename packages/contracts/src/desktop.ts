@@ -31,8 +31,6 @@ export type DesktopThemeSource = "system" | "light" | "dark";
 export interface DesktopLocalBackend {
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
-  /** Where a browser opens the app, when not the server itself: dev:desktop's Vite. */
-  readonly webBaseUrl?: string;
 }
 
 export const DESKTOP_BRIDGE_KEY = "toolspellDesktop";

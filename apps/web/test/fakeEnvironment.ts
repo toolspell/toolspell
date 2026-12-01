@@ -31,12 +31,9 @@ export const connectTo = (environment: FakeEnvironment, desktop?: DesktopBridge)
 /**
  * The desktop app's bridge over `environment`, installed as `window.toolspellDesktop` until
  * disposed: `using desktop = installDesktopBridge(environment)`. Its server is not ready, and
- * hands out no address or token, until `ready()`. `webBaseUrl` is where browsers open the app.
+ * hands out no address or token, until `ready()`.
  */
-export const installDesktopBridge = (
-  environment: FakeEnvironment,
-  options: { readonly webBaseUrl?: string } = {},
-) => {
+export const installDesktopBridge = (environment: FakeEnvironment) => {
   let migration: DatabaseMigrationProgress | null = null;
   let backendReady = false;
   let start = () => {};
@@ -54,7 +51,6 @@ export const installDesktopBridge = (
         ? {
             httpBaseUrl: environment.target.httpBaseUrl,
             wsBaseUrl: environment.target.wsBaseUrl,
-            ...options,
           }
         : null,
     getBearerToken: async (refused) => {
@@ -75,10 +71,6 @@ export const installDesktopBridge = (
       migration = null;
       backendReady = true;
       start();
-    },
-    /** The server exited and is starting again; the open connection has not noticed yet. */
-    restarting: () => {
-      backendReady = false;
     },
     [Symbol.dispose]: () => {
       Reflect.deleteProperty(window, "toolspellDesktop");

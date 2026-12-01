@@ -44,7 +44,7 @@ boundary.
 3. A pairing token works twice, after expiry, or is recoverable from stored data. A session token
    or WebSocket ticket is forged, or signs in with a copy of the database but not the home's
    secrets directory. A desktop bootstrap token works outside its time windows, without the
-   launch's secret, or anywhere but the token route.
+   run's secret, or anywhere but the token route.
 4. A session keeps working after revocation or expiry, including an already open socket.
 5. A credential leaks into logs, URLs sent to the server, process listings, or child environments.
 6. Rendered content runs script in the app's origin or reaches the desktop preload bridge.
@@ -60,8 +60,8 @@ boundary.
 - The server binds to loopback by default. Exposing it with `--host` is the user's choice; use a
   trusted network such as a tailnet.
 - A session lasts 30 days and does not renew itself. Revocation ends a lost device's access sooner.
-- The desktop app's bootstrap token works repeatedly while its app runs: it is derived from a secret
-  the app keeps in memory for one launch, and works for at most a day and a half.
+- The desktop app's bootstrap token works repeatedly while its server runs: it is derived from a
+  secret the app keeps in memory for one server run, and works for at most a day and a half.
 - A WebSocket ticket travels in the socket URL. It opens one socket of its session, once, within
   five minutes, and request traces redact it.
 - Any origin may read the HTTP API without credentials, so bearer clients on other origins work.

@@ -229,11 +229,6 @@ const session = Effect.gen(function* () {
     const readyBackend: DesktopLocalBackend = {
       httpBaseUrl: `${backendOrigin}/`,
       wsBaseUrl: `${socketOrigin}/`,
-      // In development the server serves no client; browsers open Vite.
-      ...Option.match(environment.devWebOrigin, {
-        onNone: () => ({}),
-        onSome: (origin) => ({ webBaseUrl: `${origin}/` }),
-      }),
     };
     yield* registerProtocol(backendOrigin);
     // Between runs another process may hold the port; the window's reconnects must not hand it

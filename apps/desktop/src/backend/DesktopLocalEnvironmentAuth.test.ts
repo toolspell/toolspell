@@ -30,12 +30,18 @@ const issued = (count: number) =>
 
 /**
  * The service on a server double that answers the nth exchange with `answer(n)`. `exchanges`
- * gets each one's URL and the bootstrap token it presented, derived from the clock.
+ * gets each one's URL and the bootstrap token it presented, derived from the ready run and the
+ * clock. `onDerive` runs as the service derives a token, before it reads the run's secret.
  */
-const makeAuth = (answer: (count: number) => Response = issued) =>
+const makeAuth = (
+  answer: (count: number) => Response = issued,
+  onDerive: (exited: Effect.Effect<void>) => Effect.Effect<void> = () => Effect.void,
+) =>
   Effect.gen(function* () {
     const exchanges = yield* Queue.unbounded<string>();
     let count = 0;
+    let runs = 0;
+    let readyRun = Option.none<number>();
     const server = HttpClient.make((request) =>
       Effect.sync(() => {
         count += 1;
@@ -46,30 +52,41 @@ const makeAuth = (answer: (count: number) => Response = issued) =>
         return HttpClientResponse.fromWeb(request, answer(count));
       }),
     );
+    const state = Context.get(yield* Layer.build(DesktopState.layer), DesktopState.DesktopState);
+    const exited = Effect.suspend(() => {
+      readyRun = Option.none();
+      return SubscriptionRef.set(state.readyBackend, Option.none());
+    });
     const context = yield* Layer.build(
       DesktopLocalEnvironmentAuth.layer.pipe(
-        Layer.provideMerge(DesktopState.layer),
         Layer.provide(
           Layer.mergeAll(
+            Layer.succeed(DesktopState.DesktopState, state),
             Layer.succeed(HttpClient.HttpClient, server),
             Layer.mock(DesktopBackendManager.DesktopBackendManager, {
-              currentBootstrapToken: Clock.currentTimeMillis.pipe(
-                Effect.map((now) => Redacted.make(`bootstrap-at-${now}`)),
+              currentBootstrapToken: Effect.suspend(() => onDerive(exited)).pipe(
+                Effect.andThen(Clock.currentTimeMillis),
+                Effect.map((now) =>
+                  Option.map(readyRun, (run) => Redacted.make(`bootstrap-${run}-at-${now}`)),
+                ),
               ),
             }),
           ),
         ),
       ),
     );
-    const state = Context.get(context, DesktopState.DesktopState);
     const auth = Context.get(context, DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth);
     const token = (refused?: string) =>
       auth.getBearerToken(Option.fromUndefinedOr(refused)).pipe(Effect.map(Redacted.value));
     return {
       token,
       exchanges,
-      ready: SubscriptionRef.set(state.readyBackend, Option.some(BACKEND)),
-      exited: SubscriptionRef.set(state.readyBackend, Option.none()),
+      ready: Effect.suspend(() => {
+        runs += 1;
+        readyRun = Option.some(runs);
+        return SubscriptionRef.set(state.readyBackend, Option.some(BACKEND));
+      }),
+      exited,
     };
   });
 
@@ -88,7 +105,7 @@ describe("DesktopLocalEnvironmentAuth", () => {
       assert.deepStrictEqual(yield* Fiber.join(both), ["bearer-1", "bearer-1"]);
       // The credential is derived at the exchange, not when the window first asked.
       assert.deepStrictEqual(yield* Queue.clear(server.exchanges), [
-        `${EXCHANGE} with bootstrap-at-60000`,
+        `${EXCHANGE} with bootstrap-1-at-60000`,
       ]);
     }),
   );
@@ -119,6 +136,24 @@ describe("DesktopLocalEnvironmentAuth", () => {
       yield* server.ready;
       assert.strictEqual(yield* Fiber.join(renewed), "bearer-3");
       assert.strictEqual(yield* Queue.size(server.exchanges), 3);
+    }),
+  );
+
+  it.effect("sends nothing for a run that ends as the token is derived", () =>
+    Effect.gen(function* () {
+      let derived = 0;
+      const server = yield* makeAuth(issued, (exited) =>
+        Effect.suspend(() => (++derived === 1 ? exited : Effect.void)),
+      );
+      yield* server.ready;
+      const token = yield* server.token().pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 seconds");
+      assert.isTrue(Option.isNone(yield* Queue.poll(server.exchanges)));
+      yield* server.ready;
+      assert.strictEqual(yield* Fiber.join(token), "bearer-1");
+      assert.deepStrictEqual(yield* Queue.clear(server.exchanges), [
+        `${EXCHANGE} with bootstrap-2-at-10000`,
+      ]);
     }),
   );
 

@@ -4,7 +4,8 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 
-const SCRIPT_ELEMENT = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+// A browser ends a script at `</script` followed by whitespace, `/` or `>`, whatever comes next.
+const SCRIPT_ELEMENT = /<script\b([^>]*)>([\s\S]*?)<\/script(?:[\t\n\f\r /][^>]*)?>/gi;
 const SRC_ATTRIBUTE = /(?:^|\s)src\s*=/i;
 
 /**

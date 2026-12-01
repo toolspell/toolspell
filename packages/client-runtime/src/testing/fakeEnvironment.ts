@@ -12,6 +12,7 @@ import {
   EnvironmentAuthenticatedAuth,
   isJobSettled,
   LiveStreamBufferError,
+  PairingLinksDisabledError,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
   EnvironmentHttpUnauthorizedError,
@@ -569,12 +570,14 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
         "outbox.listFailed": () => Effect.succeed([]),
         "outbox.retry": () => Effect.succeed(false),
         "auth.createPairingGrant": ({ scopes }) =>
-          Effect.sync(() => {
-            const token = nextId("pairing");
-            pairingTokens.set(token, scopes);
-            record.pairingGrants += 1;
-            return { token, scopes, expiresAt: SEEDED_AT + 600_000 };
-          }),
+          auth.bootstrapMethods.includes("one-time-token")
+            ? Effect.sync(() => {
+                const token = nextId("pairing");
+                pairingTokens.set(token, scopes);
+                record.pairingGrants += 1;
+                return { token, scopes, expiresAt: SEEDED_AT + 600_000 };
+              })
+            : Effect.fail(new PairingLinksDisabledError()),
         "auth.listSessions": () =>
           (brokenMethods.has("auth.listSessions") ? Effect.die(DEFECT) : Effect.void).pipe(
             Effect.as(

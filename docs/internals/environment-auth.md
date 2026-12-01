@@ -125,11 +125,13 @@ and `toolspell pair` mints one from the same machine.
 
 A launcher such as the desktop app signs itself in instead. Its typed bootstrap message on an
 inherited pipe (fd 3), not an environment variable, which every child process would inherit and
-process listings could show, carries a secret the app creates fresh for each launch and keeps only
-in memory, and a token derived from it. The server accepts, as an admin credential, the token
+process listings could show, carries a secret the app creates fresh for each server run and keeps
+only in memory, and a token derived from it. The server accepts, as an admin credential, the token
 derived for the current 12-hour window, the previous one, and the next one for clock lag
 ([`desktopBootstrapToken.ts`](../../packages/shared/src/desktopBootstrapToken.ts)), so the app can
-sign in again for as long as it runs, and no token works for more than a day and a half. A launcher
+sign in again for as long as the run lasts, and no token works for more than a day and a half. A
+fresh secret per run means a token sent to the port just after a run exited, which another local
+process may have taken, opens no later run. A launcher
 that sends no secret has its token accepted for a day. Neither touches the database. Only the token
 route takes this credential; the pairing route refuses it, so a reusable admin credential never
 travels in a page URL. Each desktop sign-in ends the app's earlier desktop session and closes its

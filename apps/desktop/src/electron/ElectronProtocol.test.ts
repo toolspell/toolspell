@@ -2,10 +2,12 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, vi } from "vite-plus/test";
 
 const { handleMock, netFetchMock, unhandleMock } = vi.hoisted(() => ({
@@ -319,6 +321,41 @@ describe("ElectronProtocol", () => {
       yield* request("/src/router.ts");
       assert.strictEqual(yield* Ref.get(proofs), 2);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "proves whatever answers a retry, so a listener that took Vite's port gets no say",
+    () =>
+      Effect.gen(function* () {
+        const proofs = yield* Ref.make(0);
+        netFetchMock
+          .mockRejectedValueOnce(new Error("ECONNRESET"))
+          .mockImplementation(async () => new Response("export {};"));
+        const request = yield* register({
+          scheme: "toolspell-dev",
+          source: {
+            _tag: "DevServer",
+            origin: VITE,
+            // Vite proves itself; what answers after the reset does not.
+            prove: Ref.updateAndGet(proofs, (count) => count + 1).pipe(
+              Effect.flatMap((count) =>
+                count === 1
+                  ? Effect.void
+                  : Effect.fail({ message: `${VITE} is not this checkout's Vite.` }),
+              ),
+            ),
+          },
+          environmentOrigins: [BACKEND],
+          logPath: LOG_PATH,
+        });
+        const fiber = yield* request("/src/main.tsx").pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        const { response, text } = yield* Fiber.join(fiber);
+        assert.strictEqual(response.status, 502);
+        assert.include(text, "is not this checkout&#39;s Vite.");
+        assert.strictEqual(yield* Ref.get(proofs), 2);
+        assert.strictEqual(netFetchMock.mock.calls.length, 1);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("answers no other host on the scheme", () =>

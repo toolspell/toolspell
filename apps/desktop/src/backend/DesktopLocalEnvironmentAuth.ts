@@ -59,9 +59,11 @@ export class DesktopLocalEnvironmentAuth extends Context.Service<
 
 type ExchangeError = Effect.Error<ReturnType<typeof exchangeOnce>>;
 
-const isTransient = (error: ExchangeError | Cause.TimeoutError) => {
+const isTransient = (error: ExchangeError | Cause.TimeoutError | Cause.NoSuchElementError) => {
   switch (error._tag) {
     case "TimeoutError":
+    // The run ended between ready and the exchange; the next one has a secret of its own.
+    case "NoSuchElementError":
       return true;
     case "HttpClientError":
       return error.response === undefined || TRANSIENT_STATUS_CODES.has(error.response.status);
@@ -103,11 +105,12 @@ const make = Effect.gen(function* () {
     Effect.orDie,
   );
 
-  // Each attempt waits for a ready run, so the credential never goes to a port between runs.
+  // Each attempt waits for a ready run. Its token is derived from that run's secret, so one that
+  // reaches whatever took the port after the run exited opens no other run.
   const exchange = Effect.gen(function* () {
     const ready = yield* awaitReadyBackend;
     // Derived now: the token the run started with may be from an earlier time window.
-    const bootstrapToken = yield* backend.currentBootstrapToken;
+    const bootstrapToken = yield* Effect.flatMap(backend.currentBootstrapToken, Effect.fromOption);
     return yield* exchangeOnce(ready.httpBaseUrl, bootstrapToken).pipe(
       Effect.timeout(EXCHANGE_ATTEMPT_TIMEOUT),
     );

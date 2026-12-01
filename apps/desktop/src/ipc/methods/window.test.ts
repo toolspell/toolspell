@@ -124,10 +124,6 @@ describe("window IPC methods", () => {
       assert.isNull(app.callSync(IpcChannels.GET_LOCAL_BACKEND_CHANNEL));
       yield* SubscriptionRef.set(app.state.readyBackend, Option.some(BACKEND));
       assert.deepStrictEqual(app.callSync(IpcChannels.GET_LOCAL_BACKEND_CHANNEL), BACKEND);
-      // In development it names Vite too, where browsers open the app.
-      const development = { ...BACKEND, webBaseUrl: "http://127.0.0.1:5733/" };
-      yield* SubscriptionRef.set(app.state.readyBackend, Option.some(development));
-      assert.deepStrictEqual(app.callSync(IpcChannels.GET_LOCAL_BACKEND_CHANNEL), development);
       yield* SubscriptionRef.set(app.state.readyBackend, Option.none());
       assert.isNull(app.callSync(IpcChannels.GET_LOCAL_BACKEND_CHANNEL));
     }),

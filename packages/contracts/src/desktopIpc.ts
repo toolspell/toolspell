@@ -18,7 +18,6 @@ export const DesktopThemeSource = Schema.Literals([
 export const DesktopLocalBackend = Schema.Struct({
   httpBaseUrl: Schema.String,
   wsBaseUrl: Schema.String,
-  webBaseUrl: Schema.optionalKey(Schema.String),
 }) satisfies Schema.Codec<DesktopLocalBackendType>;
 
 /** The session token the renderer says its server refused; absent asks for the current one. */

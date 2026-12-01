@@ -176,10 +176,7 @@ const netFetch = (url: string, init: RequestInit) =>
     catch: (cause) => new ElectronProtocolFetchError({ cause }),
   });
 
-const fetchWithTransientRetry = (url: string, init: RequestInit) =>
-  netFetch(url, init).pipe(
-    Effect.retry({ schedule: Schedule.exponential("50 millis", 3), times: 2 }),
-  );
+const TRANSIENT_RETRY = { schedule: Schedule.exponential("50 millis", 3), times: 2 } as const;
 
 // Host, origin and fetch metadata name this scheme, which Vite would read as a foreign page.
 const isStrippedRequestHeader = (name: string) =>
@@ -286,7 +283,8 @@ const make = Effect.gen(function* () {
         : response;
     });
 
-    // Until a forward finds the dev server gone: whatever answers on its port next proves itself.
+    // Until a forward attempt finds the dev server gone: whatever answers on its port next proves
+    // itself.
     const proven = yield* Ref.make(false);
     const proofLock = yield* Semaphore.make(1);
     const proveDevServer =
@@ -305,10 +303,6 @@ const make = Effect.gen(function* () {
       url: URL,
       server: Extract<DesktopProtocolSource, { readonly _tag: "DevServer" }>,
     ) {
-      const proof = yield* proveDevServer.pipe(Effect.result);
-      if (proof._tag === "Failure") {
-        return errorResponse(502, { detail: proof.failure.message, logPath });
-      }
       // Assigned, so a path with leading slashes cannot replace the configured host.
       const target = new URL(server.origin);
       target.pathname = url.pathname;
@@ -323,9 +317,22 @@ const make = Effect.gen(function* () {
         init.body = request.body;
         init.duplex = "half";
       }
-      const response = idempotent
-        ? yield* fetchWithTransientRetry(target.toString(), init)
-        : yield* netFetch(target.toString(), init);
+      // A failed attempt drops the proof, so a retry hears only a listener that proved itself.
+      const attempt = Effect.gen(function* () {
+        const proof = yield* proveDevServer.pipe(Effect.result);
+        if (proof._tag === "Failure")
+          return { _tag: "Unproven", message: proof.failure.message } as const;
+        const response = yield* netFetch(target.toString(), init).pipe(
+          Effect.tapError(() => Ref.set(proven, false)),
+        );
+        return { _tag: "Answered", response } as const;
+      });
+      const outcome = idempotent
+        ? yield* attempt.pipe(Effect.retry(TRANSIENT_RETRY))
+        : yield* attempt;
+      if (outcome._tag === "Unproven")
+        return errorResponse(502, { detail: outcome.message, logPath });
+      const response = outcome.response;
       if (NULL_BODY_STATUSES.has(response.status)) return response;
       const responseHeaders = new Headers(response.headers);
       if (!isHtml(responseHeaders)) {

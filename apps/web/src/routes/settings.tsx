@@ -12,7 +12,7 @@ import { FieldError } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { atoms, errorMessage, preferences } from "~/client";
 import { confirm } from "~/confirmDialog";
-import { pairingLinkBase, pairingLinkUrl } from "~/connection/pairingLink";
+import { pairingLinkUrl } from "~/connection/pairingLink";
 import { desktopBridge } from "~/env";
 import { useAction } from "~/hooks/useAction";
 import { useRelativeTime } from "~/hooks/useRelativeTime";
@@ -94,16 +94,19 @@ function ThisDevice() {
 
 function Devices() {
   const sessions = useAtomValue(atoms.sessionsAtom);
-  const canCreateLink = useAtomValue(atoms.permissionAtom("auth.createPairingGrant"));
+  const access = useAtomValue(atoms.accessAtom);
+  // A server whose policy takes no pairing links, such as the desktop app's, refuses to mint one.
+  const canCreateLink =
+    useAtomValue(atoms.permissionAtom("auth.createPairingGrant")) &&
+    access.status === "paired" &&
+    access.pairable;
   const createPairingGrant = useAtomSet(atoms.createPairingGrantAtom, { mode: "promise" });
   const [link, setLink] = useState<{ readonly url: string; readonly expiresAt: number } | null>(
     null,
   );
   const createLink = useAction(async () => {
-    // First, so a server that is restarting leaves no unused link behind.
-    const base = pairingLinkBase();
     const grant = await createPairingGrant(STANDARD_AUTH_SCOPES);
-    setLink({ url: pairingLinkUrl(base, grant.token), expiresAt: grant.expiresAt });
+    setLink({ url: pairingLinkUrl(grant.token), expiresAt: grant.expiresAt });
   }, "Could not create a pairing link");
 
   const list = AsyncResult.value(sessions);

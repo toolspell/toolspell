@@ -1,6 +1,7 @@
 # Pairing and access
 
-Every browser or device signs in to your Toolspell server by opening a pairing link once. After
+Every browser or device signs in to a Toolspell server you
+[started from a terminal](./install.md#server-and-browser) by opening a pairing link once. After
 that it stays signed in for 30 days, unless you sign it out or revoke it sooner. Then it shows the
 pairing screen, and a new link signs it in again.
 
@@ -13,6 +14,9 @@ pairing screen, and a new link signs it in again.
 
 A link works once and expires after 10 minutes. A device can only hand out the permissions it has
 itself.
+
+The desktop app has no pairing links: its server only takes the app itself. To use Toolspell from
+a browser or another device, quit the app and run the server instead.
 
 ## Permissions
 
