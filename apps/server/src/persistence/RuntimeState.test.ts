@@ -69,4 +69,41 @@ describe("runtime state", () => {
       assert.strictEqual(refused.homeDir, homeDir);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("replaces a symlinked record instead of writing through it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-runtime-" });
+      const stateDir = path.join(homeDir, "userdata");
+      const recordFile = path.join(stateDir, "server-runtime.json");
+      const elsewhere = path.join(homeDir, "elsewhere.json");
+      const config = ServerConfig.layerTest({
+        homeDir,
+        stateDir,
+        databasePath: path.join(stateDir, "state.sqlite"),
+        host: "127.0.0.1",
+        port: 25781,
+        webOrigin: "http://localhost:29781",
+      });
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      yield* fs.writeFileString(elsewhere, "unrelated");
+      yield* fs.symlink(elsewhere, recordFile);
+
+      const running = yield* Scope.make();
+      yield* Layer.buildWithScope(
+        RuntimeState.layer.pipe(Layer.provide(HomeLock.layer), Layer.provide(config)),
+        running,
+      );
+      assert.strictEqual((yield* fs.lstat(recordFile)).type, "File");
+      assert.strictEqual(
+        (yield* RuntimeState.findRunning().pipe(Effect.provide(config))).pid,
+        process.pid,
+      );
+
+      yield* Scope.close(running, Exit.void);
+      assert.isFalse(yield* fs.exists(recordFile));
+      assert.strictEqual(yield* fs.readFileString(elsewhere), "unrelated");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

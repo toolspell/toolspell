@@ -26,7 +26,7 @@ const SECURITY_RISK = `Rate security risk by the trust model in SECURITY.md. A c
 Intended, not a risk: the server's OS user owns the server and toolspell pair needs no credential; binding beyond loopback with --host is the user's choice; sessions last 400 days and revocation ends them; runners run with the server user's privileges.`;
 
 const MERGE_RISK = `Rate merge risk higher when a change touches the constraints in docs/internals/overview.md:
-- A stored event, outbox effect, or projection record gains a required field, or changes without a migration that rewrites its rows; an event type is repurposed instead of added.
+- A stored event, outbox effect, or projection record gains a required field, or changes without a migration that rewrites its rows, once the first release has shipped; an event type is repurposed instead of added.
 - Clients and servers update independently: a response a deployed client cannot decode, or a breaking protocol change without a PROTOCOL_VERSION bump.
 - External I/O inside a command decision or the event sink's database transaction, or an effect handler that is not idempotent.`;
 
@@ -97,6 +97,10 @@ export default defineConfig((ctx) => ({
       {
         path: "packages/client-runtime/**",
         instructions: "Hold changed code to the rules in docs/internals/connection-runtime.md.",
+      },
+      {
+        path: "packages/shared/**",
+        instructions: "Hold changed code to the rules in docs/internals/effect-services.md.",
       },
     ],
   },

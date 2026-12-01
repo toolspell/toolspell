@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - the OS account's home and the checkout are read before any Effect runtime.
-import { settingsOnly } from "@toolspell/contracts/config";
+import { settingsOnly } from "@toolspell/shared/config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

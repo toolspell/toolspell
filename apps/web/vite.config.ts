@@ -1,15 +1,19 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeURL from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
-import { launch, optional, readEnv, settings } from "@toolspell/contracts/config";
 import { DEV_WEB_PROOF_PATH } from "@toolspell/contracts/desktop";
+import { launch, optional, readEnv, settings } from "@toolspell/shared/config";
+import * as DevWebProof from "@toolspell/shared/devWebProof";
 import react from "@vitejs/plugin-react";
 import * as Config from "effect/Config";
+import * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { defineConfig, mergeConfig, type Plugin } from "vite-plus";
 import { playwright } from "vite-plus/test/browser-playwright";
@@ -157,14 +161,20 @@ function devProofPlugin(): Plugin {
     configureServer(server) {
       const secret = env.devWebSecret;
       if (secret === undefined) return;
-      server.middlewares.use(DEV_WEB_PROOF_PATH, (request, response) => {
-        const query = new URL(request.url ?? "/", "http://vite").searchParams;
-        response.setHeader("cache-control", "no-store");
-        response.end(
-          NodeCrypto.createHmac("sha256", Redacted.value(secret))
-            .update(query.get("challenge") ?? "")
-            .digest("base64url"),
+      const macLayer = Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto));
+      server.middlewares.use(DEV_WEB_PROOF_PATH, (request, response, next) => {
+        const challenge = new URL(request.url ?? "/", "http://vite").searchParams.get(
+          DevWebProof.DEV_WEB_CHALLENGE_PARAM,
         );
+        response.setHeader("cache-control", "no-store");
+        if (!challenge || challenge.length > DevWebProof.DEV_WEB_CHALLENGE_MAX_LENGTH) {
+          response.statusCode = 404;
+          response.end();
+          return;
+        }
+        Effect.runPromise(
+          DevWebProof.derive(Redacted.value(secret), challenge).pipe(Effect.provide(macLayer)),
+        ).then((proof) => response.end(proof), next);
       });
     },
   };

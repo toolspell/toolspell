@@ -1,7 +1,7 @@
 # Configuration
 
 Toolspell's environment variables are defined once, in
-[`@toolspell/contracts/config`](../../packages/contracts/src/config.ts), as Effect `Config`s
+[`@toolspell/shared/config`](../../packages/shared/src/config.ts), as Effect `Config`s
 (the evals keep their own). There are two groups:
 
 - **Settings** are what a person sets. [`.env.example`](../../.env.example) lists exactly these,
@@ -32,7 +32,7 @@ come from the dev runner.
 - A secret-shaped name (a `SECRET`, `TOKEN`, `PASSWORD` or `KEY` segment, not ending in `_FILE`,
   `_FD` and the like) is read with `Config.Redacted`, so logs and errors print `<redacted>`.
   `toolspell/require-redacted-secret-config` enforces it for `Config` calls, and a test in
-  [`config.test.ts`](../../packages/contracts/src/config.test.ts) for the shared definitions. Unwrap with `Redacted.value` only
+  [`config.test.ts`](../../packages/shared/src/config.test.ts) for the shared definitions. Unwrap with `Redacted.value` only
   where the value is used.
 - A launcher hands a secret it creates to its child over a file descriptor or a file, never the
   environment, which every grandchild inherits and process listings can show. The desktop app

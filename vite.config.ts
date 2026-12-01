@@ -1,4 +1,5 @@
 import { defineConfig } from "vite-plus";
+import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -12,10 +13,17 @@ const TEST_EXCLUDE = [
 ];
 
 // Directories whose tests belong to the package's own vite.config.ts.
-const TEST_CONFIG_PACKAGES = ["apps/desktop", "apps/server", "apps/web"];
+const TEST_CONFIG_PACKAGES = [
+  "apps/desktop",
+  "apps/server",
+  "apps/web",
+  "packages/client-runtime",
+  "packages/contracts",
+  "packages/shared",
+];
 
 // `vp test run <file>` from the repo root hands each file to its package's config. Packages
-// that borrow this config (`--config ../../vite.config.ts`) run from their own directory, as
+// that borrow this config (`--config ../vite.config.ts`) run from their own directory, as
 // CI does, so they keep one plain project. Adapted from T3 Code (MIT).
 const isRepoRootTestRun = process.cwd() === import.meta.dirname;
 
@@ -35,6 +43,7 @@ export default defineConfig({
     // Scripts opt in with `vp run --cache`; cached tasks only see allow-listed env vars,
     // which would hide the dev runner's TOOLSPELL_* settings from dev servers.
     cache: { scripts: false },
+    tasks: cachedTestTasks(process.env.TOOLSPELL_CACHED_TESTS),
   },
   test: {
     environment: "node",

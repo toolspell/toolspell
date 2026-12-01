@@ -8,7 +8,7 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-import { CONFIG_NAMES, isSecretName } from "@toolspell/contracts/config";
+import { CONFIG_NAMES, isSecretName } from "@toolspell/shared/config";
 
 import { devRunnerEnv } from "./lib/env.ts";
 import { vpCommand } from "./lib/vp.ts";

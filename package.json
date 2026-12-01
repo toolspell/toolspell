@@ -12,7 +12,7 @@
     "dev:desktop": "node scripts/dev-runner.ts dev:desktop",
     "build": "vp run --filter './apps/*' build",
     "start": "vp run --filter toolspell start",
-    "typecheck": "vp run -r --cache typecheck && vp run typecheck:root",
+    "typecheck": "vp run -r --cache --concurrency-limit 4 typecheck && vp run typecheck:root",
     "typecheck:root": "effect-tsgo tsrs --noEmit",
     "check:changed": "node scripts/check-changed.ts",
     "check:naming": "node scripts/check-naming.ts",
@@ -25,7 +25,8 @@
     "lint": "vp lint --report-unused-disable-directives",
     "fmt": "vp fmt",
     "test": "vp run -r test",
-    "knip": "knip --no-config-hints",
+    "test:cached": "node scripts/test-cached.ts",
+    "knip": "knip --preprocessor ./scripts/knip-schemas.ts --no-config-hints",
     "sync:repos": "node scripts/sync-repos.ts",
     "ci:local": "node scripts/ci-local.ts",
     "actionlint": "node scripts/lib/tools.ts actionlint"

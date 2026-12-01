@@ -4,9 +4,10 @@ import * as Schema from "effect/Schema";
 
 import { OutboxEffect } from "./Decider.ts";
 
-// Rows as earlier builds stored them. Never edit one to make a schema change pass: a change
-// that breaks a row here breaks every existing database, so add the field as optional or ship
-// a migration that rewrites the rows. Add a row for each new record, event, or effect type.
+// Rows as earlier builds stored them. Until the first release, update the rows together with each
+// schema change. After it, never edit one to make a change pass: a change that breaks a row here
+// breaks every existing database, so add the field as optional or ship a migration that rewrites
+// the rows. Add a row for each new record, event, or effect type.
 const decoder = <S extends Schema.Top>(schema: S & Schema.Codec<S["Type"], S["Encoded"]>) =>
   Schema.decodeUnknownSync(Schema.fromJsonString(schema));
 

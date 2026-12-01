@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@toolspell/contracts": "workspace:*",
+    "@toolspell/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -5,7 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 
-import { formatSecretToken, SECRET_TOKEN_BYTES } from "@toolspell/contracts/secretToken";
+import { formatSecretToken, SECRET_TOKEN_BYTES } from "@toolspell/shared/secretToken";
 import { app } from "electron";
 
 import { inheritedEnv } from "./env.ts";

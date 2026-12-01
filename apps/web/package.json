@@ -19,6 +19,7 @@
     "@tanstack/react-router": "catalog:",
     "@toolspell/client-runtime": "workspace:*",
     "@toolspell/contracts": "workspace:*",
+    "@toolspell/shared": "workspace:*",
     "class-variance-authority": "catalog:",
     "cn": "catalog:",
     "effect": "catalog:",

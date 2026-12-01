@@ -11,6 +11,9 @@ Runner processes, persistence, and side effects belong to the server. Connection
 client state belong in `packages/client-runtime`; clients supply platform services and UI. Keeping
 that logic shared prevents reconnect behavior from diverging between clients. See
 [connection runtime](./connection-runtime.md).
+Runtime helpers that more than one app needs, such as file writes, logging, and configuration,
+live in `packages/shared`, one subpath export per module; `packages/contracts` holds schemas,
+constants, and small pure helpers only.
 
 The [RPC contract](../../packages/contracts/src/rpc.ts) is the boundary between independently
 versioned clients and servers. Subscriptions send the state a client needs, so a client viewing one
@@ -48,8 +51,10 @@ next to the columns queries filter on.
 Stored rows have no schema in SQL. Events, outbox effects, and projection records are JSON decoded
 against today's contracts: startup and snapshots read the persisted projections, and subscription
 resume reads stored events. A projection row that no longer decodes fails every snapshot; an event
-or effect that no longer decodes is skipped. So a stored record, event, or outbox effect gains
-fields only as optional, or ships a migration that rewrites its rows. Add new event types instead
+or effect that no longer decodes is skipped. Until the first release, a stored record, event, or
+outbox effect changes in place, without a migration, and the literal rows in the stored formats test
+change with it; after it, it gains fields only as optional, or ships a migration that rewrites its
+rows. Add new event types instead
 of repurposing one. [Stored formats](../../apps/server/src/core/StoredFormats.test.ts) keeps a
 literal row of each.
 

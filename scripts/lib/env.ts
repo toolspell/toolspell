@@ -1,4 +1,4 @@
-import { optional, readEnv, settings } from "@toolspell/contracts/config";
+import { optional, readEnv, settings } from "@toolspell/shared/config";
 import * as Config from "effect/Config";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

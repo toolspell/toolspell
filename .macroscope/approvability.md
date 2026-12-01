@@ -21,5 +21,6 @@ Any pull request that changes one of these is not auto-approvable and requires h
   independently; see "Wire compatibility" in `docs/internals/overview.md`.
 - `packages/contracts/src/events.ts`. Stored events must stay decodable on replay; see
   "Durable intent and side effects" in `docs/internals/overview.md`.
-- Persistence migrations in `apps/server/src/persistence/Migrations.ts`. A shipped migration
-  never changes, and a new one runs against every existing environment's data.
+- Persistence migrations in `apps/server/src/persistence/Migrations.ts`. Until the first release,
+  `0001_initial` changes in place; after it, a shipped migration never changes, and a new one runs
+  against every existing environment's data.

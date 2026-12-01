@@ -56,5 +56,6 @@ offers no self sign-out there: a signed-out window could not pair again until a 
 ## Compatibility
 
 Scope changes must not prevent older clients from connecting. Stored grants and sessions are never
-expanded when scopes change; a split scope needs a migration that keeps existing sessions within
-their original authority.
+expanded when scopes change; after the first release, a split scope needs a migration that keeps
+existing sessions within their original authority. Until then, stored sessions change in place,
+without one.

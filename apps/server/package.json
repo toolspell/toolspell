@@ -17,6 +17,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@toolspell/contracts": "workspace:*",
+    "@toolspell/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
