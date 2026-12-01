@@ -281,7 +281,11 @@ const make = Effect.gen(function* () {
       yield* notify;
       return true;
     }
-    return effect.value.type === "job.run"
+    // A concurrent retry may have moved the row on; refuse only a row that is still unretryable.
+    const refused = yield* sql`
+      SELECT 1 FROM outbox WHERE id = ${id} AND status = 'failed' AND (${unretryable})
+    `;
+    return refused.length > 0 && effect.value.type === "job.run"
       ? yield* new OutboxRetryRefusedError({ id, jobId: effect.value.jobId })
       : false;
   });
