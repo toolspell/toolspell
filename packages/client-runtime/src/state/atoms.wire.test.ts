@@ -256,8 +256,9 @@ describe("live views over the wire", () => {
     }),
   );
 
+  // The fake closes the socket before the reply goes out, as a real server may when it revokes.
   it.effect.each([
-    { server: "answers", offline: false, status: "unpaired" },
+    { server: "closes the socket before answering", offline: false, status: "unpaired" },
     { server: "cannot be reached afterwards", offline: true, status: "unreachable" },
   ] as const)("a sign-out leaves the app when the server $server", ({ offline, status }) =>
     Effect.gen(function* () {
