@@ -505,7 +505,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
         }
       }
     }
-    return new Response(null, { status: 204 });
+    return Response.json({});
   };
 
   const fetchLayer = Layer.effect(

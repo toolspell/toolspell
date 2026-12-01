@@ -170,7 +170,7 @@ secret the dev runner gives it and the app
 The app starts the bundled server with Electron's own Node and `--bootstrap-fd 3`, writes one
 schema-typed message ([`desktopBootstrap.ts`](../../packages/contracts/src/desktopBootstrap.ts)) on
 that inherited pipe and closes it. A pipe, unlike an env var, is not inherited by every child
-process or visible in process listings, so it can carry the launch's bootstrap secret and token; no
+process or visible in process listings, so it can carry the run's bootstrap secret and token; no
 launcher value travels through the environment except `ELECTRON_RUN_AS_NODE`. The message is the
 server's only launch configuration and beats its env and the checkout's `.env`, which may name
 another port, home or web origin. It names Vite as the web origin in `dev:desktop`, and otherwise

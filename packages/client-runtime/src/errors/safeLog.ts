@@ -3,13 +3,15 @@ const SAFE_ERROR_LABEL =
   /^(?:Error|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|AggregateError|DOMException|[A-Za-z][A-Za-z0-9]*(?:Error|Failure))$/;
 const SAFE_TRACE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const STACK_FRAME_LIMIT = 32;
-const FRAME_LOCATION = String.raw`(?:(?:https?|file):\/\/[^\s()]+|<anonymous>|native|index \d+)`;
+// The desktop window loads the app from `toolspell://app` (`toolspell-dev://app` in development).
+const FRAME_SCHEME = String.raw`(?:https?|file|toolspell(?:-dev)?):\/\/`;
+const FRAME_LOCATION = String.raw`(?:${FRAME_SCHEME}[^\s()]+|<anonymous>|native|index \d+)`;
 // V8's `at [async |new ]name [as alias] (location)` or `at location`; anything else after `at`
 // is message text, which may carry a credential.
 const V8_FRAME = new RegExp(
   String.raw`^\s*at (?:(?:async |new )?[^\s()]+(?: \[as [^\s\]]+\])? \(${FRAME_LOCATION}\)|${FRAME_LOCATION})$`,
 );
-const GECKO_FRAME = /^[^@\s]+@(?:https?|file):\/\//;
+const GECKO_FRAME = new RegExp(String.raw`^[^@\s]+@${FRAME_SCHEME}`);
 
 export interface SafeErrorLogAttributes {
   readonly errorType: "error" | "array" | "null" | "object" | "primitive";
