@@ -70,7 +70,13 @@ export const budgetNote = (cwd: string, mergeBase: string, files: ReadonlyArray<
   };
   const file = NodePath.join(cwd, BUDGET);
   const head = NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
-  const grown = budgetGrowth(show(mergeBase), head);
+  let grown: Array<string>;
+  try {
+    grown = budgetGrowth(show(mergeBase), head);
+  } catch (error) {
+    if (error instanceof SyntaxError) return `${BUDGET} is not valid JSON: ${error.message}`;
+    throw error;
+  }
   return grown.length === 0
     ? undefined
     : `agent context grew (${grown.join(", ")}): the PR needs the label ${BUDGET_LABEL}.`;

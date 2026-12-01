@@ -73,5 +73,7 @@ describe("budgetNote", () => {
 
     assert.include(budgetNote(fixture.dir, base, [budget]), BUDGET_LABEL);
     assert.strictEqual(budgetNote(fixture.dir, base, ["other.ts"]), undefined);
+    NodeFS.writeFileSync(NodePath.join(fixture.dir, budget), '{"agentsMdBytes":');
+    assert.include(budgetNote(fixture.dir, base, [budget]), "is not valid JSON");
   });
 });
