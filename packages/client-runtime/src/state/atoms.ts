@@ -44,12 +44,17 @@ import {
 /**
  * `unreachable`: no attempt reached the server yet, and the supervisor keeps retrying. `paired`
  * survives a reconnect. `unpaired` needs a pairing link, or the desktop app when the server takes
- * none (`pairable: false`); `incompatible` needs a client update.
+ * none (`pairable: false`); `incompatible` needs a client update. `pairable` follows the server's
+ * auth policy, so a paired device offers pairing links only where the server takes them.
  */
 export type Access =
   | { readonly status: "connecting" }
   | { readonly status: "unreachable" }
-  | { readonly status: "paired"; readonly scopes: ReadonlyArray<AuthScope> }
+  | {
+      readonly status: "paired";
+      readonly scopes: ReadonlyArray<AuthScope>;
+      readonly pairable: boolean;
+    }
   | { readonly status: "unpaired"; readonly pairable: boolean }
   | { readonly status: "incompatible" };
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
@@ -86,15 +91,15 @@ export const presentConnection = (
   const paired = previous.access.status === "paired" ? previous.access : undefined;
   switch (state.phase) {
     case "connected": {
-      const scopes = Option.match(prepared, {
-        onNone: () => paired?.scopes ?? [],
-        onSome: (connection) => connection.scopes,
+      const { scopes, pairable } = Option.match(prepared, {
+        onNone: () => ({ scopes: paired?.scopes ?? [], pairable: paired?.pairable ?? true }),
+        onSome: (connection) => connection,
       });
       return {
         access:
-          paired !== undefined && sameScopes(paired.scopes, scopes)
+          paired !== undefined && sameScopes(paired.scopes, scopes) && paired.pairable === pairable
             ? paired
-            : { status: "paired", scopes },
+            : { status: "paired", scopes, pairable },
         connection: "connected",
       };
     }
@@ -171,9 +176,16 @@ export const makeToolspellAtoms = <ER>(
   // Untraced: `primaryAtom` runs it once per registration.
   const loadPrimary = Effect.fnUntraced(function* () {
     const atomRegistry = yield* AtomRegistry.AtomRegistry;
+    const source = yield* PlatformConnectionSource.PlatformConnectionSource;
     for (let failures = 0; ; failures++) {
-      const loaded = yield* loadPrimaryConnectionRegistration().pipe(
-        Effect.timeout(EnvironmentSupervisor.CONNECTION_ESTABLISHMENT_TIMEOUT),
+      // Only the server's answer is timed: the target may wait for its server to start, as the
+      // desktop app's does through a long database upgrade.
+      const loaded = yield* source.primary.pipe(
+        Effect.flatMap((primary) =>
+          loadPrimaryConnectionRegistration(primary).pipe(
+            Effect.timeout(EnvironmentSupervisor.CONNECTION_ESTABLISHMENT_TIMEOUT),
+          ),
+        ),
         Effect.option,
       );
       atomRegistry.set(primaryUnreachableAtom, Option.isNone(loaded));

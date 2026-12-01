@@ -7,5 +7,6 @@ declare global {
   }
 }
 
-// The preload installs the bridge before web code runs, so detecting it at module load is reliable.
-export const isDesktop = typeof window !== "undefined" && window.toolspellDesktop !== undefined;
+/** The desktop app's bridge, which its preload installs before web code runs; a browser has none. */
+export const desktopBridge = (): DesktopBridge | undefined =>
+  typeof window === "undefined" ? undefined : window.toolspellDesktop;

@@ -119,10 +119,10 @@ export class DesktopBackendManager extends Context.Service<
     /** Asks the server to stop by closing its stdin, then kills it after a grace period. */
     readonly stop: Effect.Effect<void>;
     /**
-     * The admin token the server accepts from this app now, derived from the launch's secret for
-     * the current time window. Derive it when signing in; an earlier one expires.
+     * The admin token the ready run accepts now, derived from that run's secret for the current
+     * time window; none between runs. Derive it when signing in; an earlier one expires.
      */
-    readonly currentBootstrapToken: Effect.Effect<Redacted.Redacted<string>>;
+    readonly currentBootstrapToken: Effect.Effect<Option.Option<Redacted.Redacted<string>>>;
   }
 >()("@toolspell/desktop/backend/DesktopBackendManager") {}
 
@@ -201,13 +201,17 @@ const make = Effect.gen(function* () {
   const execPath = yield* HostProcess.ExecutablePath;
   const hostEnv = yield* HostProcess.Environment;
   const supervisor = yield* Ref.make(Option.none<Fiber.Fiber<void>>());
-  // One per app launch, shared by its server's restarts and kept only in memory, so the server
-  // accepts the tokens this app derives from it and no other's.
-  const bootstrapSecret = Hex.encode(yield* random.randomBytes(BOOTSTRAP_SECRET_BYTES));
-  const currentBootstrapToken = Clock.currentTimeMillis.pipe(
-    Effect.flatMap((now) => currentDesktopBootstrapToken(bootstrapSecret, now)),
-    Effect.provideService(Mac.Mac, mac),
-    Effect.map(Redacted.make),
+  const deriveToken = (secret: string) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap((now) => currentDesktopBootstrapToken(secret, now)),
+      Effect.provideService(Mac.Mac, mac),
+      Effect.map(Redacted.make),
+    );
+  // One per run, kept only in memory: a token that reaches whatever took the port after its run
+  // exited opens no later run.
+  const readySecret = yield* Ref.make(Option.none<string>());
+  const currentBootstrapToken = Ref.get(readySecret).pipe(
+    Effect.flatMap((secret) => Effect.transposeOption(Option.map(secret, deriveToken))),
     Effect.withSpan("DesktopBackendManager.currentBootstrapToken"),
   );
 
@@ -232,12 +236,18 @@ const make = Effect.gen(function* () {
   const runOnce = Effect.fn("DesktopBackendManager.run")(function* (
     input: DesktopBackendStartInput,
   ) {
+    const bootstrapSecret = Hex.encode(yield* random.randomBytes(BOOTSTRAP_SECRET_BYTES));
     const bootstrap: DesktopBackendBootstrapValue = {
       mode: "desktop",
       port: input.port,
       host: LOOPBACK,
       home: environment.serverHome,
-      bootstrapToken: Redacted.value(yield* currentBootstrapToken),
+      // In development a browser uses Vite, which the window's scheme forwards to.
+      ...Option.match(environment.devWebOrigin, {
+        onNone: () => ({}),
+        onSome: (webOrigin) => ({ webOrigin }),
+      }),
+      bootstrapToken: Redacted.value(yield* deriveToken(bootstrapSecret)),
       bootstrapSecret,
       readyFd: READY_FD,
       // stdin stays open as a lifeline: if this app dies, the server sees it close and exits.
@@ -255,6 +265,7 @@ const make = Effect.gen(function* () {
           TOOLSPELL_HOME: undefined,
           TOOLSPELL_HOST: undefined,
           TOOLSPELL_PORT: undefined,
+          TOOLSPELL_WEB_URL: undefined,
         },
         extendEnv: false,
         stdin: "pipe",
@@ -374,8 +385,11 @@ const make = Effect.gen(function* () {
     yield* reportProgress(null);
     yield* logInfo("The server signalled ready.", { origin });
     // At the exit or before a stop, so nothing signs in to a run that is going away.
-    const notReady = yield* Effect.cached(input.onExit);
+    const notReady = yield* Effect.cached(
+      Ref.set(readySecret, Option.none()).pipe(Effect.andThen(input.onExit)),
+    );
     yield* Effect.addFinalizer(() => notReady);
+    yield* Ref.set(readySecret, Option.some(bootstrapSecret));
     // The exit must not wait for the app's ready work, which can take long.
     const readying = yield* Effect.forkScoped(input.onReady);
     const exit = yield* Fiber.join(exited);

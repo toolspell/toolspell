@@ -1,35 +1,35 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/window/DesktopWindow.ts.
-import type { DatabaseMigrationProgress } from "@toolspell/contracts";
-import { AUTH_SESSION_PATH, type DesktopThemeSource } from "@toolspell/contracts/desktop";
+import type { DesktopThemeSource } from "@toolspell/contracts/desktop";
 import { DesktopExternalUrl } from "@toolspell/contracts/desktopIpc";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import type * as Mac from "effect/crypto/Mac";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
-import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PubSub from "effect/PubSub";
-import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type * as Electron from "electron";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
-import { proveDevWeb } from "../backend/readiness.ts";
 import { takeRendererReload } from "../backend/restartPolicy.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import {
+  getDesktopOrigin,
+  getDesktopUrl,
+  isDesktopAppUrl,
+  isLoadFailedUrl,
+  loadFailedUrl,
+} from "../electron/ElectronProtocol.ts";
 import * as ElectronSession from "../electron/ElectronSession.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
@@ -37,31 +37,25 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import { contextMenuTemplate } from "./contextMenu.ts";
 import { normalBoundsOnWindowDisplay, resolveInitialMainWindowBounds } from "./mainWindowBounds.ts";
+import { REMOTE_REQUEST_URL_PATTERNS, stripDesktopOriginHeaders } from "./RemoteRequestHeaders.ts";
 
-/** --background and --muted-foreground in apps/web/src/styles.css, as hex. */
-const COLORS = {
-  light: { background: "#ffffff", text: "#737373" },
-  dark: { background: "#0a0a0a", text: "#a1a1a1" },
-};
+/** --background in apps/web/src/styles.css, as hex. */
+const BACKGROUND = { light: "#ffffff", dark: "#0a0a0a" };
 const ERR_ABORTED = -3;
 const RENDERER_RELOAD_DELAY = Duration.millis(500);
 const RECOVERABLE_RENDERER_EXITS = new Set(["crashed", "oom", "killed", "abnormal-exit"]);
 /** A drag or resize sends a stream of events; the bounds are saved once it settles. */
 const BOUNDS_SAVE_DEBOUNCE = Duration.millis(500);
+/** Dev Vite may not answer yet, or restart; the window tries again, sooner first. */
+const DEVELOPMENT_LOAD_RETRY_DELAYS = [100, 250, 500, 1_000, 2_000].map((ms) =>
+  Duration.millis(ms),
+);
+// Chromium's net errors for a server that is not there (yet): failed (the scheme's answer while
+// Vite is gone), timed out, reset, refused, not resolved, offline, connection timed out. Not -9,
+// a handler that threw, which loading again repeats.
+const DEVELOPMENT_RETRYABLE_LOAD_ERROR_CODES = new Set([-2, -7, -101, -102, -105, -106, -118]);
 
-const { logInfo, logWarning } = makeComponentLogger("desktop-window");
-
-class DesktopSessionStatusError extends Schema.TaggedError<DesktopSessionStatusError>()(
-  "DesktopSessionStatusError",
-  { origin: Schema.String, cause: Schema.Defect() },
-) {
-  override get message(): string {
-    return `${this.origin} did not report its session status.`;
-  }
-}
-
-const SessionStatus = Schema.Struct({ authenticated: Schema.optionalKey(Schema.Boolean) });
-const decodeSessionStatus = Schema.decodeUnknownOption(SessionStatus);
+const { logWarning, logInfo } = makeComponentLogger("desktop-window");
 
 export class DesktopWindow extends Context.Service<
   DesktopWindow,
@@ -70,18 +64,12 @@ export class DesktopWindow extends Context.Service<
     readonly ensureMain: Effect.Effect<void, ElectronWindow.ElectronWindowCreateError>;
     /** Shows the window, or opens a new one; in the background it is never shown. */
     readonly activate: Effect.Effect<void, ElectronWindow.ElectronWindowCreateError>;
-    /** A restarted server keeps the window: its session cookie stays valid and the client reconnects. */
-    /** A run is ready; the window pairs with the token `bootstrapToken` derives at that time. */
-    readonly handleBackendReady: (
-      bootstrapToken: Effect.Effect<Redacted.Redacted<string>>,
-    ) => Effect.Effect<void>;
-    readonly handleBackendNotReady: Effect.Effect<void>;
     /** Opens an http(s) link in the system browser, which in the background would come to the front. */
     readonly openExternal: (
       url: string,
     ) => Effect.Effect<void, ElectronShell.ElectronShellOpenExternalError>;
     readonly syncAppearance: Effect.Effect<void>;
-    /** The window and the pages shown before the app loads follow `source`, also after a relaunch. */
+    /** The window follows `source`, also after a relaunch. */
     readonly setTheme: (
       source: DesktopThemeSource,
     ) => Effect.Effect<void, ElectronTheme.ElectronThemeSetSourceError>;
@@ -89,26 +77,6 @@ export class DesktopWindow extends Context.Service<
     readonly flushMainWindowBounds: Effect.Effect<void>;
   }
 >()("@toolspell/desktop/window/DesktopWindow") {}
-
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-
-/** A self-contained page in the web app's colours; Electron maps nativeTheme to the media query. */
-const localPage = (body: string) => {
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Toolspell</title><style>
-html,body{margin:0;height:100%;background:${COLORS.light.background};color:${COLORS.light.text}}
-@media (prefers-color-scheme:dark){html,body{background:${COLORS.dark.background};color:${COLORS.dark.text}}}
-body{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;font:14px system-ui,sans-serif;text-align:center;-webkit-user-select:none;user-select:none}
-a{color:inherit;border:1px solid currentColor;border-radius:6px;padding:6px 14px;text-decoration:none}
-</style></head><body>${body}</body></html>`;
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
-};
-
-const startupPage = (migration: DatabaseMigrationProgress | null) =>
-  localPage(
-    migration === null
-      ? "Starting Toolspell…"
-      : `Upgrading the database (${migration.current} of ${migration.total})…`,
-  );
 
 const decodeExternalUrl = Schema.decodeUnknownOption(DesktopExternalUrl);
 
@@ -119,8 +87,6 @@ interface SavedBounds {
 
 const sameBounds = Schema.toEquivalence(DesktopAppSettings.DesktopWindowBounds);
 
-const isLocalPage = (url: string) => url.startsWith("data:");
-
 // did-fail-load already reports a failed load, so its rejected promise adds nothing.
 const ignoreLoadFailure = () => {};
 
@@ -130,22 +96,6 @@ const originOf = (url: string) => {
   } catch {
     return "about:blank";
   }
-};
-
-const showStartupPage = (
-  window: Electron.BrowserWindow,
-  migration: DatabaseMigrationProgress | null,
-) => {
-  const page = startupPage(migration);
-  if (window.webContents.getURL() !== page) window.loadURL(page).catch(ignoreLoadFailure);
-};
-
-/** Its link only has to navigate: the window intercepts it and loads the app again. */
-const showRetryPage = (window: Electron.BrowserWindow, reason: string, origin: string) => {
-  const page = localPage(
-    `<div>Toolspell could not load.</div><div>${escapeHtml(reason)}</div><a href="${escapeHtml(origin)}/">Try again</a>`,
-  );
-  window.loadURL(page).catch(ignoreLoadFailure);
 };
 
 const make = Effect.gen(function* () {
@@ -159,29 +109,19 @@ const make = Effect.gen(function* () {
   const electronTheme = yield* ElectronTheme.ElectronTheme;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const devWebProof = yield* Effect.context<
-    HttpClient.HttpClient | SecureRandom.SecureRandom | Mac.Mac
-  >();
-  const { background } = environment;
+  const { background, isDevelopment } = environment;
+  const appUrl = getDesktopUrl(isDevelopment);
   const mainWindowMutex = yield* Semaphore.make(1);
   const opened = yield* Ref.make(false);
   const flushBounds = yield* Ref.make<Effect.Effect<void>>(Effect.void);
 
   const windowBackground = Effect.map(
     electronTheme.shouldUseDarkColors,
-    (dark) => COLORS[dark ? "dark" : "light"].background,
+    (dark) => BACKGROUND[dark ? "dark" : "light"],
   );
 
-  /** Electron needs the answer inside its event, so this one is synchronous. */
-  const isAppUrl = (url: string) => {
-    const origins = Ref.getUnsafe(state.origins);
-    if (Option.isNone(origins)) return false;
-    try {
-      return new URL(url).origin === origins.value.web;
-    } catch {
-      return false;
-    }
-  };
+  /** The app's own scheme and host; its port-free origin never changes. */
+  const isAppUrl = (url: string) => isDesktopAppUrl(url, isDevelopment);
 
   const openExternal = Effect.fn("DesktopWindow.openExternal")(function* (url: string) {
     if (background) {
@@ -211,55 +151,11 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  /** Pair only when this profile has no live session, so restarts do not pile up sessions. */
-  const entryPath = Effect.fn("DesktopWindow.entryPath")(function* (
-    origin: string,
-    bootstrapToken: Effect.Effect<Redacted.Redacted<string>>,
-  ) {
-    const response = yield* electronSession.fetch(`${origin}${AUTH_SESSION_PATH}`, {
-      credentials: "include",
-      redirect: "error",
-    });
-    const body = yield* Effect.tryPromise({
-      try: () => response.json(),
-      catch: (cause) => new DesktopSessionStatusError({ origin, cause }),
-    });
-    const authenticated = Option.exists(
-      decodeSessionStatus(body),
-      (status) => status.authenticated === true,
-    );
-    if (authenticated) return "/";
-    // Derived now: the token the run started with may be from an earlier time window.
-    return `/pair#token=${Redacted.value(yield* bootstrapToken)}`;
-  });
-
-  /** Loads the app, or the startup page while the server is not ready. */
+  /** Loads the app; the web app waits for the server itself. */
   const loadApp: Effect.Effect<void> = Effect.gen(function* () {
     const target = yield* electronWindow.main;
-    if (Option.isNone(target)) return;
-    const window = target.value;
-    const origins = yield* Ref.get(state.origins);
-    const token = yield* Ref.get(state.bootstrapToken);
-    if (Option.isNone(origins) || Option.isNone(token)) {
-      return showStartupPage(window, yield* SubscriptionRef.get(state.databaseMigrationProgress));
-    }
-    const { server, web } = origins.value;
-    yield* Effect.gen(function* () {
-      if (web !== server) {
-        yield* proveDevWeb(web, environment.devWebSecret).pipe(Effect.provide(devWebProof));
-      }
-      // The run that was ready may have exited while Vite was proving itself.
-      if (Option.isNone(yield* Ref.get(state.bootstrapToken))) return;
-      const url = `${web}${yield* entryPath(web, token.value)}`;
-      // did-fail-load reports a failed load with the retry page.
-      if (!window.isDestroyed()) yield* Effect.promise(() => window.loadURL(url).catch(() => {}));
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          if (!window.isDestroyed()) showRetryPage(window, error.message, web);
-        }),
-      ),
-    );
+    if (Option.isNone(target) || target.value.isDestroyed()) return;
+    target.value.loadURL(appUrl).catch(ignoreLoadFailure);
   }).pipe(Effect.withSpan("DesktopWindow.loadApp"));
 
   const reveal = (window: Electron.BrowserWindow) =>
@@ -432,6 +328,11 @@ const make = Effect.gen(function* () {
       if (environment.platform === "linux") contents.once("did-finish-load", revealOnce);
     }
 
+    const load = (url: string) => {
+      if (!window.isDestroyed()) window.loadURL(url).catch(ignoreLoadFailure);
+    };
+    const showLoadFailure = (reason: string) => load(loadFailedUrl(isDevelopment, reason));
+
     const openIfExternal = (url: string) => {
       const external = decodeExternalUrl(url);
       if (Option.isSome(external)) run(openLink(window, external.value.href));
@@ -443,11 +344,6 @@ const make = Effect.gen(function* () {
       return { action: "deny" };
     });
     contents.on("will-navigate", (event, url) => {
-      if (isLocalPage(contents.getURL())) {
-        event.preventDefault();
-        run(loadApp);
-        return;
-      }
       if (isAppUrl(url)) return;
       event.preventDefault();
       openIfExternal(url);
@@ -458,15 +354,66 @@ const make = Effect.gen(function* () {
       if (isAppUrl(details.url)) return;
       details.preventDefault();
       run(logWarning("Blocked a redirect.", { origin: originOf(details.url) }));
-      if (details.isMainFrame) {
-        showRetryPage(window, "It redirected to another origin.", originOf(details.url));
-      }
+      if (details.isMainFrame) showLoadFailure("It redirected to another origin.");
+    });
+
+    let retryIndex = 0;
+    let retry: Fiber.Fiber<void> | undefined;
+    // The route that failed, so a retry keeps it.
+    let retryUrl = appUrl;
+    const clearRetry = () => {
+      const fiber = retry;
+      retry = undefined;
+      if (fiber !== undefined) run(Fiber.interrupt(fiber));
+    };
+    const scheduleRetry = (url: string) => {
+      retryUrl = url;
+      if (retry !== undefined) return undefined;
+      const delay =
+        DEVELOPMENT_LOAD_RETRY_DELAYS[
+          Math.min(retryIndex, DEVELOPMENT_LOAD_RETRY_DELAYS.length - 1)
+        ]!;
+      retryIndex += 1;
+      retry = run(
+        Effect.sleep(delay).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              retry = undefined;
+              load(retryUrl);
+            }),
+          ),
+        ),
+      );
+      return Duration.toMillis(delay);
+    };
+    contents.on("did-finish-load", () => {
+      if (!isAppUrl(contents.getURL())) return;
+      clearRetry();
+      retryIndex = 0;
     });
 
     contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
       // A load another load replaced reports ERR_ABORTED; that is not a failure.
-      if (!isMainFrame || code === ERR_ABORTED || isLocalPage(url)) return;
-      showRetryPage(window, `${description} (${code})`, originOf(url));
+      if (!isMainFrame || code === ERR_ABORTED) return;
+      // In development, Vite may not be up yet; packaged files on disk do not come back by waiting.
+      const retryInMs =
+        isDevelopment &&
+        DEVELOPMENT_RETRYABLE_LOAD_ERROR_CODES.has(code) &&
+        isAppUrl(url) &&
+        !isLoadFailedUrl(url, isDevelopment)
+          ? scheduleRetry(url)
+          : undefined;
+      run(
+        logWarning("The window failed to load.", {
+          code,
+          description,
+          origin: originOf(url),
+          ...(retryInMs === undefined ? {} : { retryInMs }),
+        }),
+      );
+      if (retryInMs === undefined && retry === undefined && !isLoadFailedUrl(url, isDevelopment)) {
+        showLoadFailure(`${description} (${code})`);
+      }
     });
 
     let rendererReloads: ReadonlyArray<number> = [];
@@ -517,28 +464,30 @@ const make = Effect.gen(function* () {
       run(electronMenu.popupTemplate({ window, template }));
     });
 
-    showStartupPage(window, yield* SubscriptionRef.get(state.databaseMigrationProgress));
+    // Desktop IPC answers only the main window, so it is registered before its page can call.
     yield* electronWindow.setMain(window);
-    window.on("closed", () => run(electronWindow.clearMain(window)));
-    // Proving dev Vite can take minutes; activation must not wait behind it.
-    if (Option.isSome(yield* Ref.get(state.bootstrapToken))) run(loadApp);
+    const windowScope = yield* Scope.make();
+    yield* electronSession
+      .rewriteRequestHeaders(REMOTE_REQUEST_URL_PATTERNS, (details) =>
+        stripDesktopOriginHeaders(
+          {
+            desktopOrigin: getDesktopOrigin(isDevelopment),
+            mainWebContentsId: contents.id,
+            devServerOrigin: Option.getOrUndefined(environment.devWebOrigin),
+            isDevelopment,
+          },
+          details,
+        ),
+      )
+      .pipe(Scope.provide(windowScope));
+    window.on("closed", () => {
+      clearRetry();
+      run(
+        Scope.close(windowScope, Exit.void).pipe(Effect.andThen(electronWindow.clearMain(window))),
+      );
+    });
+    load(appUrl);
   }).pipe(Effect.withSpan("DesktopWindow.createMain"));
-
-  // A starting server's database upgrade shows on the startup page, step by step. Subscribed
-  // now, so no change is missed; the first item is the value now, which a new window reads.
-  const migrationChanges = yield* PubSub.subscribe(state.databaseMigrationProgress.pubsub);
-  yield* Stream.fromSubscription(migrationChanges).pipe(
-    Stream.drop(1),
-    Stream.runForEach((migration) =>
-      Effect.gen(function* () {
-        const main = yield* electronWindow.main;
-        if (Option.isNone(main) || main.value.isDestroyed()) return;
-        if (Option.isSome(yield* Ref.get(state.bootstrapToken))) return;
-        if (isLocalPage(main.value.webContents.getURL())) showStartupPage(main.value, migration);
-      }),
-    ),
-    Effect.forkScoped,
-  );
 
   const showOrCreateMain = Effect.gen(function* () {
     if (yield* Ref.get(state.quitting)) return;
@@ -556,14 +505,6 @@ const make = Effect.gen(function* () {
     activate: Effect.gen(function* () {
       if (yield* Ref.get(opened)) yield* showOrCreateMain;
     }).pipe(Effect.withSpan("DesktopWindow.activate")),
-    handleBackendReady: Effect.fn("DesktopWindow.handleBackendReady")(function* (bootstrapToken) {
-      yield* Ref.set(state.bootstrapToken, Option.some(bootstrapToken));
-      const main = yield* electronWindow.main;
-      if (Option.isSome(main) && !isAppUrl(main.value.webContents.getURL())) yield* loadApp;
-    }),
-    handleBackendNotReady: Ref.set(state.bootstrapToken, Option.none()).pipe(
-      Effect.withSpan("DesktopWindow.handleBackendNotReady"),
-    ),
     openExternal,
     syncAppearance: Effect.gen(function* () {
       const main = yield* electronWindow.main;

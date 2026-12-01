@@ -247,8 +247,8 @@ const main = async () => {
     );
   }
 
-  // The desktop window loads Vite where only Vite can listen: `localhost` binds one family, so
-  // another process could hold the other one.
+  // dev:desktop's window scheme forwards to Vite where only Vite can listen: `localhost` binds one
+  // family, so another process could hold the other one.
   const webHost = args.host ?? (isDesktop ? "127.0.0.1" : undefined);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -256,6 +256,10 @@ const main = async () => {
     // Browsers only talk to Vite, so the server stays on loopback whatever the shell sets.
     TOOLSPELL_HOST: "127.0.0.1",
     TOOLSPELL_PORT: String(serverPort),
+    // Vite's address. The server prints it in links; dev:desktop's app forwards its window there
+    // and names it to the server it starts. No server origin goes into the bundle: the desktop
+    // window gets the server's address from the bridge at runtime. vite.config.ts pins HMR to
+    // dev:desktop's default host.
     TOOLSPELL_WEB_URL: `http://${webHost && webHost !== "0.0.0.0" ? webHost : "localhost"}:${webPort}`,
     PORT: String(webPort),
     // Browsers only talk to Vite, which proxies to the server, so only Vite is exposed.

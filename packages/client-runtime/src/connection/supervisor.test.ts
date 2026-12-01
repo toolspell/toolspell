@@ -39,6 +39,7 @@ const prepared: PreparedConnection = {
   httpBaseUrl: target.httpBaseUrl,
   socketUrl: `ws://toolspell.test/ws?protocol=${PROTOCOL_VERSION}`,
   scopes: ["read"],
+  pairable: true,
   target,
 };
 const unavailable = new ConnectionTransientError({ environmentId, reason: "endpoint-unavailable" });

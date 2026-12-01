@@ -43,12 +43,13 @@ boundary.
    device grants more than it holds.
 3. A pairing token works twice, after expiry, or is recoverable from stored data. A session token
    or WebSocket ticket is forged, or signs in with a copy of the database but not the home's
-   secrets directory. A desktop bootstrap token works outside its time windows or without the
-   launch's secret.
+   secrets directory. A desktop bootstrap token works outside its time windows, without the
+   run's secret, or anywhere but the token route.
 4. A session keeps working after revocation or expiry, including an already open socket.
 5. A credential leaks into logs, URLs sent to the server, process listings, or child environments.
 6. Rendered content runs script in the app's origin or reaches the desktop preload bridge.
-7. The desktop window navigates to, or loads, an origin other than its server.
+7. The desktop window navigates to, or loads, an origin other than its own app origin, or its
+   bearer token reaches anything but the server the app started.
 8. A page from another origin, including another port on the same host, opens the socket, pairs,
    reads a response with credentials, or is authenticated by the session cookie.
 
@@ -59,8 +60,8 @@ boundary.
 - The server binds to loopback by default. Exposing it with `--host` is the user's choice; use a
   trusted network such as a tailnet.
 - A session lasts 30 days and does not renew itself. Revocation ends a lost device's access sooner.
-- The desktop app's bootstrap token works repeatedly while its app runs: it is derived from a secret
-  the app keeps in memory for one launch, and works for at most a day and a half.
+- The desktop app's bootstrap token works repeatedly while its server runs: it is derived from a
+  secret the app keeps in memory for one server run, and works for at most a day and a half.
 - A WebSocket ticket travels in the socket URL. It opens one socket of its session, once, within
   five minutes, and request traces redact it.
 - Any origin may read the HTTP API without credentials, so bearer clients on other origins work.
@@ -95,11 +96,17 @@ boundary.
   (web permission requests denied), [`DesktopIpc.ts`](apps/desktop/src/ipc/DesktopIpc.ts) (sender
   checks), [`desktopIpc.ts`](packages/contracts/src/desktopIpc.ts) (payload schemas),
   [`preload.ts`](apps/desktop/src/preload.ts)
-- Desktop loads only its own server: [`readiness.ts`](apps/desktop/src/backend/readiness.ts) (the
-  spawned server's ready signal, Vite's proof in development),
-  [`DesktopWindow.ts`](apps/desktop/src/window/DesktopWindow.ts) (no load before it),
-  [`DesktopApp.ts`](apps/desktop/src/app/DesktopApp.ts) (no request before it)
-- Content Security Policy on the served app: [`http.ts`](apps/server/src/http.ts)
+- Desktop loads only its own app and talks only to its own server:
+  [`ElectronProtocol.ts`](apps/desktop/src/electron/ElectronProtocol.ts) (the app's scheme: the
+  built client, or dev Vite once it proved itself),
+  [`readiness.ts`](apps/desktop/src/backend/readiness.ts) (the spawned server's ready signal, Vite's
+  proof in development), [`DesktopApp.ts`](apps/desktop/src/app/DesktopApp.ts) (no request to the
+  server's origin before it),
+  [`DesktopLocalEnvironmentAuth.ts`](apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts) (the
+  bearer token, exchanged only with a ready run)
+- Content Security Policy on the served app: [`http.ts`](apps/server/src/http.ts), and in the
+  desktop app [`ElectronProtocol.ts`](apps/desktop/src/electron/ElectronProtocol.ts), both from
+  [`webClientHeaders.ts`](packages/shared/src/webClientHeaders.ts)
 
 ## How to audit and triage
 

@@ -44,12 +44,14 @@ export class DesktopEnvironment extends Context.Service<
     readonly logDir: Option.Option<string>;
     readonly preloadPath: string;
     readonly serverEntryPath: string;
+    /** The built web client the server bundle ships, which the window loads without dev Vite. */
+    readonly clientAssetsDir: string;
     /** The home the server runs in, resolved as the server would, so the app can check its lock. */
     readonly serverHome: string;
     readonly devIcons: Option.Option<DesktopIcons>;
     /** The dev runner fixes the port, because Vite proxies to it. */
     readonly configuredPort: Option.Option<number>;
-    /** Where a development window loads the app instead of the server: the dev runner's Vite. */
+    /** The dev runner's Vite, which a development window's scheme forwards to instead of the files. */
     readonly devWebOrigin: Option.Option<string>;
     /** dev:desktop's shared secret; Vite answers challenges with it. */
     readonly devWebSecret: Option.Option<Redacted.Redacted<string>>;
@@ -105,6 +107,9 @@ const make = Effect.fn("DesktopEnvironment.make")(function* (
     serverEntryPath: input.isPackaged
       ? path.join(input.resourcesPath, "server", "bin.mjs")
       : path.join(input.appPath, "..", "server", "src", "bin.ts"),
+    clientAssetsDir: input.isPackaged
+      ? path.join(input.resourcesPath, "server", "client")
+      : path.join(input.appPath, "..", "server", "dist", "client"),
     serverHome,
     devIcons: isDevelopment
       ? Option.some({
@@ -140,6 +145,7 @@ const testDefaults: Omit<DesktopEnvironment["Service"], "path"> = {
   logDir: Option.some("/toolspell/desktop/logs"),
   preloadPath: "/toolspell/dist-electron/preload.cjs",
   serverEntryPath: "/toolspell/apps/server/src/bin.ts",
+  clientAssetsDir: "/toolspell/apps/server/dist/client",
   serverHome: "/toolspell/.toolspell",
   devIcons: Option.none(),
   configuredPort: Option.none(),

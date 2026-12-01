@@ -16,6 +16,9 @@ const EXPECTED_BRIDGE: ReadonlyArray<keyof DesktopBridge> = [
   "appVersion",
   "openExternal",
   "setTheme",
+  "getLocalBackend",
+  "getBearerToken",
+  "getDatabaseMigrationProgress",
 ];
 const EXECUTION_TIMEOUT_MS = 1_000;
 
@@ -58,6 +61,7 @@ export const runtimeImports = (source: string): ReadonlyArray<string> => {
 /** Throws with a readable reason when the bundle would fail in Electron's sandbox. */
 export const verifyPreloadBundle = (source: string) => {
   const exposed = new Map<string, unknown>();
+  // No sendSync: one while the preload loads would hold the page on the main process.
   const ipcRenderer = { invoke: () => Promise.resolve(undefined), on: () => undefined };
   const electron = {
     contextBridge: { exposeInMainWorld: (name: string, api: unknown) => exposed.set(name, api) },

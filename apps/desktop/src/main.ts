@@ -26,10 +26,12 @@ import * as DesktopStartupFailure from "./app/DesktopStartupFailure.ts";
 import * as DesktopState from "./app/DesktopState.ts";
 import * as DesktopUncaughtErrors from "./app/DesktopUncaughtErrors.ts";
 import * as DesktopBackendManager from "./backend/DesktopBackendManager.ts";
+import * as DesktopLocalEnvironmentAuth from "./backend/DesktopLocalEnvironmentAuth.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
 import * as ElectronIpcMain from "./electron/ElectronIpcMain.ts";
 import * as ElectronMenu from "./electron/ElectronMenu.ts";
+import * as ElectronProtocol from "./electron/ElectronProtocol.ts";
 import * as ElectronSession from "./electron/ElectronSession.ts";
 import * as ElectronShell from "./electron/ElectronShell.ts";
 import * as ElectronTheme from "./electron/ElectronTheme.ts";
@@ -54,6 +56,7 @@ const layerElectron = Layer.mergeAll(
   ElectronDialog.layer,
   ElectronIpcMain.layer,
   ElectronMenu.layer,
+  ElectronProtocol.layer,
   ElectronSession.layer,
   ElectronShell.layer,
   ElectronTheme.layer,
@@ -83,7 +86,7 @@ const layerDesktopWindow = DesktopLifecycle.layer.pipe(
 // Everything up to the identity is synchronous and runs before Electron's ready event. Shutdown
 // is built next, so it releases last and marks the quit complete only once the logs are written.
 const layerDesktopRuntime = Layer.mergeAll(
-  DesktopBackendManager.layer,
+  DesktopLocalEnvironmentAuth.layer.pipe(Layer.provideMerge(DesktopBackendManager.layer)),
   DesktopApplicationMenu.layer,
   DesktopIpc.layer,
   layerDesktopWindow,

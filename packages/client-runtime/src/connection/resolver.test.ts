@@ -20,14 +20,19 @@ const target = new PrimaryConnectionTarget({
 });
 
 /** Answers each request by its path, as a server would, and records what the client asked. */
-const fakeServer = (routes: Record<string, Response | (() => Response)>) => {
+type Route = Response | ((request: { readonly headers: Headers }) => Response);
+
+const fakeServer = (routes: Record<string, Route>) => {
   const requests: Array<string> = [];
   const layer = Layer.succeed(HttpClient.HttpClient)(
     HttpClient.make((request, url) =>
       Effect.sync(() => {
         requests.push(`${request.method} ${url.pathname}`);
         const route = routes[url.pathname] ?? new Response(null, { status: 404 });
-        const response = typeof route === "function" ? route() : route;
+        const response =
+          typeof route === "function"
+            ? route({ headers: new Headers(request.headers as Record<string, string>) })
+            : route;
         return HttpClientResponse.fromWeb(request, response);
       }),
     ),
@@ -36,7 +41,7 @@ const fakeServer = (routes: Record<string, Response | (() => Response)>) => {
 };
 
 const prepare = (
-  routes: Record<string, Response | (() => Response)>,
+  routes: Record<string, Route>,
   credential: PrimaryConnectionTarget["credential"] = target.credential,
 ) => {
   const server = fakeServer({
@@ -79,6 +84,7 @@ describe("access check before the socket", () => {
       assert.isTrue(result._tag === "Success");
       if (result._tag !== "Success") return;
       assert.deepStrictEqual(result.success.scopes, ["read", "operate"]);
+      assert.isTrue(result.success.pairable);
       assert.strictEqual(
         result.success.socketUrl,
         `ws://toolspell.test:3883/ws?protocol=${PROTOCOL_VERSION}`,
@@ -132,6 +138,12 @@ describe("access check before the socket", () => {
     }),
   );
 
+  const DESKTOP_AUTH = {
+    policy: "desktop-managed-local",
+    bootstrapMethods: ["desktop-bootstrap"],
+    sessionMethods: ["bearer-access-token"],
+  };
+
   it.effect("tells a browser when the server takes no pairing links", () =>
     Effect.gen(function* () {
       const { result } = yield* prepare({
@@ -139,11 +151,7 @@ describe("access check before the socket", () => {
         "/api/auth/session": Response.json({
           authenticated: false,
           scopes: [],
-          auth: {
-            policy: "desktop-managed-local",
-            bootstrapMethods: ["desktop-bootstrap"],
-            sessionMethods: ["bearer-access-token"],
-          },
+          auth: DESKTOP_AUTH,
         }),
       });
       assert.isTrue(result._tag === "Failure" && result.failure._tag === "ConnectionUnpairedError");
@@ -152,22 +160,41 @@ describe("access check before the socket", () => {
     }),
   );
 
+  it.effect("tells a paired client when the server takes no pairing links", () =>
+    Effect.gen(function* () {
+      const { result } = yield* prepare({
+        "/health": health(PROTOCOL_VERSION),
+        "/api/auth/session": Response.json({
+          authenticated: true,
+          scopes: ["read", "operate", "admin"],
+          auth: DESKTOP_AUTH,
+        }),
+      });
+      assert.isTrue(result._tag === "Success" && !result.success.pairable);
+    }),
+  );
+
   it.effect("asks a bearer client's provider again once instead of showing pairing", () =>
     Effect.gen(function* () {
-      let renewals = 0;
+      const renewed: Array<string> = [];
+      const sent: Array<string | null> = [];
       const credential = new BearerCredential({
         provider: {
           current: Effect.succeed(Redacted.make("revoked")),
-          renew: Effect.sync(() => {
-            renewals += 1;
-            return Redacted.make("also-revoked");
-          }),
+          renew: (refused) =>
+            Effect.sync(() => {
+              renewed.push(Redacted.value(refused));
+              return Redacted.make("also-revoked");
+            }),
         },
       });
       const { result, requests } = yield* prepare(
         {
           "/health": health(PROTOCOL_VERSION),
-          "/api/auth/session": () => Response.json({ authenticated: false, scopes: [] }),
+          "/api/auth/session": (request) => {
+            sent.push(request.headers.get("authorization"));
+            return Response.json({ authenticated: false, scopes: [] });
+          },
         },
         credential,
       );
@@ -176,7 +203,9 @@ describe("access check before the socket", () => {
           result.failure._tag === "ConnectionTransientError" &&
           result.failure.reason === "unauthorized",
       );
-      assert.strictEqual(renewals, 1);
+      // Each check names its token, and the renewal the one the server refused.
+      assert.deepStrictEqual(sent, ["Bearer revoked", "Bearer also-revoked"]);
+      assert.deepStrictEqual(renewed, ["revoked"]);
       assert.deepStrictEqual(requests, [
         "GET /.well-known/toolspell/environment",
         "GET /health",

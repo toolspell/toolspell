@@ -90,6 +90,8 @@ export interface PreparedConnection {
   readonly socketUrl: string;
   /** The scopes of this client's session, read with the access check. */
   readonly scopes: ReadonlyArray<AuthScope>;
+  /** Whether the server takes pairing links, from its auth policy. */
+  readonly pairable: boolean;
   readonly target: ConnectionTarget;
 }
 

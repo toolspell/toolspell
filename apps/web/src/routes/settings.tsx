@@ -1,5 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { STANDARD_AUTH_SCOPES, type AuthSession, type PairingGrant } from "@toolspell/contracts";
+import { STANDARD_AUTH_SCOPES, type AuthSession } from "@toolspell/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -12,7 +12,8 @@ import { FieldError } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { atoms, errorMessage, preferences } from "~/client";
 import { confirm } from "~/confirmDialog";
-import { isDesktop } from "~/env";
+import { pairingLinkUrl } from "~/connection/pairingLink";
+import { desktopBridge } from "~/env";
 import { useAction } from "~/hooks/useAction";
 import { useRelativeTime } from "~/hooks/useRelativeTime";
 import { THEME_IDS, THEMES, type ThemePreference } from "~/theme";
@@ -55,8 +56,8 @@ function SettingsPage() {
         </p>
         <ThemePicker />
       </div>
-      {/* The desktop window pairs once per launch, so signed out it would wait for a relaunch. */}
-      {!isDesktop && <ThisDevice />}
+      {/* The desktop app signs its window in by itself, so signing out would sign straight back in. */}
+      {desktopBridge() === undefined && <ThisDevice />}
       {canManageDevices && <Devices />}
     </section>
   );
@@ -93,15 +94,21 @@ function ThisDevice() {
 
 function Devices() {
   const sessions = useAtomValue(atoms.sessionsAtom);
-  const canCreateLink = useAtomValue(atoms.permissionAtom("auth.createPairingGrant"));
+  const access = useAtomValue(atoms.accessAtom);
+  // A server whose policy takes no pairing links, such as the desktop app's, refuses to mint one.
+  const canCreateLink =
+    useAtomValue(atoms.permissionAtom("auth.createPairingGrant")) &&
+    access.status === "paired" &&
+    access.pairable;
   const createPairingGrant = useAtomSet(atoms.createPairingGrantAtom, { mode: "promise" });
-  const [grant, setGrant] = useState<PairingGrant | null>(null);
-  const createLink = useAction(
-    async () => setGrant(await createPairingGrant(STANDARD_AUTH_SCOPES)),
-    "Could not create a pairing link",
+  const [link, setLink] = useState<{ readonly url: string; readonly expiresAt: number } | null>(
+    null,
   );
+  const createLink = useAction(async () => {
+    const grant = await createPairingGrant(STANDARD_AUTH_SCOPES);
+    setLink({ url: pairingLinkUrl(grant.token), expiresAt: grant.expiresAt });
+  }, "Could not create a pairing link");
 
-  const link = grant && `${window.location.origin}/pair#token=${grant.token}`;
   const list = AsyncResult.value(sessions);
   const loadError = AsyncResult.isFailure(sessions)
     ? errorMessage(Cause.squash(sessions.cause))
@@ -130,9 +137,9 @@ function Devices() {
       )}
       {link && (
         <div className="flex flex-col gap-1 rounded-md border p-3 text-sm">
-          <code className="break-all">{link}</code>
+          <code className="break-all">{link.url}</code>
           <span className="text-xs text-muted-foreground">
-            Expires at {new Date(grant.expiresAt).toLocaleTimeString()}.
+            Expires at {new Date(link.expiresAt).toLocaleTimeString()}.
           </span>
         </div>
       )}
@@ -175,7 +182,7 @@ function SessionRow({ session }: { readonly session: AuthSession }) {
           {session.scopes.join(", ")}
         </p>
       </div>
-      {/* This device signs out under "This browser", where the desktop app can leave it out. */}
+      {/* This browser signs out above; the desktop app has no sign-out. */}
       {canRevoke && !session.current && (
         <Button variant="destructive" size="sm" disabled={revoke.pending} onClick={ask}>
           {revoke.slow && <Spinner data-icon="inline-start" />}

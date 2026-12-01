@@ -17,14 +17,19 @@ export const DesktopBackendBootstrap = Schema.Struct({
   /** Absent leaves the server's own default home. */
   home: Schema.optionalKey(Schema.String),
   /**
+   * Where a browser opens the app for this server, for the links the server prints, such as
+   * dev:desktop's Vite. Absent means the server's own origin, which serves the built client.
+   */
+  webOrigin: Schema.optionalKey(Schema.String),
+  /**
    * Admin bootstrap credential for this run. With `bootstrapSecret`, a token derived from it for
-   * the launch's window; without one, the server accepts this token itself for a day.
+   * the run's start window; without one, the server accepts this token itself for a day.
    */
   bootstrapToken: Schema.String,
   /**
-   * Fresh per app launch, never persisted: 32 random bytes as hex. The server accepts tokens
-   * derived from it for the current time window (`@toolspell/shared/desktopBootstrapToken`), so
-   * the app can sign in again while it runs.
+   * Fresh per run, never persisted: 32 random bytes as hex. The server accepts tokens derived
+   * from it for the current time window (`@toolspell/shared/desktopBootstrapToken`), so the app
+   * can sign in again while the run lasts.
    */
   bootstrapSecret: Schema.optionalKey(Schema.String.check(Schema.isMinLength(64))),
   /** Where the server writes `ServerReady` once it serves requests. */

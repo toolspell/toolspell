@@ -60,6 +60,10 @@
     "./secretToken": {
       "types": "./src/secretToken.ts",
       "import": "./src/secretToken.ts"
+    },
+    "./webClientHeaders": {
+      "types": "./src/webClientHeaders.ts",
+      "import": "./src/webClientHeaders.ts"
     }
   },
   "scripts": {

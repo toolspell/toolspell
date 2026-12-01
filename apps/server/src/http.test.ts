@@ -769,6 +769,18 @@ describe("desktop sessions", () => {
         assert.deepInclude(yield* grants.consume(token), { scopes: STANDARD_AUTH_SCOPES });
       }).pipe(Effect.scoped),
     );
+
+    it.effect("the app's credential opens no cookie session at the pair route", () =>
+      Effect.gen(function* () {
+        const origin = yield* serverOrigin;
+        const response = yield* HttpClientRequest.post(`${origin}${PAIR_PATH}`).pipe(
+          HttpClientRequest.bodyJsonUnsafe({ token: "launcher-token" }),
+          HttpClient.execute,
+        );
+        assert.strictEqual(response.status, 401);
+        assert.isUndefined(response.headers["set-cookie"]);
+      }),
+    );
   });
 });
 
@@ -1023,14 +1035,19 @@ describe("ready signal", () => {
   it.live("is sent once the origin serves requests and accepts the launcher's token", () =>
     Effect.gen(function* () {
       const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
-      const announced = yield* Deferred.make<{ origin: string; pairStatus: number }>();
+      const announced = yield* Deferred.make<{ origin: string; exchangeStatus: number }>();
       const announce = (origin: string) =>
-        HttpClientRequest.post(`${origin}${PAIR_PATH}`).pipe(
-          HttpClientRequest.bodyJsonUnsafe({ token: "launcher-token" }),
+        HttpClientRequest.post(`${origin}${TOKEN_PATH}`).pipe(
+          HttpClientRequest.bodyUrlParams({
+            grant_type: AuthTokenExchangeGrantType,
+            subject_token: "launcher-token",
+            subject_token_type: AuthEnvironmentBootstrapTokenType,
+            requested_token_type: AuthAccessTokenType,
+          }),
           client.execute,
           Effect.orDie,
           Effect.flatMap((response) =>
-            Deferred.succeed(announced, { origin, pairStatus: response.status }),
+            Deferred.succeed(announced, { origin, exchangeStatus: response.status }),
           ),
         );
       const server = layerServing(announce).pipe(
@@ -1041,8 +1058,8 @@ describe("ready signal", () => {
         ),
       );
       const context = yield* Layer.build(server);
-      const { origin, pairStatus } = yield* Deferred.await(announced);
-      assert.strictEqual(pairStatus, 200);
+      const { origin, exchangeStatus } = yield* Deferred.await(announced);
+      assert.strictEqual(exchangeStatus, 200);
       assert.strictEqual(origin, yield* serverOrigin.pipe(Effect.provide(context)));
     }).pipe(Effect.scoped),
   );

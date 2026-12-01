@@ -19,7 +19,7 @@ const deriveToken = Effect.fnUntraced(function* (secret: string, window: number)
   return formatSecretToken("pair", tag);
 }, Effect.orDie);
 
-/** The token the desktop app signs in with now, derived from its launch's secret. */
+/** The token the desktop app signs in with now, derived from its server run's secret. */
 export const currentDesktopBootstrapToken = Effect.fn("desktopBootstrapToken.current")(
   (secret: string, nowMs: number) => deriveToken(secret, windowIndex(nowMs)),
 );

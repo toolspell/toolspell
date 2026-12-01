@@ -1,24 +1,11 @@
-// The default session's permission handlers, request filter, and fetch. T3 Code has no such
-// service; it follows the shape of the other Electron services adapted from it.
+// The default session's permission handlers and request filters. T3 Code has no such service; it
+// follows the shape of the other Electron services adapted from it.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
-
-export class ElectronSessionFetchError extends Schema.TaggedError<ElectronSessionFetchError>()(
-  "ElectronSessionFetchError",
-  {
-    origin: Schema.String,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `${this.origin} did not answer.`;
-  }
-}
 
 export class ElectronSession extends Context.Service<
   ElectronSession,
@@ -30,21 +17,18 @@ export class ElectronSession extends Context.Service<
       urls: ReadonlyArray<string>,
       shouldCancel: () => boolean,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    /** A request with the session's cookies, as the window would send it. */
-    readonly fetch: (
-      url: string,
-      init: RequestInit,
-    ) => Effect.Effect<Response, ElectronSessionFetchError>;
+    /**
+     * Replaces the headers of requests to `urls` with what `rewrite` returns, until the scope
+     * closes; undefined sends them as they are.
+     */
+    readonly rewriteRequestHeaders: (
+      urls: ReadonlyArray<string>,
+      rewrite: (
+        details: Electron.OnBeforeSendHeadersListenerDetails,
+      ) => Record<string, string> | undefined,
+    ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("@toolspell/desktop/electron/ElectronSession") {}
-
-const originOf = (url: string) => {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return "an invalid URL";
-  }
-};
 
 const make = ElectronSession.of({
   denyAllPermissions: Effect.acquireRelease(
@@ -76,12 +60,25 @@ const make = ElectronSession.of({
       );
     },
   ),
-  fetch: Effect.fn("ElectronSession.fetch")(function (url, init) {
-    return Effect.tryPromise({
-      try: () => Electron.net.fetch(url, init),
-      catch: (cause) => new ElectronSessionFetchError({ origin: originOf(url), cause }),
-    });
-  }),
+  rewriteRequestHeaders: Effect.fn("ElectronSession.rewriteRequestHeaders")(
+    function (urls, rewrite) {
+      return Effect.acquireRelease(
+        Effect.sync(() => {
+          Electron.session.defaultSession.webRequest.onBeforeSendHeaders(
+            { urls: [...urls] },
+            (details, done) => {
+              const requestHeaders = rewrite(details);
+              done(requestHeaders === undefined ? {} : { requestHeaders });
+            },
+          );
+        }),
+        () =>
+          Effect.sync(() => {
+            Electron.session.defaultSession.webRequest.onBeforeSendHeaders(null);
+          }),
+      );
+    },
+  ),
 });
 
 export const layer = Layer.succeed(ElectronSession, make);

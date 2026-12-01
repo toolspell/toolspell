@@ -83,8 +83,9 @@ export class EnvironmentAuth extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<SessionStatus, SqlError.SqlError>;
     /**
-     * Spends a pairing token and opens a browser session with its grant's scopes. It replaces the
-     * browser's earlier session, and a desktop sign-in the desktop app's earlier one.
+     * Spends a pairing token and opens a browser session with its grant's scopes, replacing the
+     * browser's earlier session. The desktop app's credential never pairs: it would put a reusable
+     * admin credential in a page URL, so the app trades it at the token exchange instead.
      */
     readonly pair: (
       token: string,
@@ -194,8 +195,11 @@ const make = Effect.gen(function* () {
    * Spends a grant the policy takes. Run it in the caller's transaction: a refused link, such as
    * one left from a run under another policy, stays unspent. Untraced: a step of its callers.
    */
-  const consumeGrant = Effect.fnUntraced(function* (token: string) {
-    const grant = yield* grants.consume(token);
+  const consumeGrant = Effect.fnUntraced(function* (
+    token: string,
+    options?: { readonly acceptDesktopCredential?: boolean },
+  ) {
+    const grant = yield* grants.consume(token, options);
     if (grant.method === "one-time-token" && !pairingLinks) {
       return yield* new PairingLinksDisabledError();
     }
@@ -268,7 +272,6 @@ const make = Effect.gen(function* () {
           method: "browser-session-cookie",
           scopes: grant.scopes,
           label,
-          replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
           ...(previous?.method === "browser-session-cookie"
             ? { replaceSessionId: previous.id }
             : {}),
@@ -287,7 +290,7 @@ const make = Effect.gen(function* () {
     // One transaction, so a refused scope leaves the grant unspent.
     const { session, token } = yield* sql.withTransaction(
       Effect.gen(function* () {
-        const grant = yield* consumeGrant(input.token);
+        const grant = yield* consumeGrant(input.token, { acceptDesktopCredential: true });
         const scopes = grant.scopes.filter((scope) => requested?.includes(scope) ?? true);
         if (scopes.length === 0) return yield* new TokenScopeError({ reason: "not-granted" });
         return yield* sessions.issue({

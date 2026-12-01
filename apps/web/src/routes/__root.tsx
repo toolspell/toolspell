@@ -1,11 +1,14 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
 
 import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
 import { Button } from "~/components/ui/button";
 import { Toaster } from "~/components/ui/toast";
 import { atoms, pairingErrorAtom } from "~/client";
+import { databaseMigrationProgressAtom } from "~/connection/migrationProgress";
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 
 export const Route = createRootRoute({ component: RootLayout });
@@ -94,9 +97,18 @@ function RootScreen() {
   return <AppShell />;
 }
 
-// Connecting is usually fast, so its text waits and never flashes.
+// Connecting is usually fast, so its text waits and never flashes. The desktop app's server may
+// take long to start while it upgrades its database; that progress shows at once.
 function ConnectingStatus() {
   const visible = useDelayedStatus(true);
+  const migration = Option.getOrNull(
+    AsyncResult.value(useAtomValue(databaseMigrationProgressAtom)),
+  );
+  if (migration !== null) {
+    return (
+      <p role="status">{`Upgrading the database (${migration.current} of ${migration.total})…`}</p>
+    );
+  }
   if (!visible) return null;
   return <p role="status">Connecting…</p>;
 }

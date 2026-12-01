@@ -3,9 +3,9 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -13,12 +13,12 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
 
-import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronIpcMain from "../electron/ElectronIpcMain.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 
-const APP_ORIGIN = "http://127.0.0.1:3884";
+const APP_ORIGIN = "toolspell-dev://app";
 const isChannelTakenError = Schema.is(DesktopIpc.DesktopIpcChannelTakenError);
 
 const makeListeners = (): ElectronIpcMain.IpcMainListeners => ({
@@ -80,21 +80,16 @@ const layerApp = (
       }),
     ),
     Layer.provide(
-      Layer.effect(
-        DesktopState.DesktopState,
-        Effect.gen(function* () {
-          const state = yield* DesktopState.DesktopState;
-          yield* Ref.set(state.origins, Option.some({ server: APP_ORIGIN, web: APP_ORIGIN }));
-          return state;
-        }),
-      ).pipe(Layer.provide(DesktopState.layer)),
+      DesktopEnvironment.layerTest({ isDevelopment: true }).pipe(Layer.provide(NodeServices.layer)),
     ),
   );
 
 describe("DesktopIpc trust", () => {
   const appFrame = { url: `${APP_ORIGIN}/workspaces` };
   const localPage = { url: "data:text/html,Starting" };
-  const otherOrigin = { url: "http://127.0.0.1:9999/" };
+  const backendOrigin = { url: "http://127.0.0.1:3884/" };
+  const packagedOrigin = { url: "toolspell://app/" };
+  const otherHost = { url: "toolspell-dev://other/" };
 
   it.effect.each([
     { name: "the app in the main window's top frame", mainFrame: appFrame, trusted: true },
@@ -102,7 +97,9 @@ describe("DesktopIpc trust", () => {
     { name: "another window", senderId: 2, mainFrame: appFrame, trusted: false },
     { name: "a destroyed frame", senderFrame: null, mainFrame: appFrame, trusted: false },
     { name: "a local page", mainFrame: localPage, trusted: false },
-    { name: "another origin", mainFrame: otherOrigin, trusted: false },
+    { name: "the server's own origin", mainFrame: backendOrigin, trusted: false },
+    { name: "the packaged app's origin in development", mainFrame: packagedOrigin, trusted: false },
+    { name: "another host on the app's scheme", mainFrame: otherHost, trusted: false },
     {
       name: "any frame before the window exists",
       senderFrame: appFrame,

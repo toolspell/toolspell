@@ -7,12 +7,14 @@ import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@toolspell/shared/HostProcess";
 import * as Net from "@toolspell/shared/Net";
 import { homeLockPath, homeStateDir } from "@toolspell/shared/runtimeState";
+import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -24,8 +26,10 @@ import { vi } from "vite-plus/test";
 vi.mock("electron", () => ({}));
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
+import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSession from "../electron/ElectronSession.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
@@ -88,11 +92,13 @@ const layerDesktop = ({
           tail: Effect.succeed(""),
         }),
         Layer.succeed(DesktopApplicationMenu.DesktopApplicationMenu, { configure: Effect.void }),
+        Layer.succeed(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {
+          getBearerToken: () => Effect.never,
+        }),
         Layer.succeed(DesktopWindow.DesktopWindow, {
           ...unused(DesktopWindow.DesktopWindow),
-          ensureMain: Effect.void,
+          ensureMain: Effect.sync(() => calls.push("open window")),
           flushMainWindowBounds: Effect.void,
-          handleBackendReady: () => Effect.void,
         }),
         DesktopAppSettings.layerTest(),
         DesktopIpc.layerTest({ invoke: new Map(), sync: new Map() }),
@@ -113,10 +119,14 @@ const layerDesktop = ({
           showErrorBox: (title, content) =>
             Effect.sync(() => calls.push(`error box ${title}: ${content}`)),
         }),
+        Layer.succeed(ElectronProtocol.ElectronProtocol, {
+          registerDesktopProtocol: ({ scheme, environmentOrigins }) =>
+            Effect.sync(() => calls.push(`serve ${scheme} for ${environmentOrigins.join(" ")}`)),
+        }),
         Layer.succeed(ElectronSession.ElectronSession, {
           ...unused(ElectronSession.ElectronSession),
           denyAllPermissions: Effect.void,
-          cancelRequestsWhile: () => Effect.void,
+          cancelRequestsWhile: (urls) => Effect.sync(() => calls.push(`guard ${urls.join(" ")}`)),
         }),
         Layer.succeed(ElectronTheme.ElectronTheme, {
           ...unused(ElectronTheme.ElectronTheme),
@@ -129,6 +139,8 @@ const layerDesktop = ({
         }),
         Layer.succeed(ElectronShell.ElectronShell, unused(ElectronShell.ElectronShell)),
         Layer.succeed(Net.NetService, unused(Net.NetService)),
+        Layer.succeed(HttpClient.HttpClient, unused(HttpClient.HttpClient)),
+        Layer.succeed(Mac.Mac, unused(Mac.Mac)),
         Layer.succeed(HostProcess.Events, new NodeEvents.EventEmitter()),
         SecureRandom.layerWebCrypto,
         Logger.layer(
@@ -258,11 +270,18 @@ describe("DesktopApp first server", () => {
         calls,
         environment: { serverHome: home, configuredPort: Option.some(4000) },
       });
+      // The window opens at once, its origin serving before it with the port its policy names;
+      // only the server waits for the home.
+      const window = [
+        "serve toolspell-dev for http://127.0.0.1:4000",
+        "guard http://127.0.0.1:4000/* ws://127.0.0.1:4000/*",
+        "open window",
+      ];
       yield* TestClock.adjust("5 seconds");
-      assert.deepStrictEqual(calls, []);
+      assert.deepStrictEqual(calls, window);
       held[Symbol.dispose]();
       yield* TestClock.adjust("1 second");
-      assert.deepStrictEqual(calls, ["start server on 4000"]);
+      assert.deepStrictEqual(calls, [...window, "start server on 4000"]);
       yield* Fiber.interrupt(program);
     }),
   );
@@ -279,6 +298,9 @@ describe("DesktopApp first server", () => {
       yield* TestClock.adjust("1 minute");
       yield* Deferred.await(quitCalled);
       assert.deepStrictEqual(calls, [
+        "serve toolspell-dev for http://127.0.0.1:4000",
+        "guard http://127.0.0.1:4000/* ws://127.0.0.1:4000/*",
+        "open window",
         `error box This Toolspell data is in use: Another Toolspell server is using ${home}. Quit it, or the Toolspell app that started it, then open Toolspell again.`,
         "quit",
       ]);

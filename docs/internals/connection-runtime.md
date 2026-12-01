@@ -19,8 +19,12 @@ on fakes and the clock on `TestClock`.
 The [registry](../../packages/client-runtime/src/connection/registry.ts) keys connections by the
 environment id the server's descriptor reports, each with its own supervisor in its own scope.
 Today it holds one entry, the primary environment that served the client: the page origin in a
-browser. Until that target answers who it is, the client asks again with the supervisor's backoff
-and attempt timeout, so a server that was down at page load is found without a click.
+browser, and in the desktop app the address its bridge hands out once the app's server is ready
+([desktop target](../../apps/web/src/connection/desktopPrimary.ts)). The desktop target waits for
+that server however long it takes to start, such as through a database upgrade, so only the
+server's answer is timed. Until the target answers who it is, the client asks again with the
+supervisor's backoff and attempt timeout, so a server that was down at page load is found without
+a click.
 
 Every connection attempt reads the descriptor again. When another environment answers at the
 target, such as a server reinstalled on a new database, the client registers that one and closes

@@ -13,7 +13,7 @@ import * as Redacted from "effect/Redacted";
 import { Command, Flag } from "effect/cli";
 
 import packageJson from "../package.json" with { type: "json" };
-import { announceReady, readDesktopBootstrap } from "./bootstrap.ts";
+import { announceReady, launchSettings, readDesktopBootstrap } from "./bootstrap.ts";
 import { authCommand } from "./cli/auth.ts";
 import { homeDirFlag, serverHomeDir } from "./cli/config.ts";
 import { doctorCommand } from "./cli/doctor.ts";
@@ -82,21 +82,17 @@ const serverCommand = Command.make(
   },
   (flags) =>
     Effect.gen(function* () {
-      // The launcher's message is the one source for what it decides; its env and the checkout's
-      // `.env` may name another port or home.
       const bootstrap = yield* Effect.transposeOption(
         Option.map(flags.bootstrapFd, readDesktopBootstrap),
       );
-      const launched = Option.getOrUndefined(bootstrap);
+      const settings = launchSettings(bootstrap, flags);
       const config = ServerConfig.layer({
         version: packageJson.version,
-        mode: launched?.mode ?? "web",
-        homeDir: serverHomeDir(
-          launched?.home === undefined ? flags.homeDir : Option.some(launched.home),
-        ),
-        host: launched?.host ?? flags.host,
-        port: launched?.port ?? flags.port,
-        webOrigin: flags.webOrigin,
+        mode: settings.mode,
+        homeDir: serverHomeDir(settings.homeDir),
+        host: settings.host,
+        port: settings.port,
+        webOrigin: settings.webOrigin,
         staticDir: yield* bundledClientDir,
         devAllowedOrigins: yield* devAllowedOrigins,
         bootstrapToken: Option.map(bootstrap, ({ bootstrapToken }) =>
@@ -116,7 +112,9 @@ const serverCommand = Command.make(
           announceReady(Option.map(bootstrap, ({ readyFd }) => readyFd)),
         ).pipe(Layer.provide(config)),
       );
-      return yield* launched?.exitWithStdin === true ? endWithLauncher(server) : server;
+      return yield* Option.exists(bootstrap, ({ exitWithStdin }) => exitWithStdin)
+        ? endWithLauncher(server)
+        : server;
     }),
 ).pipe(
   Command.withDescription("Run the Toolspell server."),

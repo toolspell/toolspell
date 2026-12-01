@@ -9,15 +9,23 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Socket from "effect/socket/Socket";
 import { FetchHttpClient } from "effect/http";
 
+import { desktopBridge } from "../env.ts";
+import { desktopPrimaryTarget } from "./desktopPrimary.ts";
+
+const bridge = desktopBridge();
+
 /** What the browser supplies the client runtime. Tests provide their own. */
 export const layer = Layer.mergeAll(
   FetchHttpClient.layer,
   Socket.layerWebSocketConstructorGlobal,
   KeyValueStore.layerStorage(() => window.localStorage),
-  // The web client always talks to the origin that served it, with its cookie; Vite proxies it
-  // in dev.
+  // A browser talks to the origin that served it, with its cookie; Vite proxies it in dev. The
+  // desktop app's page has an origin of its own, so its bridge names the server.
   PlatformConnectionSource.layer({
-    primary: Effect.sync(() => targetFromPageOrigin(window.location.origin)),
+    primary:
+      bridge === undefined
+        ? Effect.sync(() => targetFromPageOrigin(window.location.origin))
+        : desktopPrimaryTarget(bridge),
   }),
   // No wakeups yet: the supervisor reacts only to its own failures and explicit retries.
   Wakeups.layer({ changes: Stream.never }),

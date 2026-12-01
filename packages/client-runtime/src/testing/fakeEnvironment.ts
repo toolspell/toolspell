@@ -12,6 +12,7 @@ import {
   EnvironmentAuthenticatedAuth,
   isJobSettled,
   LiveStreamBufferError,
+  PairingLinksDisabledError,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
   EnvironmentHttpUnauthorizedError,
@@ -211,6 +212,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     subscriptions: [] as Array<{ readonly method: RpcMethod; readonly afterSequence?: number }>,
     reusedTickets: [] as Array<string>,
     tokenRenewals: 0,
+    pairingGrants: 0,
     commands: [] as Array<ClientCommand>,
   };
 
@@ -294,7 +296,12 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     current: Effect.suspend(() =>
       bearerToken === undefined ? renewBearer : Effect.succeed(Redacted.make(bearerToken)),
     ),
-    renew: renewBearer,
+    renew: (refused) =>
+      Effect.suspend(() =>
+        bearerToken === undefined || Redacted.value(refused) === bearerToken
+          ? renewBearer
+          : Effect.succeed(Redacted.make(bearerToken)),
+      ),
   };
 
   const target: EnvironmentTarget = {
@@ -563,11 +570,14 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
         "outbox.listFailed": () => Effect.succeed([]),
         "outbox.retry": () => Effect.succeed(false),
         "auth.createPairingGrant": ({ scopes }) =>
-          Effect.sync(() => {
-            const token = nextId("pairing");
-            pairingTokens.set(token, scopes);
-            return { token, scopes, expiresAt: SEEDED_AT + 600_000 };
-          }),
+          auth.bootstrapMethods.includes("one-time-token")
+            ? Effect.sync(() => {
+                const token = nextId("pairing");
+                pairingTokens.set(token, scopes);
+                record.pairingGrants += 1;
+                return { token, scopes, expiresAt: SEEDED_AT + 600_000 };
+              })
+            : Effect.fail(new PairingLinksDisabledError()),
         "auth.listSessions": () =>
           (brokenMethods.has("auth.listSessions") ? Effect.die(DEFECT) : Effect.void).pipe(
             Effect.as(
@@ -691,6 +701,8 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
       );
       if (session !== undefined) revoke(session);
     },
+    /** Opens an admin bearer session and returns its token, as the desktop app's sign-in does. */
+    issueBearerToken: () => openSession("bearer-access-token").token,
     /** Answers again after `goOffline`, as a server that came back up. */
     comeBack: () => void (reachable = true),
     /**

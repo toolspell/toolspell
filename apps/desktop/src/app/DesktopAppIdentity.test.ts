@@ -6,6 +6,13 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
+import { vi } from "vite-plus/test";
+
+const { registerSchemesAsPrivileged } = vi.hoisted(() => ({
+  registerSchemesAsPrivileged: vi.fn(),
+}));
+
+vi.mock("electron", () => ({ protocol: { registerSchemesAsPrivileged } }));
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
@@ -33,8 +40,13 @@ const recordingElectronApp = (calls: Array<string>, options: { readonly locked: 
 const preReady = (
   calls: Array<string>,
   options: { readonly locked: boolean; readonly background: boolean },
-) =>
-  DesktopAppIdentity.layer.pipe(
+) => {
+  registerSchemesAsPrivileged.mockReset();
+  registerSchemesAsPrivileged.mockImplementation(
+    (schemes: ReadonlyArray<{ readonly scheme: string }>) =>
+      calls.push(`privileged ${schemes.map(({ scheme }) => scheme).join(" ")}`),
+  );
+  return DesktopAppIdentity.layer.pipe(
     Layer.provideMerge(DesktopPreReadyPlatform.layer),
     Layer.provide(recordingElectronApp(calls, options)),
     Layer.provide(
@@ -45,6 +57,7 @@ const preReady = (
       }).pipe(Layer.provide(NodePath.layerPosix)),
     ),
   );
+};
 
 describe("pre-ready startup", () => {
   it.effect("sets the identity, takes the lock, then names the logs, before anything else", () =>
@@ -55,12 +68,37 @@ describe("pre-ready startup", () => {
       );
       assert.strictEqual(identity.logDir, "/electron/logs");
       assert.deepStrictEqual(calls, [
+        "privileged toolspell toolspell-dev",
         "activationPolicy prohibited",
         "name Toolspell Dev",
         "path userData /repo/.toolspell/desktop",
         "singleInstanceLock",
         "logsPath /repo/.toolspell/desktop/logs",
         "aboutPanel",
+      ]);
+      // T3 Code's privileges; only the packaged scheme caches compiled code.
+      assert.deepStrictEqual(registerSchemesAsPrivileged.mock.calls[0]?.[0], [
+        {
+          scheme: "toolspell",
+          privileges: {
+            standard: true,
+            secure: true,
+            supportFetchAPI: true,
+            corsEnabled: true,
+            stream: true,
+            codeCache: true,
+          },
+        },
+        {
+          scheme: "toolspell-dev",
+          privileges: {
+            standard: true,
+            secure: true,
+            supportFetchAPI: true,
+            corsEnabled: true,
+            stream: true,
+          },
+        },
       ]);
     }),
   );
@@ -74,6 +112,7 @@ describe("pre-ready startup", () => {
         ),
       );
       assert.deepStrictEqual(calls, [
+        "privileged toolspell toolspell-dev",
         "name Toolspell Dev",
         "path userData /repo/.toolspell/desktop",
         "singleInstanceLock",

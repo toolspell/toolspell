@@ -29,8 +29,8 @@ const link = {
   scopes: STANDARD_AUTH_SCOPES,
 } as const;
 
-const consumeFailure = (token: string) =>
-  Effect.flatMap(PairingGrantStore, (grants) => grants.consume(token)).pipe(
+const consumeFailure = (token: string, options?: { readonly acceptDesktopCredential?: boolean }) =>
+  Effect.flatMap(PairingGrantStore, (grants) => grants.consume(token, options)).pipe(
     Effect.flip,
     Effect.map((error) => error._tag),
   );
@@ -91,6 +91,7 @@ const desktopGrant = {
 };
 const SECRET = "launch-secret";
 const WINDOW = DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS;
+const asDesktop = { acceptDesktopCredential: true };
 
 describe("the desktop app's credential", () => {
   it.effect.each([
@@ -105,13 +106,15 @@ describe("the desktop app's credential", () => {
       yield* TestClock.setTime(10 * WINDOW + WINDOW / 2);
       const token = yield* currentDesktopBootstrapToken(SECRET, (10 + window) * WINDOW);
       if (!accepted) {
-        assert.strictEqual(yield* consumeFailure(token), "PairingFailedError");
+        assert.strictEqual(yield* consumeFailure(token, asDesktop), "PairingFailedError");
         return;
       }
       // It stays usable, so the app can sign in again while it runs.
-      assert.deepStrictEqual(yield* grants.consume(token), desktopGrant);
-      assert.deepStrictEqual(yield* grants.consume(token), desktopGrant);
+      assert.deepStrictEqual(yield* grants.consume(token, asDesktop), desktopGrant);
+      assert.deepStrictEqual(yield* grants.consume(token, asDesktop), desktopGrant);
       assert.deepStrictEqual(yield* grants.listActive, []);
+      // Only where the caller takes it: a cookie sign-in never does.
+      assert.strictEqual(yield* consumeFailure(token), "PairingFailedError");
     }).pipe(
       Effect.provide(
         Layer.merge(
@@ -128,10 +131,11 @@ describe("the desktop app's credential", () => {
   it.effect("without a secret, is the launcher's own token, for a day", () =>
     Effect.gen(function* () {
       const grants = yield* PairingGrantStore;
-      assert.deepStrictEqual(yield* grants.consume("launcher-token"), desktopGrant);
-      assert.deepStrictEqual(yield* grants.consume("launcher-token"), desktopGrant);
-      yield* TestClock.adjust(DESKTOP_BOOTSTRAP_TOKEN_TTL);
+      assert.deepStrictEqual(yield* grants.consume("launcher-token", asDesktop), desktopGrant);
+      assert.deepStrictEqual(yield* grants.consume("launcher-token", asDesktop), desktopGrant);
       assert.strictEqual(yield* consumeFailure("launcher-token"), "PairingFailedError");
+      yield* TestClock.adjust(DESKTOP_BOOTSTRAP_TOKEN_TTL);
+      assert.strictEqual(yield* consumeFailure("launcher-token", asDesktop), "PairingFailedError");
     }).pipe(
       Effect.provide(
         layerServicesTest(FakeRunner.layer(), {
@@ -142,7 +146,7 @@ describe("the desktop app's credential", () => {
   );
 
   it.effect("with a secret, is never the launcher's token itself", () =>
-    consumeFailure("launcher-token").pipe(
+    consumeFailure("launcher-token", asDesktop).pipe(
       Effect.map((failure) => assert.strictEqual(failure, "PairingFailedError")),
       Effect.provide(
         layerServicesTest(FakeRunner.layer(), {
