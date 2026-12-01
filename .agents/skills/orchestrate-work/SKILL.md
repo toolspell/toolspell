@@ -23,6 +23,18 @@ visible in your replies; keep everything else in plan files.
 - Update the plan when a child hands back, before you start the next one. After a compaction, read
   the plan again before you act.
 
+## Compaction
+
+- List the run's plan files or folders in `.plans/active` of your own checkout (gitignored), one
+  path per line, absolute or relative to the checkout. After each compaction a Claude Code
+  `SessionStart` hook ([compact-reminder.ts](../../../scripts/compact-reminder.ts)) tells you to
+  read them again; without that file it stays quiet. Delete the file when the run ends. Codex gets
+  no reminder: re-read the plan yourself.
+- A top-level session compacts by default at about 967K tokens on Opus 5.5 (1M window). Lower it
+  for one launch with `claude --autocompact 400k`, per model with `/autocompact 400k`, or with
+  `autoCompactWindow` in a settings file (at least 100K; `CLAUDE_CODE_AUTO_COMPACT_WINDOW` beats
+  all three). A role file sets `autoCompactWindow` only for its subagent, as `builder.md` does.
+
 ## Roles
 
 Role files in `.claude/agents/` fix model, effort, tools and turn limits. Start a child by its role
