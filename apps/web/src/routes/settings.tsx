@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { STANDARD_AUTH_SCOPES, type AuthSession, type PairingGrant } from "@toolspell/contracts";
 import { createFileRoute } from "@tanstack/react-router";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
@@ -62,11 +63,10 @@ function SettingsPage() {
 }
 
 function ThisDevice() {
-  const access = AsyncResult.value(useAtomValue(atoms.accessAtom));
+  const access = useAtomValue(atoms.accessAtom);
   const signOut = useAtomSet(atoms.signOutAtom, { mode: "promise" });
   const run = useAction(() => signOut(), "Could not sign out");
-  const scopes =
-    Option.isSome(access) && access.value.status === "paired" ? access.value.scopes : [];
+  const scopes = access.status === "paired" ? access.scopes : [];
   const ask = async () => {
     const confirmed = await confirm({
       title: "Sign out of this browser?",
@@ -103,7 +103,9 @@ function Devices() {
 
   const link = grant && `${window.location.origin}/pair#token=${grant.token}`;
   const list = AsyncResult.value(sessions);
-  const loadError = AsyncResult.isFailure(sessions) ? errorMessage(sessions.cause) : null;
+  const loadError = AsyncResult.isFailure(sessions)
+    ? errorMessage(Cause.squash(sessions.cause))
+    : null;
 
   return (
     <div className="flex flex-col gap-3">

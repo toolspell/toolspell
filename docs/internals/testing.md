@@ -88,3 +88,22 @@ name, so renaming that heading means updating the check.
   twice. When a new browser test or route imports a package the others do not, add it to
   `optimizeDeps.include` in [`apps/web/vite.config.ts`](../../apps/web/vite.config.ts);
   [`optimizeDeps.test.ts`](../../apps/web/src/optimizeDeps.test.ts) fails until you do.
+
+## Clients against a fake environment
+
+Client behavior that depends on the server (live views, reconnects, credentials, the screens a
+refusal leads to) is tested against the
+[fake environment](../../packages/client-runtime/src/testing/fakeEnvironment.ts), not against
+hand-set atoms. It serves the typed HTTP API through a fake `fetch` and the RPC protocol over fake
+sockets in JSON frames, seeded with workspaces and jobs, so everything above the wire is the
+client's own code. Its `layer` replaces the platform layer; its controls (emit an event, drop or
+refuse connections, revoke the session, break a subscription) are synchronous, and its `record`
+shows what reached the server, such as resume cursors, socket URLs, and spent tickets.
+
+- In `client-runtime`, build the atoms on `Connection.layer` plus the fake's layer and the test's
+  clock, mount the atoms the test reads, and wait for the value that marks each milestone.
+- In web browser tests, pass `initialValues: connectTo(environment)` from
+  [`apps/web/test/fakeEnvironment.ts`](../../apps/web/test/fakeEnvironment.ts) to `render`, which
+  swaps the app runtime's layer for that test's registry. Render scenarios run the same way.
+- Unit fakes of a single service, such as the supervisor's resolver and sessions, stay where the
+  wire adds nothing.

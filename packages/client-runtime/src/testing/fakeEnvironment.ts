@@ -1,0 +1,649 @@
+// Adapted from T3 Code (MIT): apps/web/test/fakeEnvironment.ts and apps/web/test/environmentHttpTest.ts.
+// An in-process environment at the wire level: the typed HTTP API through a fake `fetch`, and RPC
+// over fake sockets in JSON frames, so everything above the wire is the client's own code.
+import {
+  ALL_AUTH_SCOPES,
+  applyJobEvent,
+  applyWorkspaceEvent,
+  AuthAccessTokenType,
+  AuthorizationError,
+  AuthSessionId,
+  CommandRejectedError,
+  EnvironmentAuthenticatedAuth,
+  EnvironmentAuthenticatedPrincipal,
+  EnvironmentHttpApi,
+  EnvironmentHttpUnauthorizedError,
+  EnvironmentId,
+  EnvironmentSameOrigin,
+  EventSequence,
+  isWorkspaceEvent,
+  JobId,
+  PROTOCOL_QUERY_PARAM,
+  PROTOCOL_VERSION,
+  RPC_REQUIRED_SCOPES,
+  RpcAuthorization,
+  ToolspellRpcs,
+  WorkspaceId,
+  WS_PATH,
+  WS_TICKET_QUERY_PARAM,
+  type AuthScope,
+  type ClientCommand,
+  type DomainEvent,
+  type EventEnvelope,
+  type Job,
+  type JobsStreamItem,
+  type RpcMethod,
+  type ServerAuthDescriptor,
+  type ServerAuthPolicy,
+  type ServerAuthSessionMethod,
+  type SessionStatus,
+  type Workspace,
+  type WorkspacesStreamItem,
+} from "@toolspell/contracts";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import {
+  FetchHttpClient,
+  HttpEffect,
+  HttpRouter,
+  HttpServer,
+  HttpServerRequest,
+} from "effect/http";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as RpcServer from "effect/rpc/RpcServer";
+import * as Socket from "effect/socket/Socket";
+
+import {
+  BearerCredential,
+  CookieCredential,
+  type BearerTokenProvider,
+} from "../authorization/credential.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
+import type { EnvironmentTarget } from "../environment/endpoint.ts";
+import * as PlatformConnectionSource from "../platform/source.ts";
+import { FakeWebSocket, serveRpcSocket } from "./fakeSocket.ts";
+
+const FAKE_ENVIRONMENT_ID = EnvironmentId.make("environment-fake");
+const DEFECT = new Error("The projection read failed.");
+export const DOCS_WORKSPACE_ID = WorkspaceId.make("workspace-docs");
+export const BILLING_WORKSPACE_ID = WorkspaceId.make("workspace-billing");
+/** The docs workspace's job that is still running. */
+export const RUNNING_JOB_ID = JobId.make("job-search-index");
+
+const SEEDED_AT = Date.UTC(2026, 10, 30, 9);
+
+/** Two workspaces with jobs in every state, as a server that has been in use would hold. */
+const defaultSeed: ReadonlyArray<DomainEvent> = [
+  { type: "workspace.created", workspaceId: DOCS_WORKSPACE_ID, name: "Docs site" },
+  { type: "workspace.created", workspaceId: BILLING_WORKSPACE_ID, name: "Billing service" },
+  {
+    type: "job.queued",
+    jobId: JobId.make("job-api-reference"),
+    workspaceId: DOCS_WORKSPACE_ID,
+    input: "Index the API reference",
+  },
+  { type: "job.started", jobId: JobId.make("job-api-reference"), workspaceId: DOCS_WORKSPACE_ID },
+  {
+    type: "job.succeeded",
+    jobId: JobId.make("job-api-reference"),
+    workspaceId: DOCS_WORKSPACE_ID,
+    output: "Indexed 412 pages",
+  },
+  {
+    type: "job.queued",
+    jobId: RUNNING_JOB_ID,
+    workspaceId: DOCS_WORKSPACE_ID,
+    input: "Build the search index",
+  },
+  { type: "job.started", jobId: RUNNING_JOB_ID, workspaceId: DOCS_WORKSPACE_ID },
+  {
+    type: "job.progressed",
+    jobId: RUNNING_JOB_ID,
+    workspaceId: DOCS_WORKSPACE_ID,
+    progress: 40,
+    message: "Tokenized 160 of 400 pages",
+  },
+  {
+    type: "job.queued",
+    jobId: JobId.make("job-link-check"),
+    workspaceId: DOCS_WORKSPACE_ID,
+    input: "Check external links",
+  },
+  {
+    type: "job.failed",
+    jobId: JobId.make("job-link-check"),
+    workspaceId: DOCS_WORKSPACE_ID,
+    error: "3 links answered 404",
+  },
+  {
+    type: "job.queued",
+    jobId: JobId.make("job-reconcile"),
+    workspaceId: BILLING_WORKSPACE_ID,
+    input: "Reconcile invoices for November",
+  },
+];
+
+const descriptorFor = (policy: ServerAuthPolicy): ServerAuthDescriptor => ({
+  policy,
+  bootstrapMethods: policy === "desktop-managed-local" ? ["desktop-bootstrap"] : ["one-time-token"],
+  sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+});
+
+interface FakeConnection {
+  readonly session: FakeSession;
+  readonly socket: FakeWebSocket;
+  readonly scope: Scope.Closeable;
+}
+
+interface FakeSession {
+  readonly id: AuthSessionId;
+  readonly token: string;
+  readonly method: ServerAuthSessionMethod;
+  readonly scopes: ReadonlyArray<AuthScope>;
+  revoked: boolean;
+}
+
+export interface FakeEnvironmentOptions {
+  /** How the client proves its session: a browser's cookie, or a bearer token provider. */
+  readonly credential?: "cookie" | "bearer";
+  /** Whether the browser already holds a session cookie. Defaults to true. */
+  readonly paired?: boolean;
+  readonly policy?: ServerAuthPolicy;
+  /** The protocol the server speaks; another one than the client's makes it incompatible. */
+  readonly protocolVersion?: number;
+  /** Replaces the default workspaces and jobs. */
+  readonly seed?: ReadonlyArray<DomainEvent>;
+}
+
+export type FakeEnvironment = ReturnType<typeof makeFakeEnvironment>;
+
+/**
+ * A fake environment, and `layer`, the platform services a client runtime needs to reach it. Its
+ * controls are synchronous, so browser tests drive it without running effects.
+ */
+export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
+  const httpBaseUrl = "http://toolspell.test/";
+  const wsBaseUrl = "ws://toolspell.test/";
+  const auth = descriptorFor(options.policy ?? "loopback-browser");
+  const protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
+
+  const sessions: Array<FakeSession> = [];
+  const pairingTokens = new Set<string>();
+  const tickets = new Map<string, { readonly session: FakeSession; spent: boolean }>();
+  const connections = new Set<FakeConnection>();
+  const listeners = new Set<(envelope: EventEnvelope) => void>();
+  const log: Array<EventEnvelope> = [];
+  const workspaces = new Map<string, Workspace>();
+  const jobs = new Map<string, Job>();
+  const receipts = new Map<string, EventSequence>();
+  const brokenMethods = new Set<RpcMethod>();
+  let environmentId = FAKE_ENVIRONMENT_ID;
+  let stalled: { readonly started: () => void } | undefined;
+  let browserCookie: string | undefined;
+  let reachable = true;
+  let counter = 0;
+  let runContext: ((effect: Effect.Effect<void>) => void) | undefined;
+
+  /** What tests assert on: every socket URL the client opened, and the views' resume cursors. */
+  const record = {
+    socketUrls: [] as Array<string>,
+    subscriptions: [] as Array<{ readonly method: RpcMethod; readonly afterSequence?: number }>,
+    reusedTickets: [] as Array<string>,
+    tokenRenewals: 0,
+    commands: [] as Array<ClientCommand>,
+  };
+
+  const nextId = (prefix: string) => `${prefix}-${++counter}`;
+  const head = () => log.at(-1)?.sequence ?? EventSequence.make(0);
+
+  const emit = (event: DomainEvent): EventEnvelope => {
+    const sequence = EventSequence.make(head() + 1);
+    const envelope: EventEnvelope = { sequence, occurredAt: SEEDED_AT + sequence * 1_000, event };
+    log.push(envelope);
+    if (isWorkspaceEvent(event)) {
+      const next = applyWorkspaceEvent(workspaces.get(event.workspaceId), envelope);
+      if (next !== undefined) workspaces.set(next.id, next);
+    } else if ("jobId" in event) {
+      const next = applyJobEvent(jobs.get(event.jobId), envelope);
+      if (next !== undefined) jobs.set(next.id, next);
+    }
+    for (const listener of listeners) listener(envelope);
+    return envelope;
+  };
+  for (const event of options.seed ?? defaultSeed) emit(event);
+
+  const openSession = (method: ServerAuthSessionMethod, scopes = ALL_AUTH_SCOPES) => {
+    const session: FakeSession = {
+      id: AuthSessionId.make(nextId("session")),
+      token: nextId("token"),
+      method,
+      scopes,
+      revoked: false,
+    };
+    sessions.push(session);
+    return session;
+  };
+  if ((options.credential ?? "cookie") === "cookie" && options.paired !== false) {
+    browserCookie = openSession("browser-session-cookie").token;
+  }
+
+  const live = (token: string | undefined) =>
+    sessions.find((session) => session.token === token && !session.revoked);
+
+  /** A bearer header wins; a request without one carries the browser's cookie, as a browser's would. */
+  const sessionOf = (authorization: string | undefined) =>
+    authorization === undefined
+      ? live(browserCookie)
+      : live(/^Bearer (.+)$/.exec(authorization)?.[1]);
+
+  const revoke = (session: FakeSession) => {
+    session.revoked = true;
+    for (const connection of connections) {
+      if (connection.session === session) closeConnection(connection, 1000);
+    }
+  };
+
+  const closeConnection = (connection: FakeConnection, code: number) => {
+    connections.delete(connection);
+    connection.socket.closeFromServer(code);
+    runContext?.(Scope.close(connection.scope, Exit.void));
+  };
+
+  // A stand-in for the desktop app's bridge: each renewal trades its bootstrap for a new session.
+  let bearerToken: string | undefined;
+  const renewBearer = Effect.sync(() => {
+    record.tokenRenewals += 1;
+    bearerToken = openSession("bearer-access-token").token;
+    return Redacted.make(bearerToken);
+  });
+  const provider: BearerTokenProvider = {
+    current: Effect.suspend(() =>
+      bearerToken === undefined ? renewBearer : Effect.succeed(Redacted.make(bearerToken)),
+    ),
+    renew: renewBearer,
+  };
+
+  const target: EnvironmentTarget = {
+    httpBaseUrl,
+    wsBaseUrl,
+    credential:
+      options.credential === "bearer" ? new BearerCredential({ provider }) : new CookieCredential(),
+  };
+
+  const sessionStatus = (session: FakeSession | undefined): SessionStatus =>
+    session === undefined
+      ? { authenticated: false, scopes: [], auth }
+      : { authenticated: true, scopes: session.scopes, auth, sessionMethod: session.method };
+
+  const authorization = () =>
+    HttpServerRequest.HttpServerRequest.pipe(
+      Effect.map((request) => request.headers.authorization),
+    );
+
+  const issueTicket = (session: FakeSession) => {
+    const ticket = nextId("ticket");
+    tickets.set(ticket, { session, spent: false });
+    return { ticket: Redacted.make(ticket), expiresAt: SEEDED_AT + 300_000 };
+  };
+
+  const httpApi = HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
+    Layer.provide([
+      HttpApiBuilder.group(EnvironmentHttpApi, "metadata", (handlers) =>
+        handlers
+          .handle("health", () =>
+            Effect.succeed({ ok: true, version: "0.0.0-fake", protocolVersion }),
+          )
+          .handle("descriptor", () =>
+            Effect.succeed({
+              environmentId,
+              label: "Fake environment",
+              serverVersion: "0.0.0-fake",
+              auth,
+            }),
+          ),
+      ),
+      HttpApiBuilder.group(EnvironmentHttpApi, "auth", (handlers) =>
+        handlers
+          .handle("pair", ({ payload }) => {
+            if (!pairingTokens.delete(payload.token)) {
+              return Effect.fail(
+                new EnvironmentHttpUnauthorizedError({
+                  message: "This pairing link is invalid, expired or already used.",
+                }),
+              );
+            }
+            const session = openSession("browser-session-cookie");
+            browserCookie = session.token;
+            return Effect.succeed(sessionStatus(session));
+          })
+          .handle("session", () =>
+            authorization().pipe(Effect.map((header) => sessionStatus(sessionOf(header)))),
+          )
+          .handle("token", ({ payload }) => {
+            if (!pairingTokens.delete(payload.subject_token)) {
+              return Effect.fail(
+                new EnvironmentHttpUnauthorizedError({ message: "Unknown bootstrap credential." }),
+              );
+            }
+            const session = openSession("bearer-access-token");
+            return Effect.succeed({
+              access_token: session.token,
+              issued_token_type: AuthAccessTokenType,
+              token_type: "Bearer",
+              expires_in: 3_600,
+              scope: session.scopes.join(" "),
+            });
+          })
+          .handle("webSocketTicket", () =>
+            EnvironmentAuthenticatedPrincipal.pipe(
+              Effect.map((principal) =>
+                issueTicket(sessions.find((s) => s.id === principal.sessionId)!),
+              ),
+            ),
+          )
+          .handle("webSocketTicketFor", () =>
+            EnvironmentAuthenticatedPrincipal.pipe(
+              Effect.map((principal) =>
+                issueTicket(sessions.find((s) => s.id === principal.sessionId)!),
+              ),
+            ),
+          ),
+      ).pipe(
+        Layer.provide([
+          Layer.succeed(EnvironmentSameOrigin, (httpEffect) => httpEffect),
+          Layer.succeed(EnvironmentAuthenticatedAuth, (httpEffect) =>
+            Effect.gen(function* () {
+              const session = sessionOf(yield* authorization());
+              if (session === undefined) {
+                return yield* new EnvironmentHttpUnauthorizedError({
+                  message: "Pair this device first.",
+                });
+              }
+              return yield* httpEffect.pipe(
+                Effect.provideService(EnvironmentAuthenticatedPrincipal, {
+                  sessionId: session.id,
+                  subject: "fake-client",
+                  method: session.method,
+                  scopes: session.scopes,
+                  expiresAt: SEEDED_AT + 86_400_000,
+                }),
+              );
+            }),
+          ),
+        ]),
+      ),
+    ]),
+    Layer.provide(HttpServer.layerServices),
+  );
+
+  const fetchLayer = Layer.effect(
+    FetchHttpClient.Fetch,
+    Effect.gen(function* () {
+      const handler = yield* HttpRouter.toHttpEffect(httpApi);
+      const web = HttpEffect.toWebHandler(handler);
+      const fetch: typeof globalThis.fetch = (input, init) => {
+        const request = new Request(input, init);
+        // As a browser would report a host it cannot reach.
+        if (!reachable || new URL(request.url).origin !== new URL(httpBaseUrl).origin) {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        if (stalled !== undefined) {
+          stalled.started();
+          // Unanswered until the client gives up, as a server that hangs.
+          return new Promise((_, reject) =>
+            request.signal.addEventListener("abort", () => reject(request.signal.reason)),
+          );
+        }
+        return web(request);
+      };
+      return fetch;
+    }),
+  );
+
+  const subscription = <Item>(
+    method: RpcMethod,
+    afterSequence: EventSequence | undefined,
+    snapshot: () => Item,
+    matches: (envelope: EventEnvelope) => boolean,
+    events: (envelopes: ReadonlyArray<EventEnvelope>) => Item,
+  ) => {
+    record.subscriptions.push(afterSequence === undefined ? { method } : { method, afterSequence });
+    if (brokenMethods.has(method)) return Stream.die(DEFECT);
+    return Stream.callback<Item>((queue) =>
+      Effect.gen(function* () {
+        const listener = (envelope: EventEnvelope) => {
+          if (matches(envelope)) Queue.offerUnsafe(queue, events([envelope]));
+        };
+        // Like the server, a cursor past the head means another database; start over.
+        Queue.offerUnsafe(
+          queue,
+          afterSequence === undefined || afterSequence > head()
+            ? snapshot()
+            : events(
+                log.filter((envelope) => envelope.sequence > afterSequence && matches(envelope)),
+              ),
+        );
+        listeners.add(listener);
+        yield* Effect.addFinalizer(() => Effect.sync(() => listeners.delete(listener)));
+      }),
+    );
+  };
+
+  const commandEvent = (command: ClientCommand): DomainEvent | undefined => {
+    switch (command.type) {
+      case "workspace.create":
+        return { type: "workspace.created", workspaceId: command.workspaceId, name: command.name };
+      case "workspace.rename":
+        return { type: "workspace.renamed", workspaceId: command.workspaceId, name: command.name };
+      case "job.start":
+        return {
+          type: "job.queued",
+          jobId: command.jobId,
+          workspaceId: command.workspaceId,
+          input: command.input,
+        };
+      case "job.cancel": {
+        const job = jobs.get(command.jobId);
+        return job && { type: "job.cancelled", jobId: job.id, workspaceId: job.workspaceId };
+      }
+    }
+  };
+
+  const rpcHandlers = (session: FakeSession) =>
+    Layer.mergeAll(
+      ToolspellRpcs.toLayer({
+        "server.getInfo": () =>
+          Effect.succeed({ version: "0.0.0-fake", protocolVersion, scopes: session.scopes }),
+        "commands.dispatch": (command) =>
+          Effect.suspend(() => {
+            const known = receipts.get(command.commandId);
+            if (known !== undefined) return Effect.succeed({ sequence: known });
+            record.commands.push(command);
+            const event = commandEvent(command);
+            if (event === undefined) {
+              return Effect.fail(
+                new CommandRejectedError({ commandId: command.commandId, message: "Unknown job." }),
+              );
+            }
+            const { sequence } = emit(event);
+            receipts.set(command.commandId, sequence);
+            return Effect.succeed({ sequence });
+          }),
+        "workspaces.subscribe": ({ afterSequence }) =>
+          subscription<WorkspacesStreamItem>(
+            "workspaces.subscribe",
+            afterSequence,
+            () => ({
+              type: "snapshot" as const,
+              sequence: head(),
+              workspaces: [...workspaces.values()],
+            }),
+            ({ event }) => isWorkspaceEvent(event),
+            (events) => ({ type: "events" as const, events }),
+          ),
+        "jobs.subscribe": ({ workspaceId, afterSequence }) =>
+          subscription<JobsStreamItem>(
+            "jobs.subscribe",
+            afterSequence,
+            () => ({
+              type: "snapshot" as const,
+              sequence: head(),
+              workspaceId,
+              jobs: [...jobs.values()].filter((job) => job.workspaceId === workspaceId),
+            }),
+            ({ event }) => !isWorkspaceEvent(event) && event.workspaceId === workspaceId,
+            (events) => ({ type: "events" as const, events }),
+          ),
+        "auth.createPairingGrant": ({ scopes }) =>
+          Effect.sync(() => {
+            const token = nextId("pairing");
+            pairingTokens.add(token);
+            return { token, scopes, expiresAt: SEEDED_AT + 600_000 };
+          }),
+        "auth.listSessions": () =>
+          (brokenMethods.has("auth.listSessions") ? Effect.die(DEFECT) : Effect.void).pipe(
+            Effect.as(
+              sessions
+                .filter((candidate) => !candidate.revoked)
+                .map((candidate) => ({
+                  id: candidate.id,
+                  label:
+                    candidate.method === "bearer-access-token" ? "Desktop app" : "Chrome on macOS",
+                  scopes: candidate.scopes,
+                  createdAt: SEEDED_AT,
+                  lastSeenAt: SEEDED_AT,
+                  current: candidate === session,
+                })),
+            ),
+          ),
+        "auth.revokeSession": ({ sessionId }) =>
+          Effect.sync(() => {
+            const revoked = sessions.find((candidate) => candidate.id === sessionId);
+            if (revoked !== undefined) revoke(revoked);
+          }),
+        "auth.signOut": () => Effect.sync(() => revoke(session)),
+      }),
+      Layer.succeed(RpcAuthorization)((effect, { rpc }) => {
+        const requiredScope = RPC_REQUIRED_SCOPES[rpc._tag as RpcMethod];
+        return session.scopes.includes(requiredScope)
+          ? effect
+          : Effect.fail(new AuthorizationError({ message: "Not allowed.", requiredScope }));
+      }),
+    );
+
+  const accept = Effect.fnUntraced(function* (socket: FakeWebSocket, layerScope: Scope.Scope) {
+    record.socketUrls.push(socket.url);
+    const url = new URL(socket.url);
+    if (!reachable || url.searchParams.get(PROTOCOL_QUERY_PARAM) !== String(protocolVersion)) {
+      return socket.closeFromServer(1006);
+    }
+    const ticket = url.searchParams.get(WS_TICKET_QUERY_PARAM);
+    const issued = ticket === null ? undefined : tickets.get(ticket);
+    if (ticket !== null && issued?.spent === true) record.reusedTickets.push(ticket);
+    const session =
+      ticket === null ? live(browserCookie) : issued?.spent === false ? issued.session : undefined;
+    if (issued !== undefined) issued.spent = true;
+    if (url.pathname !== WS_PATH || session === undefined || session.revoked) {
+      return socket.closeFromServer(1006);
+    }
+    const scope = yield* Scope.fork(layerScope);
+    const connection: FakeConnection = { session, socket, scope };
+    connections.add(connection);
+    yield* Scope.addFinalizer(
+      scope,
+      Effect.sync(() => connections.delete(connection)),
+    );
+    yield* serveRpcSocket(
+      socket,
+      (protocol) =>
+        RpcServer.make(ToolspellRpcs, { disableFatalDefects: true }).pipe(
+          Effect.provideService(RpcServer.Protocol, protocol),
+          Effect.provide(rpcHandlers(session)),
+        ),
+      scope,
+    );
+  });
+
+  const webSocketLayer = Layer.effect(
+    Socket.WebSocketConstructor,
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      const context = yield* Effect.context<never>();
+      runContext = (effect) => void Effect.runForkWith(context)(effect);
+      yield* Effect.addFinalizer(() => Effect.sync(() => (runContext = undefined)));
+      return (url: string) => {
+        const socket = new FakeWebSocket(url);
+        Effect.runForkWith(context)(accept(socket, scope));
+        return socket;
+      };
+    }),
+  );
+
+  const layer = Layer.mergeAll(
+    FetchHttpClient.layer.pipe(Layer.provide(fetchLayer)),
+    webSocketLayer,
+    KeyValueStore.layerMemory,
+    PlatformConnectionSource.layer({ primary: Effect.succeed(target) }),
+    ConnectionWakeups.layer({ changes: Stream.never }),
+  );
+
+  return {
+    layer,
+    target,
+    record,
+    emit,
+    /** Ends every open socket, as a network drop or a server restart would. */
+    dropConnections: () => {
+      for (const connection of connections) closeConnection(connection, 1006);
+    },
+    /** Stops answering, as a server that went down. */
+    goOffline: () => {
+      reachable = false;
+      for (const connection of connections) closeConnection(connection, 1006);
+    },
+    /** Revokes the client's session: the browser's cookie, or the bearer token it holds now. */
+    revokeClientSession: () => {
+      const session = live(
+        target.credential._tag === "BearerCredential" ? bearerToken : browserCookie,
+      );
+      if (session !== undefined) revoke(session);
+    },
+    /** Answers again after `goOffline`, as a server that came back up. */
+    comeBack: () => void (reachable = true),
+    /**
+     * Leaves HTTP requests unanswered until `answerRequests`; resolves once the first one hangs.
+     */
+    stallRequests: () =>
+      new Promise<void>((resolve) => {
+        stalled = { started: resolve };
+      }),
+    answerRequests: () => void (stalled = undefined),
+    /**
+     * Comes back as another environment on a new database, as a reinstalled server would: a new
+     * id, `seed` as its only events, and every socket dropped. Sessions carry over.
+     */
+    restartAs: (nextId: string, nextSeed: ReadonlyArray<DomainEvent>) => {
+      environmentId = EnvironmentId.make(nextId);
+      log.length = 0;
+      workspaces.clear();
+      jobs.clear();
+      receipts.clear();
+      for (const connection of connections) closeConnection(connection, 1006);
+      for (const event of nextSeed) emit(event);
+    },
+    /** Signs this browser in from another tab: the session cookie the browser shares appears. */
+    pairInAnotherTab: () => {
+      browserCookie = openSession("browser-session-cookie").token;
+    },
+    /** Makes every later call of `method` end with a server defect. */
+    breakMethod: (method: RpcMethod) => void brokenMethods.add(method),
+    /** Each ticket the server issued, and whether a socket spent it. */
+    tickets: () => [...tickets].map(([ticket, { spent }]) => ({ ticket, spent })),
+  };
+};

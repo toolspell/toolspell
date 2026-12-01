@@ -7,6 +7,7 @@ import {
   RouterProvider,
   type AnyRouter,
 } from "@tanstack/react-router";
+import type * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act as reactAct, createContext, use, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -38,6 +39,8 @@ export interface RenderOptions {
   readonly container?: HTMLElement;
   /** Initial location of the test router, or `false` to render without one. */
   readonly router?: string | false;
+  /** Seeds this test's registry, such as the app runtime's layer from `fakeEnvironment.ts`. */
+  readonly initialValues?: Iterable<readonly [Atom.Atom<unknown>, unknown]>;
 }
 
 /** Queries are scoped to the container; use `page` for portals such as menus and dialogs. */
@@ -74,11 +77,15 @@ function createTestRouter(path: string): AnyRouter {
  */
 export async function render(
   ui: ReactNode,
-  { container = document.createElement("div"), router: path = "/" }: RenderOptions = {},
+  {
+    container = document.createElement("div"),
+    router: path = "/",
+    initialValues,
+  }: RenderOptions = {},
 ): Promise<Screen> {
   if (!container.isConnected) document.body.append(container);
   const root = createRoot(container);
-  const registry = AtomRegistry.make();
+  const registry = AtomRegistry.make({ initialValues });
   const router = path === false ? undefined : createTestRouter(path);
   // The router element is created once so a rerender updates the tree instead of remounting it.
   const routerElement = router && <RouterProvider router={router} />;

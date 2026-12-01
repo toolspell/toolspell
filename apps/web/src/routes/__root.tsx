@@ -1,7 +1,5 @@
-import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { createRootRoute, Link, Outlet } from "@tanstack/react-router";
-import * as Option from "effect/Option";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
 
 import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
@@ -32,34 +30,47 @@ function RootLayout() {
 }
 
 function RootScreen() {
+  // A reconnect keeps the last answer, so it does not flash these screens.
   const access = useAtomValue(atoms.accessAtom);
-  const retry = useAtomRefresh(atoms.accessAtom);
+  const retry = useAtomSet(atoms.retryAtom);
   const pairError = useAtomValue(pairingErrorAtom);
-  // A refresh keeps showing the last answer, so reconnects do not flash this screen.
-  const current = AsyncResult.value(access);
 
-  if (Option.isNone(current)) {
-    if (AsyncResult.isFailure(access)) {
-      return (
-        <Centered>
-          <h1 className="text-lg font-semibold">Cannot reach the Toolspell server</h1>
-          <Button variant="outline" onClick={retry}>
-            Try again
-          </Button>
-        </Centered>
-      );
-    }
-    return <Centered>Connecting…</Centered>;
+  if (access.status === "connecting") return <Centered>Connecting…</Centered>;
+  if (access.status === "unreachable") {
+    return (
+      <Centered>
+        <h1 className="text-lg font-semibold">Cannot reach the Toolspell server</h1>
+        <Button variant="outline" onClick={() => retry()}>
+          Try again
+        </Button>
+      </Centered>
+    );
   }
-  if (current.value.status === "incompatible") {
+  if (access.status === "incompatible") {
     return (
       <Centered>
         <h1 className="text-lg font-semibold">This app is out of date</h1>
         <p>The server was updated. Reload the page to get the matching version.</p>
+        <Button variant="outline" onClick={() => retry()}>
+          Try again
+        </Button>
       </Centered>
     );
   }
-  if (current.value.status === "unpaired") {
+  if (access.status === "unpaired" && !access.pairable) {
+    return (
+      <Centered>
+        <h1 className="text-lg font-semibold">Open Toolspell from the desktop app</h1>
+        <p className="text-muted-foreground">
+          This server belongs to the desktop app that started it and does not take pairing links.
+        </p>
+        <Button variant="outline" onClick={() => retry()}>
+          Try again
+        </Button>
+      </Centered>
+    );
+  }
+  if (access.status === "unpaired") {
     return (
       <Centered>
         <h1 className="text-lg font-semibold">Pair this browser</h1>
@@ -68,6 +79,9 @@ function RootScreen() {
           Open a pairing link from a paired device with admin (Settings → Devices), or run{" "}
           <code className="rounded bg-muted px-1">toolspell pair</code> on the server.
         </p>
+        <Button variant="outline" onClick={() => retry()}>
+          Try again
+        </Button>
       </Centered>
     );
   }
