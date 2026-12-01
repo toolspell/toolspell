@@ -30,12 +30,14 @@ const childPids = (pid: number): ReadonlyArray<number> => {
   );
 };
 
-// A zombie has already released its memory mappings.
-const isRunning = (pid: number): boolean => {
+// A zombie has already released its memory mappings. A pid with another parent is no longer the
+// child we saw: it exited, was reaped, and its number went to an unrelated process.
+const isRunningChildOf = (parent: number) => (pid: number) => {
   const stat = readProc(`/proc/${pid}/stat`);
   if (stat === undefined) return false;
-  const state = stat.charAt(stat.lastIndexOf(")") + 2);
-  return state !== "Z" && state !== "X";
+  // The command name before ")" may itself hold spaces and parentheses.
+  const [state, ppid] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return Number(ppid) === parent && state !== "Z" && state !== "X";
 };
 
 const signal = (pids: ReadonlyArray<number>, name: NodeJS.Signals) => {
@@ -46,7 +48,11 @@ const signal = (pids: ReadonlyArray<number>, name: NodeJS.Signals) => {
   }
 };
 
-const waitUntilStopped = (pids: ReadonlyArray<number>, maxMs: number): ReadonlyArray<number> => {
+const waitUntilStopped = (
+  pids: ReadonlyArray<number>,
+  isRunning: (pid: number) => boolean,
+  maxMs: number,
+): ReadonlyArray<number> => {
   const tick = new Int32Array(new SharedArrayBuffer(4));
   let running = pids.filter(isRunning);
   for (let waited = 0; waited < maxMs && running.length > 0; waited += 10) {
@@ -61,10 +67,11 @@ const waitUntilStopped = (pids: ReadonlyArray<number>, maxMs: number): ReadonlyA
  * (a dropped X11 or Wayland connection). Linux only (/proc). Returns the pids that needed SIGKILL.
  */
 export const stopChildProcessesBeforeExit = (pid: number): ReadonlyArray<number> => {
+  const isRunning = isRunningChildOf(pid);
   const children = childPids(pid);
   signal(children, "SIGTERM");
-  const survivors = waitUntilStopped(children, TERMINATE_GRACE_MS);
+  const survivors = waitUntilStopped(children, isRunning, TERMINATE_GRACE_MS);
   signal(survivors, "SIGKILL");
-  waitUntilStopped(survivors, KILL_WAIT_MS);
+  waitUntilStopped(survivors, isRunning, KILL_WAIT_MS);
   return survivors;
 };

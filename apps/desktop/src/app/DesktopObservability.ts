@@ -107,7 +107,6 @@ export const makeFileLogger = Effect.fn("DesktopObservability.makeFileLogger")(f
     Effect.forever,
     Effect.forkDetach,
   );
-  yield* Effect.addFinalizer(() => Effect.andThen(Fiber.interrupt(flusher), flush));
   // Nothing async completes in the exit event; past the rotating sink, as its last lines. An
   // in-flight write may have partly landed, so its lines can repeat, but none are lost.
   const flushSync = () => {
@@ -123,6 +122,8 @@ export const makeFileLogger = Effect.fn("DesktopObservability.makeFileLogger")(f
     Effect.sync(() => processEvents.on("exit", flushSync)),
     () => Effect.sync(() => processEvents.removeListener("exit", flushSync)),
   );
+  // Finalizers run in reverse order, so the exit listener stays until this drain ends.
+  yield* Effect.addFinalizer(() => Effect.andThen(Fiber.interrupt(flusher), flush));
   return Logger.map(Logger.formatLogFmt, (line) => {
     buffered.push(line);
   });

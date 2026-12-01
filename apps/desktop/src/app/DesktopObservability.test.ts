@@ -6,10 +6,13 @@ import * as HostProcess from "@toolspell/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import { layerFileTracer, makeBackendOutputLog, makeFileLogger } from "./DesktopObservability.ts";
@@ -102,6 +105,40 @@ it.layer(NodeServices.layer)("desktop log", (it) => {
         Effect.provideService(FileSystem.FileSystem, stalledFs),
         Effect.provideService(HostProcess.Events, processEvents),
       );
+    }),
+  );
+
+  it.effect("an exit while closing the scope still writes the lines its drain took", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const filePath = yield* tempLog("desktop.log");
+      const processEvents = new NodeEvents.EventEmitter();
+      const writing = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const stalledFs = FileSystem.FileSystem.of({
+        ...fs,
+        writeFile: (path, data, options) =>
+          Deferred.succeed(writing, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(fs.writeFile(path, data, options)),
+          ),
+      });
+      const scope = yield* Scope.make();
+      const logger = yield* makeFileLogger({ filePath, maxBytes: 1024 * 1024, maxFiles: 2 }).pipe(
+        Scope.provide(scope),
+        Effect.provideService(FileSystem.FileSystem, stalledFs),
+        Effect.provideService(HostProcess.Events, processEvents),
+      );
+      yield* Effect.logInfo("Quitting.").pipe(
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+      );
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
+      yield* Effect.gen(function* () {
+        yield* Deferred.await(writing);
+        processEvents.emit("exit", 0);
+        assert.include(yield* fs.readFileString(filePath), "message=Quitting.");
+      }).pipe(Effect.ensuring(Deferred.succeed(release, undefined)));
+      yield* Fiber.join(closing);
     }),
   );
 
