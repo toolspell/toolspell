@@ -59,10 +59,11 @@ const startupPhase =
 
 /** Every server service, given a runner. Requires ServerConfig plus platform services. */
 export const layerServices = <E, R>(runner: Layer.Layer<Runner, E, R>) => {
-  const storage = Layer.provideMerge(
-    Layer.mergeAll(ProjectionStore.layer, EffectOutbox.layer),
-    Sqlite.layer,
-  ).pipe(startupPhase("storage"));
+  const storage = EffectOutbox.layer.pipe(
+    Layer.provideMerge(ProjectionStore.layer),
+    Layer.provideMerge(Sqlite.layer),
+    startupPhase("storage"),
+  );
   const events = Layer.provideMerge(EventSink.layer.pipe(startupPhase("events")), storage);
   const orchestrator = Layer.provideMerge(
     Layer.mergeAll(Orchestrator.layer, JobProgressHub.layer),

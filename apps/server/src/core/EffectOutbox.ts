@@ -1,5 +1,9 @@
 // Adapted from T3 Code (MIT): apps/server/src/orchestration-v2/EffectOutbox.ts.
-import type { FailedOutboxEffect } from "@toolspell/contracts";
+import {
+  isJobSettled,
+  OutboxRetryRefusedError,
+  type FailedOutboxEffect,
+} from "@toolspell/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -13,6 +17,7 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import { deleteInBatches, PRUNE_BATCH_SIZE, settledCutoff } from "../persistence/retention.ts";
 import { effectEntity, OutboxEffect } from "./Decider.ts";
+import { ProjectionStore } from "./ProjectionStore.ts";
 
 const encodeEffect = Schema.encodeEffect(Schema.fromJsonString(OutboxEffect));
 const decodeEffect = Schema.decodeUnknownEffect(Schema.fromJsonString(OutboxEffect));
@@ -58,11 +63,16 @@ export interface EffectOutboxShape {
   /** Returns rows a stopped server held to pending. Run before the worker claims anything. */
   readonly requeueAbandoned: Effect.Effect<number, SqlError.SqlError>;
   readonly listFailed: Effect.Effect<ReadonlyArray<FailedOutboxEffect>, SqlError.SqlError>;
-  /** Gives a failed row a fresh round of attempts. False when no failed row has the id. */
-  readonly retryFailed: (id: number) => Effect.Effect<boolean, SqlError.SqlError>;
+  /**
+   * Gives a failed row a fresh round of attempts. False when no failed row has the id; refused
+   * for the start of a job that has already finished, which a retry would not run.
+   */
+  readonly retryFailed: (
+    id: number,
+  ) => Effect.Effect<boolean, OutboxRetryRefusedError | SqlError.SqlError>;
   /**
    * Deletes rows that succeeded longer than the retention ago, and returns how many. Failed rows
-   * stay until an admin retries them.
+   * stay until an admin retries them, unless no retry can run them.
    */
   readonly pruneSettled: Effect.Effect<number, SqlError.SqlError>;
 }
@@ -90,6 +100,7 @@ interface FailedRow {
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const projections = yield* ProjectionStore;
   const available = yield* Queue.sliding<void>(1);
   const notify = Queue.offer(available, undefined).pipe(Effect.asVoid);
 
@@ -160,35 +171,49 @@ const make = Effect.gen(function* () {
     yield* settle(id, workerId, "failed", error);
   });
 
+  // A claim and the failure of a row it cannot decode commit together, so a failed write never
+  // leaves that row leased. None when no row is claimable; Some(None) after failing such a row.
+  const claimOne = (workerId: string) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const rows = yield* sql<ClaimRow>`
+          UPDATE outbox
+          SET status = 'running', attempt_count = attempt_count + 1, lease_owner = ${workerId},
+            updated_at = ${now}
+          WHERE id = (
+            SELECT candidate.id FROM outbox AS candidate
+            WHERE ${claimable} AND candidate.available_at <= ${now}
+            ORDER BY candidate.available_at, candidate.id
+            LIMIT 1
+          )
+          RETURNING id, type, payload, attempt_count
+        `;
+        const row = rows[0];
+        if (row === undefined) return Option.none<Option.Option<ClaimedEffect>>();
+        const decoded = yield* Effect.exit(decodeEffect(row.payload));
+        if (Exit.isSuccess(decoded)) {
+          return Option.some(
+            Option.some({ id: row.id, attempt: row.attempt_count, effect: decoded.value }),
+          );
+        }
+        yield* Effect.logWarning(`Failing outbox row ${row.id}: this build cannot decode it`);
+        yield* settle(
+          row.id,
+          workerId,
+          "failed",
+          `This server build cannot decode the ${row.type} effect.`,
+        );
+        return Option.some(Option.none<ClaimedEffect>());
+      }),
+    );
+
   // Untraced: idle workers poll it, and a span per empty claim would bury useful traces.
   const claimNext = Effect.fnUntraced(function* (workerId: string) {
     while (true) {
-      const now = yield* Clock.currentTimeMillis;
-      const rows = yield* sql<ClaimRow>`
-        UPDATE outbox
-        SET status = 'running', attempt_count = attempt_count + 1, lease_owner = ${workerId},
-          updated_at = ${now}
-        WHERE id = (
-          SELECT candidate.id FROM outbox AS candidate
-          WHERE ${claimable} AND candidate.available_at <= ${now}
-          ORDER BY candidate.available_at, candidate.id
-          LIMIT 1
-        )
-        RETURNING id, type, payload, attempt_count
-      `;
-      const row = rows[0];
-      if (row === undefined) return Option.none<ClaimedEffect>();
-      const decoded = yield* Effect.exit(decodeEffect(row.payload));
-      if (Exit.isSuccess(decoded)) {
-        return Option.some({ id: row.id, attempt: row.attempt_count, effect: decoded.value });
-      }
-      yield* Effect.logWarning(`Failing outbox row ${row.id}: this build cannot decode it`);
-      yield* settle(
-        row.id,
-        workerId,
-        "failed",
-        `This server build cannot decode the ${row.type} effect.`,
-      );
+      const claimed = yield* claimOne(workerId);
+      if (Option.isNone(claimed)) return Option.none<ClaimedEffect>();
+      if (Option.isSome(claimed.value)) return claimed.value;
     }
   });
 
@@ -235,6 +260,17 @@ const make = Effect.gen(function* () {
   );
 
   const retryFailed = Effect.fn("EffectOutbox.retryFailed")(function* (id: number) {
+    const failed = yield* sql<{ readonly payload: string }>`
+      SELECT payload FROM outbox WHERE id = ${id} AND status = 'failed'
+    `;
+    if (failed[0] === undefined) return false;
+    const effect = yield* Effect.option(decodeEffect(failed[0].payload));
+    if (Option.isSome(effect) && effect.value.type === "job.run") {
+      const job = yield* projections.getJob(effect.value.jobId);
+      if (Option.isNone(job) || isJobSettled(job.value.status)) {
+        return yield* new OutboxRetryRefusedError({ id, jobId: effect.value.jobId });
+      }
+    }
     const now = yield* Clock.currentTimeMillis;
     const rows = yield* sql<{ readonly id: number }>`
       UPDATE outbox
@@ -248,12 +284,21 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  // A failed start of a job that has finished; `retryFailed` refuses it, so no admin clears it.
+  const unretryable = sql`
+    status = 'failed' AND type = 'job.run' AND NOT EXISTS (
+      SELECT 1 FROM jobs
+      WHERE jobs.id = substr(outbox.entity, 5) AND jobs.status IN ('queued', 'running')
+    )
+  `;
+
   const pruneSettled = Effect.gen(function* () {
     const cutoff = yield* settledCutoff;
     return yield* deleteInBatches(sql`
       DELETE FROM outbox
       WHERE id IN (
-        SELECT id FROM outbox WHERE status = 'succeeded' AND completed_at < ${cutoff}
+        SELECT id FROM outbox
+        WHERE completed_at < ${cutoff} AND (status = 'succeeded' OR (${unretryable}))
         LIMIT ${PRUNE_BATCH_SIZE}
       )
       RETURNING id

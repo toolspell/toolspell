@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -40,15 +41,32 @@ describe("EventLoopMonitor", () => {
     assert.isUndefined(EventLoopMonitor.stallMs(calm));
   });
 
-  it.effect("warns about a stall over 2 s after startup, and records it beside the trace", () => {
-    const warnings: Array<string> = [];
-    const logger = Logger.make(({ logLevel, message }) => {
-      if (logLevel === "Warn") warnings.push(String(Array.isArray(message) ? message[0] : message));
-    });
-    return Effect.gen(function* () {
+  it.effect("warns about a stall over 2 s after startup, and records it beside the trace", () =>
+    Effect.gen(function* () {
+      const warnings = yield* Queue.unbounded<string>();
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") {
+          Queue.offerUnsafe(warnings, String(Array.isArray(message) ? message[0] : message));
+        }
+      });
+      // The stall line goes through the real file system; its append completing is the milestone.
+      const appended = yield* Queue.unbounded<string>();
+      const observedFileSystem = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(FileSystem.FileSystem, (fs) =>
+          FileSystem.FileSystem.of({
+            ...fs,
+            writeFile: (filePath, data, options) =>
+              fs
+                .writeFile(filePath, data, options)
+                .pipe(Effect.tap(Queue.offer(appended, filePath))),
+          }),
+        ),
+      );
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-stalls-" });
+      const stallLogPath = path.join(dir, "event-loop-stalls.ndjson");
       // Startup's sample stalls too; it is expected and not reported.
       const readings = [stalled, calm, stalled];
       const sampler = Effect.succeed(Effect.sync(() => readings.shift() ?? calm));
@@ -57,20 +75,20 @@ describe("EventLoopMonitor", () => {
           Layer.provide(
             ServerConfig.layerTest({ traceFilePath: path.join(dir, "server.trace.ndjson") }),
           ),
+          Layer.provide(observedFileSystem),
         ),
-      );
+      ).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
       const advance = TestClock.adjust(EventLoopMonitor.SAMPLE_INTERVAL);
       yield* advance;
       yield* advance;
-      assert.deepStrictEqual(warnings, []);
       yield* advance;
-      assert.deepStrictEqual(warnings, ["The event loop stalled for 4950 ms."]);
-      const line = JSON.parse(yield* fs.readFileString(path.join(dir, "event-loop-stalls.ndjson")));
+      // Samples are taken in order, so a warning for an earlier one would come out first.
+      assert.strictEqual(yield* Queue.take(warnings), "The event loop stalled for 4950 ms.");
+      assert.strictEqual(yield* Queue.take(appended), stallLogPath);
+      assert.strictEqual(yield* Queue.size(warnings), 0);
+      assert.strictEqual(yield* Queue.size(appended), 0);
+      const line = JSON.parse(yield* fs.readFileString(stallLogPath));
       assert.deepInclude(line, { delayMaxMs: 4950, rssMb: 1536 });
-    }).pipe(
-      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
-      Effect.scoped,
-      Effect.provide(NodeServices.layer),
-    );
-  });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

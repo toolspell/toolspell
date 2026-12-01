@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   HttpEffect,
@@ -263,11 +264,19 @@ const clientTracesRoute = HttpRouter.add(
     if (!request.headers["content-type"]?.startsWith("application/json")) {
       return jsonResponse(415, "Send OTLP/HTTP JSON.");
     }
-    const data = yield* request.json.pipe(Effect.flatMap(decodeTraceData), Effect.option);
-    if (Option.isNone(data)) return jsonResponse(400, "Expected an OTLP trace export request.");
+    const data = yield* request.json.pipe(Effect.flatMap(decodeTraceData), Effect.result);
+    if (Result.isFailure(data)) {
+      // A chunked body has no declared length to refuse it by up front.
+      const { failure } = data;
+      return failure._tag === "HttpServerError" &&
+        failure.reason._tag === "RequestParseError" &&
+        failure.reason.reason === "BodyTooLarge"
+        ? bodyTooLarge
+        : jsonResponse(400, "Expected an OTLP trace export request.");
+    }
     const traces = yield* ClientTraces.ClientTraces;
-    return yield* traces.ingest(data.value).pipe(
-      Effect.as(HttpServerResponse.empty({ status: 204 })),
+    return yield* traces.ingest(data.success).pipe(
+      Effect.as(HttpServerResponse.jsonUnsafe({})),
       Effect.catchTags({
         ClientTraceExportError: (error) =>
           Effect.as(

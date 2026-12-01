@@ -195,7 +195,8 @@ Two more checks drive that Chromium and are not part of `check:changed` or `read
 the WebSocket RPC like a client with the fake runner, and records CPU, wakeups, RSS, heap,
 event-loop delay and job latency: at rest, per idle workspace, per attached client and on
 reconnect, for jobs back to back, and for many workspaces running jobs at once. `--soak <minutes>`
-adds heap and RSS slopes under churn, to spot leaks; `--quick` shortens every window. Timings
+measures heap and RSS slopes under churn, to spot leaks. It runs alone; to add it to scenarios,
+name them, as in `run --soak 30 --only quiet,working`. `--quick` shortens every window. Timings
 drift with machine load, so compare refs with `ab <main checkout> .` on one machine: it
 alternates the checkouts round by round and gates on noise floors. Calibrate the floors per machine
 with `ab . .`, then `noise <out dir> --out floors.json`, and pass `--floors floors.json`. `--help`

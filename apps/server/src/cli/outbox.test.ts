@@ -29,7 +29,8 @@ describe("outbox commands", () => {
         const path = yield* Path.Path;
         const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-cli-outbox-" });
         const stateDir = path.join(homeDir, "userdata");
-        // A row that failed every attempt, as a server left it.
+        // Rows that failed every attempt, as a server left them; the second starts a job that
+        // never ran, which a retry cannot run either.
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`
@@ -40,6 +41,9 @@ describe("outbox commands", () => {
             VALUES (
               'job:j1', 'job.cancel', '{"type":"job.cancel","jobId":"j1"}', 'failed', 5, 0,
               'disk I/O error', 1700000000000, 1700000000000, 1700000000000
+            ), (
+              'job:j2', 'job.run', '{"type":"job.run","jobId":"j2","workspaceId":"w1","input":"go"}',
+              'failed', 5, 0, 'disk I/O error', 1700000000000, 1700000000000, 1700000000000
             )
           `;
         }).pipe(
@@ -62,7 +66,10 @@ describe("outbox commands", () => {
         assert.include(listed, "last error: disk I/O error");
         assert.include(yield* cli(["retry", ...flags, "1"]), "Queued effect 1");
         assert.include(yield* cli(["retry", ...flags, "1"]), "No failed effect found for 1.");
-        assert.strictEqual(yield* cli(["list", ...flags]), "No failed outbox effects.");
+        const refused = yield* cli(["retry", ...flags, "2"]).pipe(Effect.flip);
+        assert.strictEqual(refused._tag, "OutboxRetryRefusedError");
+        assert.include(refused.message, "Start a new job instead.");
+        assert.include(yield* cli(["list", ...flags]), "2 job.run (job:j2)");
       }).pipe(Effect.scoped),
     );
   });

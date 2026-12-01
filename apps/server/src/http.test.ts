@@ -1082,11 +1082,15 @@ describe("client spans", () => {
         },
       ],
     });
-  const post = (body: string, headers: Record<string, string>) =>
+  const post = (body: string, headers: Record<string, string>, chunked = false) =>
     Effect.flatMap(serverOrigin, (origin) =>
       HttpClientRequest.post(`${origin}${CLIENT_TRACES_PATH}`).pipe(
         HttpClientRequest.setHeaders(headers),
-        HttpClientRequest.bodyText(body, "application/json"),
+        chunked
+          ? HttpClientRequest.bodyStream(Stream.make(new TextEncoder().encode(body)), {
+              contentType: "application/json",
+            })
+          : HttpClientRequest.bodyText(body, "application/json"),
         HttpClient.execute,
       ),
     );
@@ -1098,7 +1102,9 @@ describe("client spans", () => {
         // Over the 64 KiB every other route takes; a span batch may be that large.
         const body = exportRequest("web.render", MAX_REQUEST_BYTES);
         const response = yield* post(body, { authorization });
-        assert.strictEqual(response.status, 204);
+        // OTLP/HTTP's full success: 200 with an empty export response.
+        assert.strictEqual(response.status, 200);
+        assert.deepStrictEqual(yield* response.json, {});
         assert.deepStrictEqual(
           recorded.map((record) => record.name),
           ["web.render"],
@@ -1116,6 +1122,13 @@ describe("client spans", () => {
         status: 400,
       },
       { name: "a body over the cap", scopes: ["read", "operate"], body: "huge", status: 413 },
+      {
+        name: "a chunked body over the cap",
+        scopes: ["read", "operate"],
+        body: "huge",
+        chunked: true,
+        status: 413,
+      },
     ] as const)("refuses $name with $status", (row) =>
       Effect.gen(function* () {
         const before = recorded.length;
@@ -1129,7 +1142,7 @@ describe("client spans", () => {
             : row.body === "huge"
               ? exportRequest("refused", CLIENT_TRACES_MAX_BYTES)
               : row.body;
-        const response = yield* post(body, headers);
+        const response = yield* post(body, headers, "chunked" in row);
         assert.strictEqual(response.status, row.status);
         assert.strictEqual(recorded.length, before);
       }),

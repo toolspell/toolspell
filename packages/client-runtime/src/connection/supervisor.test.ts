@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId } from "@toolspell/contracts";
+import { EnvironmentId, PROTOCOL_VERSION } from "@toolspell/contracts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,7 +37,7 @@ const target = new PrimaryConnectionTarget({
 const prepared: PreparedConnection = {
   environmentId,
   httpBaseUrl: target.httpBaseUrl,
-  socketUrl: "ws://toolspell.test/ws?protocol=1",
+  socketUrl: `ws://toolspell.test/ws?protocol=${PROTOCOL_VERSION}`,
   scopes: ["read"],
   target,
 };

@@ -80,7 +80,9 @@ boundary.
   [`environmentHttp.ts`](packages/contracts/src/environmentHttp.ts) (which routes check the origin
   or need a session)
 - Access from the server's machine: [`cli/auth.ts`](apps/server/src/cli/auth.ts),
-  [`cli/pair.ts`](apps/server/src/cli/pair.ts)
+  [`cli/pair.ts`](apps/server/src/cli/pair.ts),
+  [`cli/runningServer.ts`](apps/server/src/cli/runningServer.ts) (the CLI's admin session for a
+  running server)
 - Per-call scopes: [`RpcAuthorization.ts`](apps/server/src/auth/RpcAuthorization.ts), [`rpc.ts`](packages/contracts/src/rpc.ts)
 - Socket admission and revocation: [`ws.ts`](apps/server/src/ws.ts)
 - Cross-origin reads, trace redaction, and client span uploads (`operate` scope):

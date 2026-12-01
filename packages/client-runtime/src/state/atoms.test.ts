@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId } from "@toolspell/contracts";
+import { EnvironmentId, PROTOCOL_VERSION } from "@toolspell/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -38,7 +38,7 @@ const prepared = (scopes: PreparedConnection["scopes"]): Option.Option<PreparedC
   Option.some({
     environmentId,
     httpBaseUrl: ORIGIN,
-    socketUrl: "ws://toolspell.test:3883/ws?protocol=1",
+    socketUrl: `ws://toolspell.test:3883/ws?protocol=${PROTOCOL_VERSION}`,
     scopes,
     target: new PrimaryConnectionTarget({
       environmentId,

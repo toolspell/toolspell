@@ -141,17 +141,45 @@ const Reconnect = Schema.Struct({
   loopDelayMaxMs: Schema.Number,
 });
 
+/**
+ * `jobsPerMin` counts every job that finished inside the window. The latencies take only jobs
+ * both dispatched and finished inside it, and are null when the window held no such job.
+ */
 const WorkingPoint = Schema.Struct({
   ...Window.fields,
   /** Jobs finished inside the window, per minute; higher is better. */
   jobsPerMin: Schema.Number,
-  toStartedMs: Spread,
+  toStartedMs: Schema.NullOr(Spread),
   /** The runner's last progress frame to the client seeing `job.succeeded`: server time only. */
-  doneLagMs: Spread,
+  doneLagMs: Schema.NullOr(Spread),
   /** Dispatch to the client seeing `job.succeeded`, queueing behind the worker included. */
-  jobMs: Spread,
+  jobMs: Schema.NullOr(Spread),
 });
 export type WorkingPoint = typeof WorkingPoint.Type;
+
+/** A working window's throughput and latencies, as `WorkingPoint` defines them. */
+export function workingJobs(
+  results: ReadonlyArray<{
+    readonly dispatchedAt: number;
+    readonly doneAt: number;
+    readonly toStartedMs: number;
+    readonly doneLagMs: number;
+    readonly toDoneMs: number;
+  }>,
+  windowStart: number,
+  windowEnd: number,
+) {
+  const finished = results.filter(({ doneAt }) => doneAt >= windowStart && doneAt <= windowEnd);
+  const inside = finished.filter(({ dispatchedAt }) => dispatchedAt >= windowStart);
+  const latency = (pick: (result: (typeof inside)[number]) => number) =>
+    inside.length === 0 ? null : spread(inside.map(pick));
+  return {
+    jobsPerMin: round(finished.length / ((windowEnd - windowStart) / 60_000)),
+    toStartedMs: latency((result) => result.toStartedMs),
+    doneLagMs: latency((result) => result.doneLagMs),
+    jobMs: latency((result) => result.toDoneMs),
+  };
+}
 
 /** One pass over the scenarios. */
 export const Measured = Schema.Struct({
@@ -382,12 +410,63 @@ export function noiseRule(metric: string, floors?: Floors) {
   return NOISE_RULES.find((rule) => rule.pattern.test(metric)) ?? { floor: 0, gate: true };
 }
 
-/** Why two files cannot be compared at all: a quick run measures shorter windows than a full one. */
-export function profileMismatch(before: ServerMetrics, after: ServerMetrics) {
+/**
+ * Why two files cannot be compared at all: a quick run measures shorter windows than a full one,
+ * and a checkout's `.env` changes what its server does, such as logging or exporting telemetry.
+ */
+export function runMismatch(before: ServerMetrics, after: ServerMetrics) {
   const profile = (metrics: ServerMetrics) => metrics.meta.profile ?? "full";
-  return profile(before) === profile(after)
+  if (profile(before) !== profile(after)) {
+    return `before is a ${profile(before)} run and after a ${profile(after)} one; compare quick runs only with quick runs`;
+  }
+  const dotEnv = (metrics: ServerMetrics) => metrics.meta.dotEnv ?? "unrecorded";
+  return dotEnv(before) === dotEnv(after)
     ? undefined
-    : `before is a ${profile(before)} run and after a ${profile(after)} one; compare quick runs only with quick runs`;
+    : `the checkouts' .env set different server settings (before: ${dotEnv(before) || "none"}, after: ${dotEnv(after) || "none"}); measure both with the same .env`;
+}
+
+/** The scenarios each recorded run option shapes, so a difference in one leaves them out. */
+const WORKLOAD = [
+  { option: "workspaces", label: "workspaces", scenarios: ["quiet", "scaling", "clients"] },
+  { option: "stress", label: "--stress", scenarios: ["clients"] },
+  { option: "runs", label: "--runs", scenarios: ["firstJob"] },
+  { option: "soakMinutes", label: "--soak", scenarios: ["soak"] },
+] as const;
+
+/** The measured scenarios whose workload differs between two files, each with a note. */
+function workloadDifferences(
+  before: ServerMetrics,
+  after: ServerMetrics,
+  measured: ReadonlySet<string>,
+) {
+  const skipped = new Set<string>();
+  const warnings: string[] = [];
+  for (const { option, label, scenarios } of WORKLOAD) {
+    const was = before.meta[option] ?? "unrecorded";
+    const is = after.meta[option] ?? "unrecorded";
+    const affected = scenarios.filter((scenario) => measured.has(scenario));
+    if (was === is || affected.length === 0) continue;
+    for (const scenario of affected) skipped.add(scenario);
+    const names =
+      affected.length > 1
+        ? `${affected.slice(0, -1).join(", ")} and ${affected.at(-1)}`
+        : affected[0];
+    warnings.push(
+      `${names}: ${label} was ${was} before and ${is} after, so those metrics are left out`,
+    );
+  }
+  return { skipped, warnings };
+}
+
+/** Why A/A files cannot calibrate floors together: they must all come from one platform. */
+export function noisePlatformProblem(
+  files: ReadonlyArray<readonly [label: string, metrics: ServerMetrics]>,
+) {
+  const [first] = files;
+  const other = files.find(([, metrics]) => first && platformOf(metrics) !== platformOf(first[1]));
+  return first === undefined || other === undefined
+    ? undefined
+    : `${first[0]} is ${platformOf(first[1])} and ${other[0]} ${platformOf(other[1])}; noise floors need one platform`;
 }
 
 /** Why a directory is not an A/A pair: its files must record one and the same commit. */
@@ -435,8 +514,17 @@ export function compareMetrics(
   calibration?: Floors,
 ) {
   const { floors, warnings: floorWarnings } = usableFloors([before, after], calibration);
-  const a = collect(before);
-  const b = collect(after);
+  const scenarioOf = (metric: string) => metric.split(".")[0]!;
+  const all = [collect(before), collect(after)] as const;
+  const workload = workloadDifferences(
+    before,
+    after,
+    new Set(all.flatMap((values) => [...values.keys()].map(scenarioOf))),
+  );
+  const [a, b] = all.map(
+    (values) =>
+      new Map([...values].filter(([metric]) => !workload.skipped.has(scenarioOf(metric)))),
+  ) as [Map<string, number[]>, Map<string, number[]>];
   const lines = [
     "### Server metrics (lower is better, except throughput per minute)",
     "",
@@ -484,6 +572,7 @@ export function compareMetrics(
     ...(platforms.size > 1
       ? [`before and after come from ${[...platforms].join(" and ")}, so they compare little`]
       : []),
+    ...workload.warnings,
     ...floorWarnings,
     ...loadWarnings("before", before),
     ...loadWarnings("after", after),

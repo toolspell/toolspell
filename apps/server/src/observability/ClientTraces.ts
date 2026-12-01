@@ -10,7 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient } from "effect/http";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 
 export class ClientTraceExportError extends Schema.TaggedError<ClientTraceExportError>()(
@@ -40,7 +40,11 @@ export const make = Effect.fn("ClientTraces.make")(function* (
   record: (records: ReadonlyArray<ClientSpanRecord>) => void,
   exportTo: Option.Option<ClientTraceExport>,
 ) {
-  const http = yield* HttpClient.HttpClient;
+  // An unread body holds the collector's connection; Effect's own OTLP exporter reads it too.
+  const http = (yield* HttpClient.HttpClient).pipe(
+    HttpClient.tap((response) => Effect.ignore(response.arrayBuffer)),
+    HttpClient.filterStatusOk,
+  );
   const serialization = yield* OtlpSerialization.OtlpSerialization;
   const forward = (data: OtlpTraceData) =>
     Option.match(exportTo, {
@@ -52,7 +56,6 @@ export const make = Effect.fn("ClientTraces.make")(function* (
             ...(headers === undefined ? {} : { headers }),
           })
           .pipe(
-            Effect.flatMap(HttpClientResponse.filterStatusOk),
             Effect.mapError((cause) => new ClientTraceExportError({ cause })),
             Effect.asVoid,
           ),

@@ -22,9 +22,12 @@ import {
   WS_PATH,
   WS_TICKET_QUERY_PARAM,
 } from "@toolspell/contracts";
+import { SETTING_NAMES } from "@toolspell/shared/config";
 import * as HostProcess from "@toolspell/shared/HostProcess";
 import * as Net from "@toolspell/shared/Net";
 import * as Cause from "effect/Cause";
+import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -33,6 +36,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
@@ -69,16 +73,18 @@ import {
   loadWarnings,
   type Measured,
   noisePairProblem,
+  noisePlatformProblem,
   noiseReport,
   parseRunSelection,
-  profileMismatch,
   type ProfileSummary,
   round,
+  runMismatch,
   ServerMetrics,
   slope,
   spread,
   summarizeProfiles,
   type Window,
+  workingJobs,
   type WorkingPoint,
 } from "./report.ts";
 import {
@@ -140,6 +146,9 @@ const SOAK_CHURN_JOBS = 12;
 /** Event-loop delay sampling interval; each sample wakes the loop once. */
 const LOOP_RESOLUTION_MS = 10;
 const JOB_TIMEOUT = Duration.seconds(120);
+/** How long an inspector command may go unanswered; heap snapshots and profiles take longer. */
+const CDP_TIMEOUT = Duration.seconds(30);
+const CDP_DUMP_TIMEOUT = Duration.minutes(5);
 const LoopStats = Schema.Struct({
   p50: Schema.Number,
   p99: Schema.Number,
@@ -217,19 +226,29 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
     ),
     Effect.forkScoped,
   );
-  const send = Effect.fn("serverMetrics.cdp")(function* (method: string, params: object = {}) {
+  const send = Effect.fn("serverMetrics.cdp")(function* (
+    method: string,
+    params: object = {},
+    timeout: Duration.Duration = CDP_TIMEOUT,
+  ) {
     if (closed) return yield* new MetricsError({ message: `${method}: the inspector closed` });
     const id = ++nextId;
     const answer = yield* Deferred.make<unknown, MetricsError>();
     pending.set(id, { method, answer });
-    yield* writer
-      .write(encodeJson({ id, method, params }))
-      .pipe(
-        Effect.mapError(
-          (cause) => new MetricsError({ message: `${method}: ${describeFailure(cause)}` }),
-        ),
-      );
-    return yield* Deferred.await(answer);
+    return yield* writer.write(encodeJson({ id, method, params })).pipe(
+      Effect.mapError(
+        (cause) => new MetricsError({ message: `${method}: ${describeFailure(cause)}` }),
+      ),
+      Effect.andThen(Deferred.await(answer)),
+      Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () =>
+          new MetricsError({
+            message: `${method}: no answer within ${Duration.format(timeout)}`,
+          }),
+      }),
+      Effect.ensuring(Effect.sync(() => pending.delete(id))),
+    );
   });
   const decodeHeapUsage = Schema.decodeUnknownEffect(Schema.Struct({ usedSize: Schema.Number }));
   const decodeEvaluated = Schema.decodeUnknownEffect(
@@ -238,8 +257,10 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
   const decodeLoop = Schema.decodeUnknownEffect(
     Schema.Struct({ result: Schema.Struct({ value: Schema.fromJsonString(LoopStats) }) }),
   );
-  const decodeHeapProfile = Schema.decodeUnknownEffect(Schema.Struct({ profile: HeapProfile }));
-  const decodeCpuProfile = Schema.decodeUnknownEffect(Schema.Struct({ profile: CpuProfile }));
+  // The reply's `profile` is what DevTools opens, so it is kept whole for `--out`.
+  const decodeProfileReply = Schema.decodeUnknownEffect(Schema.Struct({ profile: Schema.Unknown }));
+  const decodeHeapProfile = Schema.decodeUnknownEffect(HeapProfile);
+  const decodeCpuProfile = Schema.decodeUnknownEffect(CpuProfile);
   return {
     // getrusage keeps the switches of threads that already exited, unlike per-thread counters.
     contextSwitches: send("Runtime.evaluate", {
@@ -313,20 +334,20 @@ const inspect = Effect.fn("serverMetrics.inspect")(function* (url: string) {
         includeObjectsCollectedByMinorGC: true,
       });
       yield* Effect.sleep(Duration.seconds(seconds));
-      const heap = yield* send("HeapProfiler.stopSampling");
-      const cpu = yield* send("Profiler.stop");
+      const heap = (yield* decodeProfileReply(
+        yield* send("HeapProfiler.stopSampling", {}, CDP_DUMP_TIMEOUT),
+      )).profile;
+      const cpu = (yield* decodeProfileReply(yield* send("Profiler.stop", {}, CDP_DUMP_TIMEOUT)))
+        .profile;
       yield* send("Profiler.disable");
       return {
-        summary: summarizeProfiles(
-          (yield* decodeCpuProfile(cpu)).profile,
-          (yield* decodeHeapProfile(heap)).profile,
-        ),
+        summary: summarizeProfiles(yield* decodeCpuProfile(cpu), yield* decodeHeapProfile(heap)),
         raw: { cpu, heap },
       };
     }),
     snapshot: Effect.gen(function* () {
       chunks.length = 0;
-      yield* send("HeapProfiler.takeHeapSnapshot", { reportProgress: false });
+      yield* send("HeapProfiler.takeHeapSnapshot", { reportProgress: false }, CDP_DUMP_TIMEOUT);
       const json = chunks.join("");
       chunks.length = 0;
       const snapshot = yield* decodeJson(HeapSnapshot)(json);
@@ -877,17 +898,7 @@ const workingWindow = Effect.fn("serverMetrics.workingWindow")(function* (
     }),
   );
   yield* client.healthy;
-  const inside = results.filter(
-    ({ dispatchedAt, doneAt }) => dispatchedAt >= windowStart && doneAt <= windowEnd,
-  );
-  const finished = results.filter(({ doneAt }) => doneAt >= windowStart && doneAt <= windowEnd);
-  const point: WorkingPoint = {
-    ...window,
-    jobsPerMin: round(finished.length / ((windowEnd - windowStart) / 60_000)),
-    toStartedMs: spread(inside.map((result) => result.toStartedMs)),
-    doneLagMs: spread(inside.map((result) => result.doneLagMs)),
-    jobMs: spread(inside.map((result) => result.toDoneMs)),
-  };
+  const point: WorkingPoint = { ...window, ...workingJobs(results, windowStart, windowEnd) };
   return point;
 }, Effect.scoped);
 
@@ -1210,6 +1221,39 @@ const runOnce = Effect.fn("serverMetrics.runOnce")(function* (options: RunOption
   return { measured: measured as Measured, profiles, soakHeapGrowth, soakRetainerGrowth };
 }, Effect.scoped);
 
+/** Settings the measured server takes as flags, so a `.env` cannot change them. */
+const FLAG_SETTINGS = new Set(["TOOLSPELL_HOME", "TOOLSPELL_HOST", "TOOLSPELL_PORT"]);
+
+/**
+ * The settings a checkout's `.env` hands its server, which reads it whatever the environment
+ * says: their names and a hash of their values, or "" for none.
+ */
+const dotEnvSettings = Effect.fn("serverMetrics.dotEnvSettings")(function* (checkout: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const file = path.join(checkout, ".env");
+  const provider = ConfigProvider.fromDotEnvContents(
+    yield* fs
+      .readFileString(file)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(""))),
+  );
+  const set: Array<readonly [string, string]> = [];
+  for (const name of SETTING_NAMES) {
+    if (FLAG_SETTINGS.has(name)) continue;
+    const value = yield* Config.option(Config.String(name))
+      .parse(provider)
+      .pipe(
+        Effect.mapError(
+          (cause) => new MetricsError({ message: `${file}: ${describeFailure(cause)}` }),
+        ),
+      );
+    if (Option.isSome(value)) set.push([name, value.value]);
+  }
+  if (set.length === 0) return "";
+  const values = set.map(([name, value]) => `${name}=${value}`).join("\n");
+  return `${set.map(([name]) => name).join(",")} #${(Hash.string(values) >>> 0).toString(36)}`;
+});
+
 const metaFor = Effect.fn("serverMetrics.metaFor")(function* (options: RunOptions) {
   const platform = yield* HostProcess.Platform;
   const environment = yield* HostProcess.Environment;
@@ -1226,6 +1270,10 @@ const metaFor = Effect.fn("serverMetrics.metaFor")(function* (options: RunOption
       yield* output("git", ["rev-parse", "--short=12", "HEAD"], options.checkout),
     ),
     profile: options.profile === PROFILES.quick ? "quick" : "full",
+    dotEnv: yield* dotEnvSettings(options.checkout),
+    workspaces: options.workspaces.join(","),
+    runs: options.runs,
+    soakMinutes: options.soakMinutes,
     stress: options.stress,
     loadBefore: yield* machineLoad,
     measuredAt: DateTime.formatIso(yield* DateTime.now),
@@ -1263,7 +1311,7 @@ const report = Effect.fn("serverMetrics.report")(function* (
   threshold: number,
   floors: Floors | undefined,
 ) {
-  const mismatch = profileMismatch(before, after);
+  const mismatch = runMismatch(before, after);
   if (mismatch !== undefined) return yield* new MetricsError({ message: mismatch });
   const { table, regressed, improved, noisy, compared, warnings } = compareMetrics(
     before,
@@ -1441,6 +1489,8 @@ const abCommand = Command.make(
       yield* toRunOptions(input, input.checkoutB, undefined),
     ] as const;
     const metas = [yield* metaFor(sides[0]), yield* metaFor(sides[1])] as const;
+    const mismatch = runMismatch({ meta: metas[0], runs: [] }, { meta: metas[1], runs: [] });
+    if (mismatch !== undefined) return yield* new MetricsError({ message: mismatch });
     // Written up front and after every run; compare takes unequal run counts.
     const saved = yield* runAbRounds({
       rounds: input.rounds,
@@ -1481,7 +1531,7 @@ const compareCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Markdown table of two result files, lower is better. With 2+ runs a side, a metric counts only when the 95% bootstrap interval of the median difference clears the threshold and its noise floor. Metrics too noisy to gate on are shown but never counted. Warns when either side ran under heavy machine load. Exits 1 on a regression.",
+    "Markdown table of two result files, lower is better. With 2+ runs a side, a metric counts only when the 95% bootstrap interval of the median difference clears the threshold and its noise floor. Metrics too noisy to gate on are shown but never counted. Refuses files whose profile or checkout .env settings differ, and leaves out, with a note, scenarios whose workload (--workspaces, --runs, --soak, --stress) differs. Warns when either side ran under heavy machine load. Exits 1 on a regression.",
   ),
 );
 
@@ -1514,10 +1564,17 @@ const noiseCommand = Command.make(
             yield* Console.error(`Warning: ${warning}`);
           }
         }
-        return [a, b] as const;
+        return [dir, a, b] as const;
       }),
     );
-    const { rows, floors, table } = noiseReport(pairs);
+    const platformProblem = noisePlatformProblem(
+      pairs.flatMap(([dir, a, b]) => [
+        [path.join(dir, "a.json"), a] as const,
+        [path.join(dir, "b.json"), b] as const,
+      ]),
+    );
+    if (platformProblem !== undefined) return yield* new MetricsError({ message: platformProblem });
+    const { rows, floors, table } = noiseReport(pairs.map(([, a, b]) => [a, b] as const));
     if (rows.length === 0) {
       return yield* new MetricsError({
         message: "no metric was measured on both sides of any pair, so nothing was calibrated",
@@ -1530,7 +1587,7 @@ const noiseCommand = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Spread of every metric over A/A runs (`ab <same> <same>`), a calibrated floor covering the half ranges and median differences these runs showed, and which metrics are too noisy to gate on. ⚠ marks a calibrated floor above the default. Refuses directories whose two files record different commits.",
+    "Spread of every metric over A/A runs (`ab <same> <same>`), a calibrated floor covering the half ranges and median differences these runs showed, and which metrics are too noisy to gate on. ⚠ marks a calibrated floor above the default. Refuses directories whose two files record different commits, and files from different platforms.",
   ),
 );
 

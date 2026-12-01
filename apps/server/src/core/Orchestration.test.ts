@@ -4,6 +4,7 @@ import {
   CommandId,
   EventSequence,
   JobId,
+  OutboxRetryRefusedError,
   WorkspaceId,
   type ClientCommand,
   type DomainEvent,
@@ -88,6 +89,17 @@ const getJob = Effect.gen(function* () {
   return Option.getOrThrow(yield* projections.getJob(jobId).pipe(Effect.orDie));
 });
 
+const layerStorage = eventSinkLayer.pipe(
+  Layer.provideMerge(effectOutboxLayer),
+  Layer.provideMerge(projectionStoreLayer),
+  Layer.provideMerge(Sqlite.layer),
+  Layer.provide(ServerConfig.layerTest()),
+  Layer.provide(NodeServices.layer),
+);
+
+/** Storage and the orchestrator, with no worker claiming rows. */
+const layerStorageTest = orchestratorLayer.pipe(Layer.provideMerge(layerStorage));
+
 /** The worker and its storage, with every dispatch going through `wrap`, and the worker's
  * outbox through `wrapOutbox`. */
 const layerWithWrappedOrchestrator = <E, R>(
@@ -107,18 +119,12 @@ const layerWithWrappedOrchestrator = <E, R>(
       return yield* wrapOutbox(yield* EffectOutbox);
     }),
   );
-  const storage = Layer.provideMerge(
-    Layer.mergeAll(projectionStoreLayer, effectOutboxLayer),
-    Sqlite.layer,
-  );
   return effectWorkerLayer.pipe(
     Layer.provide(runner),
     Layer.provide(workerOutbox),
     Layer.provideMerge(wrapped),
     Layer.provideMerge(jobProgressHubLayer),
-    Layer.provideMerge(Layer.provideMerge(eventSinkLayer, storage)),
-    Layer.provide(ServerConfig.layerTest()),
-    Layer.provide(NodeServices.layer),
+    Layer.provideMerge(layerStorage),
   );
 };
 
@@ -507,6 +513,17 @@ describe("receipts and locks", () => {
         .dispatch({ ...createWorkspace, workspaceId: WorkspaceId.make("w2") })
         .pipe(Effect.flip);
       assert.strictEqual(reused.message, "This command id was already used for another record.");
+      // A recorded rejection answers only for its own record too.
+      yield* orchestrator
+        .dispatch({ ...startJob, workspaceId: WorkspaceId.make("missing") })
+        .pipe(Effect.flip);
+      const reusedRejection = yield* orchestrator
+        .dispatch({ ...startJob, jobId: JobId.make("j2") })
+        .pipe(Effect.flip);
+      assert.strictEqual(
+        reusedRejection.message,
+        "This command id was already used for another record.",
+      );
     }).pipe(Effect.provide(layerServicesTest(completingRunner))),
   );
 
@@ -607,15 +624,55 @@ describe("outbox", () => {
         assert.strictEqual(job.status, "failed");
         assert.strictEqual(job.error, JOB_START_FAILED);
 
-        // The job already failed, so a retried row settles without running it.
+        // The job already failed, so another round would not run it: the retry says so instead.
         yield* Ref.set(broken, new Set());
-        assert.isTrue(yield* outbox.retryFailed(failed!.id));
-        assert.isFalse(yield* outbox.retryFailed(failed!.id));
+        const refused = yield* outbox.retryFailed(failed!.id).pipe(Effect.flip);
+        assert.deepStrictEqual(refused, new OutboxRetryRefusedError({ id: failed!.id, jobId }));
+        assert.isFalse(yield* outbox.retryFailed(failed!.id + 1));
         yield* worker.drain;
         assert.strictEqual((yield* getJob).status, "failed");
-        assert.deepStrictEqual(yield* outbox.listFailed, []);
+        assert.deepStrictEqual(yield* outbox.listFailed, [failed!]);
       }).pipe(Effect.provide(layerWithBrokenCommands(broken, attempts)));
     }),
+  );
+
+  it.effect("a failed row of a job that has not run yet goes back to the queue", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox;
+      yield* (yield* Orchestrator).dispatch(createWorkspace);
+      yield* (yield* Orchestrator).dispatch(startJob);
+      yield* sql`UPDATE outbox SET status = 'failed', completed_at = 0`;
+      assert.isTrue(yield* outbox.retryFailed((yield* outbox.listFailed)[0]!.id));
+      assert.deepStrictEqual(yield* outbox.listFailed, []);
+    }).pipe(Effect.provide(layerStorageTest)),
+  );
+
+  it.effect("an unreadable row stays claimable until its failure is stored", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox;
+      yield* sql`
+        INSERT INTO outbox (
+          entity, type, payload, status, attempt_count, available_at, created_at, updated_at
+        )
+        VALUES ('job:j9', 'job.unknown', '{}', 'pending', 0, 0, 0, 0)
+      `;
+      yield* sql`
+        CREATE TRIGGER broken_settle BEFORE UPDATE OF status ON outbox
+        WHEN NEW.status = 'failed' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END
+      `;
+      yield* outbox.claimNext("worker-test").pipe(Effect.flip);
+      const rows = () =>
+        sql<{ readonly status: string; readonly lease_owner: string | null }>`
+          SELECT status, lease_owner FROM outbox
+        `;
+      assert.deepStrictEqual(yield* rows(), [{ status: "pending", lease_owner: null }]);
+
+      yield* sql`DROP TRIGGER broken_settle`;
+      assert.isTrue(Option.isNone(yield* outbox.claimNext("worker-test")));
+      assert.deepStrictEqual(yield* rows(), [{ status: "failed", lease_owner: null }]);
+    }).pipe(Effect.provide(layerStorageTest)),
   );
 
   it.effect("a job outlives a storage outage longer than its row's attempts, then runs", () =>

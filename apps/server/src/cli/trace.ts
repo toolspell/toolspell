@@ -7,13 +7,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 
-import { observabilityConfig, ServerConfig } from "../config.ts";
+import { ServerConfig } from "../config.ts";
 import { homeDirFlag, layerCommandConfig } from "./config.ts";
 
 class TraceFileReadError extends Schema.TaggedError<TraceFileReadError>()("TraceFileReadError", {
@@ -199,11 +200,32 @@ const formatTraceSummary = (summary: TraceSummary, limit: number) => {
   ].join("\n");
 };
 
-/** Oldest first: `<file>.<maxFiles>` down to `<file>.1`, then the current file. */
-const rotatedTracePaths = (traceFilePath: string, maxFiles: number) => [
-  ...Array.from({ length: maxFiles }, (_, index) => `${traceFilePath}.${maxFiles - index}`),
-  traceFilePath,
-];
+/**
+ * Oldest first: every `<file>.<n>` beside it, highest first, then the current file. Found on
+ * disk, since the server that rotated them may have kept more files than this command's setting.
+ */
+const rotatedTracePaths = Effect.fn("cli.trace.rotatedPaths")(function* (traceFilePath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const basename = path.basename(traceFilePath);
+  const entries = yield* fs.readDirectory(path.dirname(traceFilePath)).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        cause.reason._tag === "NotFound"
+          ? Effect.succeed([])
+          : Effect.fail(new TraceFileReadError({ traceFilePath, cause })),
+    }),
+  );
+  const backups = entries.flatMap((entry) => {
+    const suffix = entry.startsWith(`${basename}.`) ? entry.slice(basename.length + 1) : "";
+    const index = Number(suffix);
+    return Number.isInteger(index) && index > 0 && String(index) === suffix ? [index] : [];
+  });
+  return [
+    ...backups.sort((a, b) => b - a).map((index) => `${traceFilePath}.${index}`),
+    traceFilePath,
+  ];
+});
 
 /** Whether the file existed. */
 const readTraceLines = Effect.fn("cli.trace.readLines")(function* (
@@ -243,12 +265,11 @@ const summaryCommand = Command.make(
   (flags) =>
     Effect.gen(function* () {
       const config = yield* ServerConfig;
-      const { traceMaxFiles } = yield* observabilityConfig;
       const window = Option.isSome(flags.since)
         ? { nowMs: yield* Clock.currentTimeMillis, duration: flags.since.value }
         : undefined;
       const summarizer = makeTraceSpanSummary(window);
-      for (const path of rotatedTracePaths(config.traceFilePath, traceMaxFiles)) {
+      for (const path of yield* rotatedTracePaths(config.traceFilePath)) {
         yield* readTraceLines(path, summarizer.addLine);
       }
       const summary = summarizer.finish();

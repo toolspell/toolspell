@@ -50,37 +50,45 @@ const damagedDatabaseError = (databasePath: string, cause: SqlError.SqlError) =>
     }),
   });
 
-// A CLI command beside a running server must not change the schema that server runs on; with no
-// server, it takes the home lock for the migration, so none starts midway.
-const runMigrationsAsOwner = Effect.fn("Sqlite.runMigrationsAsOwner")(function* () {
-  // With nothing pending, runMigrations only reads the recorded history and writes nothing.
+// Settings stored in the database file, so only the home's owner writes them.
+const initializeDatabase = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`PRAGMA journal_mode = WAL`;
+  const tables = yield* sql<{
+    readonly count: number;
+  }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+  if (tables[0]?.count === 0) {
+    // Lets retention hand freed pages back with `PRAGMA incremental_vacuum` instead of an
+    // offline VACUUM. Only a new database can switch, and only through a VACUUM once WAL
+    // mode has written the header; on an empty file that takes no time.
+    yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
+    yield* sql`VACUUM`;
+  }
+});
+
+const initializeAndMigrate = Effect.andThen(initializeDatabase, runMigrations());
+
+// A CLI command beside a running server must not change the database that server runs on; with
+// no server, it takes the home lock to set the database up, so none starts midway.
+const initializeAndMigrateAsOwner = Effect.fn("Sqlite.initializeAndMigrateAsOwner")(function* () {
+  // With nothing pending the owner already set the database up, and runMigrations only reads
+  // the recorded history.
   if (!(yield* hasPendingMigrations())) return yield* runMigrations();
   yield* HomeLock.hold().pipe(
     Effect.catchTags({
       HomeInUseError: ({ stateDir }) => Effect.fail(new ServerOwnsDatabaseError({ stateDir })),
     }),
   );
-  return yield* runMigrations();
+  return yield* initializeAndMigrate;
 }, Effect.scoped);
 
-const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
+const makeLayerSetup = <E, R>(initialize: Effect.Effect<unknown, E, R>) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000`;
       yield* sql`PRAGMA foreign_keys = ON`;
-      yield* sql`PRAGMA journal_mode = WAL`;
-      const tables = yield* sql<{
-        readonly count: number;
-      }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
-      if (tables[0]?.count === 0) {
-        // Lets retention hand freed pages back with `PRAGMA incremental_vacuum` instead of an
-        // offline VACUUM. Only a new database can switch, and only through a VACUUM once WAL
-        // mode has written the header; on an empty file that takes no time.
-        yield* sql`PRAGMA auto_vacuum = INCREMENTAL`;
-        yield* sql`VACUUM`;
-      }
       // FULL fsyncs every event commit; NORMAL syncs at WAL checkpoints. An app crash loses
       // nothing; an OS crash or power loss can roll back commits since the last checkpoint.
       yield* sql`PRAGMA synchronous = NORMAL`;
@@ -90,7 +98,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       yield* sql`PRAGMA temp_store = MEMORY`;
       // A checkpoint keeps the WAL file at its peak size while the connection stays open.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES}`);
-      yield* migrate;
+      yield* initialize;
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
 
@@ -132,7 +140,7 @@ const makeLayer = <E, R>(setup: Layer.Layer<never, E, R>) =>
  * The SQLite client at the configured path, set up and migrated before anything else uses it.
  * For the home's owner: its server, or a CLI command that holds the home lock.
  */
-export const layer = makeLayer(makeLayerSetup(runMigrations()));
+export const layer = makeLayer(makeLayerSetup(initializeAndMigrate));
 
 /** For CLI commands that may run beside a server: pending migrations run only while none does. */
-export const layerBesideServer = makeLayer(makeLayerSetup(runMigrationsAsOwner()));
+export const layerBesideServer = makeLayer(makeLayerSetup(initializeAndMigrateAsOwner()));

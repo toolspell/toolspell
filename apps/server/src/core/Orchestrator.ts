@@ -49,11 +49,6 @@ const make = Effect.gen(function* () {
     });
 
   const replay = (input: ReceiptInput, receipt: CommandReceipt) => {
-    if (receipt.status === "rejected") {
-      return Effect.fail(
-        new CommandRejectedError({ commandId: input.commandId, message: receipt.error }),
-      );
-    }
     // A receipt proves the result only for the record it was recorded against.
     if (receipt.entity !== input.entity) {
       return Effect.fail(
@@ -61,6 +56,11 @@ const make = Effect.gen(function* () {
           commandId: input.commandId,
           message: "This command id was already used for another record.",
         }),
+      );
+    }
+    if (receipt.status === "rejected") {
+      return Effect.fail(
+        new CommandRejectedError({ commandId: input.commandId, message: receipt.error }),
       );
     }
     return Effect.succeed({ sequence: receipt.sequence });

@@ -58,7 +58,8 @@ const handlersFor = (session: EnvironmentAuth.AuthenticatedSession) =>
             .pipe(Stream.catchTags({ SqlError: Stream.die })),
         "jobs.subscribeProgress": ({ workspaceId }) => progress.subscribe(workspaceId),
         "outbox.listFailed": () => outbox.listFailed.pipe(Effect.orDie),
-        "outbox.retry": ({ id }) => outbox.retryFailed(id).pipe(Effect.orDie),
+        "outbox.retry": ({ id }) =>
+          outbox.retryFailed(id).pipe(Effect.catchTags({ SqlError: Effect.die })),
         // A device can hand out at most the permissions it has itself.
         "auth.createPairingGrant": ({ scopes }) =>
           auth

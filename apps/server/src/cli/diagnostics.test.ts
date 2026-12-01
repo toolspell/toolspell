@@ -135,8 +135,9 @@ describe("diagnostic commands", () => {
             endTimeUnixNano: String(endMinute * minute),
             exit: { _tag: exit },
           });
+        // Past the default file limit, as a server run with a higher one keeps it.
         yield* fs.writeFileString(
-          `${logs}/server.trace.ndjson.1`,
+          `${logs}/server.trace.ndjson.11`,
           `${line("ws.rpc.commands.dispatch", 1n, 4, "Success")}\nnot json\n`,
         );
         yield* fs.writeFileString(

@@ -11,12 +11,14 @@ import {
   noisePairProblem,
   noiseReport,
   noiseRule,
+  noisePlatformProblem,
   parsePsCpuTime,
   parseRunSelection,
-  profileMismatch,
+  runMismatch,
   type ServerMetrics,
   slope,
   spread,
+  workingJobs,
 } from "./report.ts";
 
 type Quiet = {
@@ -110,6 +112,19 @@ describe("compareMetrics", () => {
     expect(compareMetrics(startupOnly, quietRuns(base)).compared).toBe(0);
     // Eleven window fields, less loopSamples.
     expect(compareMetrics(quietRuns(base), quietRuns(base)).compared).toBe(10);
+  });
+
+  it("leaves out the scenarios whose workload differs, with a note, and compares the rest", () => {
+    const withWorkload = (workspaces: string): ServerMetrics => ({
+      meta: { ...meta, workspaces, runs: 5, soakMinutes: 0, stress: false },
+      runs: [{ startup: { readyMs: 900 }, quiet: quietRuns(base).runs[0]!.quiet }],
+    });
+    const result = compareMetrics(withWorkload("0"), withWorkload("0,5,10,20"));
+    expect(result.compared).toBe(1);
+    expect(result.table).not.toContain("quiet.cpuPct");
+    expect(result.warnings).toEqual([
+      "quiet: workspaces was 0 before and 0,5,10,20 after, so those metrics are left out",
+    ]);
   });
 
   it.each([
@@ -222,6 +237,30 @@ describe("noiseReport", () => {
   });
 });
 
+describe("noisePlatformProblem", () => {
+  const on = (platform: string): ServerMetrics => ({ meta: { ...meta, platform }, runs: [] });
+  it.each([
+    [
+      "one platform",
+      [
+        ["x/a.json", on("linux-x64")],
+        ["y/b.json", on("linux-x64")],
+      ],
+      undefined,
+    ],
+    [
+      "pairs from two platforms",
+      [
+        ["x/a.json", on("linux-x64")],
+        ["y/a.json", on("darwin-arm64")],
+      ],
+      "x/a.json is linux-x64 and y/a.json darwin-arm64; noise floors need one platform",
+    ],
+  ] as const)("%s", (_name, files, problem) => {
+    expect(noisePlatformProblem(files)).toBe(problem);
+  });
+});
+
 describe("noisePairProblem", () => {
   const at = (commit: string | null): ServerMetrics => ({ meta: { ...meta, commit }, runs: [] });
   it.each([
@@ -269,17 +308,49 @@ describe("loadWarnings", () => {
   });
 });
 
-describe("profileMismatch", () => {
-  const withProfile = (profile?: string): ServerMetrics => ({
-    meta: profile === undefined ? meta : { ...meta, profile },
+describe("runMismatch", () => {
+  const withMeta = (extra: Record<string, string>): ServerMetrics => ({
+    meta: { ...meta, ...extra },
     runs: [],
   });
   it.each([
-    ["two full runs", withProfile("full"), withProfile("full"), false],
-    ["two quick runs", withProfile("quick"), withProfile("quick"), false],
-    ["a full run against a quick one", withProfile(), withProfile("quick"), true],
+    ["two full runs", withMeta({ profile: "full" }), withMeta({ profile: "full" }), false],
+    ["two quick runs", withMeta({ profile: "quick" }), withMeta({ profile: "quick" }), false],
+    ["a full run against a quick one", withMeta({}), withMeta({ profile: "quick" }), true],
+    [
+      "one checkout's .env setting what the other's does not",
+      withMeta({ dotEnv: "" }),
+      withMeta({ dotEnv: "TOOLSPELL_LOG_LEVEL #1x" }),
+      true,
+    ],
   ])("%s", (_name, before, after, refused) => {
-    expect(profileMismatch(before, after) !== undefined).toBe(refused);
+    expect(runMismatch(before, after) !== undefined).toBe(refused);
+  });
+});
+
+describe("workingJobs", () => {
+  const job = (dispatchedAt: number, doneAt: number) => ({
+    dispatchedAt,
+    doneAt,
+    toStartedMs: 5,
+    doneLagMs: 2,
+    toDoneMs: doneAt - dispatchedAt,
+  });
+  it("counts jobs finishing in the window, timing only those dispatched in it too", () => {
+    expect(
+      workingJobs([job(0, 5_000), job(1_000, 40_000), job(55_000, 70_000)], 1_000, 61_000),
+    ).toEqual({
+      jobsPerMin: 2,
+      toStartedMs: { median: 5, p90: 5 },
+      doneLagMs: { median: 2, p90: 2 },
+      jobMs: { median: 39_000, p90: 39_000 },
+    });
+    expect(workingJobs([job(0, 30_000)], 1_000, 61_000)).toEqual({
+      jobsPerMin: 1,
+      toStartedMs: null,
+      doneLagMs: null,
+      jobMs: null,
+    });
   });
 });
 

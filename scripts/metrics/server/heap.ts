@@ -68,19 +68,30 @@ export interface Retainer {
   readonly retained: number;
   /** The id of the node that dominates this one, none for the root. */
   readonly dominator: number | undefined;
-  /** Empty below `pathBytes`: such a node is only kept to compare sizes across snapshots. */
+  /** Empty below `pathBytes`. */
   readonly path: string;
+}
+
+export interface Retainers {
+  /** Retained size of every reachable node, so growth sees sizes from below the thresholds. */
+  readonly sizes: ReadonlyMap<number, number>;
+  readonly rows: ReadonlyMap<number, Retainer>;
 }
 
 const TEXT_NODES = new Set(["string", "concatenated string", "sliced string", "regexp", "number"]);
 const IDENTIFIER = /^[A-Za-z_$#][\w$]{0,48}$/;
 
 /**
- * Retained size by node id for every node retaining at least `minBytes`, and for those retaining
- * `pathBytes` the shortest strong path from the root to it. Node ids are stable within one process, so snapshots of one
- * server line up. Paths name only code: string contents and non-identifier keys are left out.
+ * Retained size by node id for every reachable node, a row for each retaining at least
+ * `minBytes`, and for those retaining `pathBytes` the shortest strong path from the root to it.
+ * Node ids are stable within one process, so snapshots of one server line up. Paths name only
+ * code: string contents and non-identifier keys are left out.
  */
-export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathBytes = 256_000) {
+export function heapRetainers(
+  snapshot: HeapSnapshot,
+  minBytes = 16_000,
+  pathBytes = 256_000,
+): Retainers {
   const { meta } = snapshot.snapshot;
   const nodeFields = meta.node_fields.length;
   const edgeFields = meta.edge_fields.length;
@@ -239,10 +250,13 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
     const shown = steps.toReversed();
     return [...(shown.length > 6 ? ["…", ...shown.slice(-6)] : shown), label(node)].join(" → ");
   };
-  const result = new Map<number, Retainer>();
+  const sizes = new Map<number, number>();
+  const rows = new Map<number, Retainer>();
   for (let node = 0; node < count; node++) {
-    if (!seen[node] || retained[node]! < minBytes) continue;
-    result.set(nodes[node * nodeFields + idAt]!, {
+    if (!seen[node]) continue;
+    sizes.set(nodes[node * nodeFields + idAt]!, retained[node]!);
+    if (retained[node]! < minBytes) continue;
+    rows.set(nodes[node * nodeFields + idAt]!, {
       retained: retained[node]!,
       dominator: node === 0 ? undefined : nodes[dominator[node]! * nodeFields + idAt]!,
       path:
@@ -253,7 +267,7 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
             : pathTo(node),
     });
   }
-  return result;
+  return { sizes, rows };
 }
 
 /**
@@ -262,17 +276,14 @@ export function heapRetainers(snapshot: HeapSnapshot, minBytes = 16_000, pathByt
  * a chain that grew by about the same amount, only the deepest is kept, the container holding the
  * growth. Nested objects whose growth differs are each reported.
  */
-export function retainerGrowth(
-  snapshots: ReadonlyArray<ReadonlyMap<number, Retainer>>,
-  minBytes = 1_000_000,
-) {
-  const last = snapshots.at(-1);
+export function retainerGrowth(snapshots: ReadonlyArray<Retainers>, minBytes = 1_000_000) {
+  const last = snapshots.at(-1)?.rows;
   if (last === undefined || snapshots.length < 2) return [];
   const growth = new Map<number, number>();
   for (const [id, { retained, path }] of last) {
     if (path === "" || path.startsWith("(synthetic")) continue;
     const sizes = [
-      ...snapshots.slice(0, -1).map((snapshot) => snapshot.get(id)?.retained ?? 0),
+      ...snapshots.slice(0, -1).map((snapshot) => snapshot.sizes.get(id) ?? 0),
       retained,
     ];
     const grewEachTime = sizes.every((size, index) => index === 0 || size > sizes[index - 1]!);

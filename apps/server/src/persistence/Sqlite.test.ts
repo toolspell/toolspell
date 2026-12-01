@@ -92,24 +92,30 @@ describe("SQLite setup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("a command beside a server migrates only while no server holds the home", () =>
-    Effect.gen(function* () {
-      const home = yield* makeHome;
-      const besideServer = Sqlite.layerBesideServer.pipe(Layer.provide(home.config));
-      const holdHome = Layer.build(HomeLock.layer.pipe(Layer.provide(home.config)));
-      const unmigrated = NodeSqliteClient.layer({ filename: home.databasePath });
+  it.effect(
+    "a command beside a server sets up and migrates only while no server holds the home",
+    () =>
+      Effect.gen(function* () {
+        const home = yield* makeHome;
+        const besideServer = Sqlite.layerBesideServer.pipe(Layer.provide(home.config));
+        const holdHome = Layer.build(HomeLock.layer.pipe(Layer.provide(home.config)));
+        const unmigrated = NodeSqliteClient.layer({ filename: home.databasePath });
 
-      // A server holds the home, so the schema it runs on stays as it is.
-      const refused = yield* Effect.scoped(
-        Effect.andThen(holdHome, Layer.build(besideServer).pipe(Effect.scoped, Effect.flip)),
-      );
-      assert.strictEqual(refused._tag, "ServerOwnsDatabaseError");
-      assert.strictEqual(yield* tableCount.pipe(Effect.provide(unmigrated)), 0);
+        // A server holds the home, so the schema it runs on stays as it is.
+        const refused = yield* Effect.scoped(
+          Effect.andThen(holdHome, Layer.build(besideServer).pipe(Effect.scoped, Effect.flip)),
+        );
+        assert.strictEqual(refused._tag, "ServerOwnsDatabaseError");
+        assert.strictEqual(yield* tableCount.pipe(Effect.provide(unmigrated)), 0);
+        assert.include(yield* readPragmas.pipe(Effect.provide(unmigrated)), {
+          journal_mode: "delete",
+          auto_vacuum: 0,
+        });
 
-      // With none running, the command migrates under the home lock, and lets go of it after.
-      const migrated = yield* recordedMigrations.pipe(Effect.provide(besideServer));
-      assert.deepStrictEqual(migrated, migrationManifest);
-      yield* Effect.scoped(holdHome);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+        // With none running, the command migrates under the home lock, and lets go of it after.
+        const migrated = yield* recordedMigrations.pipe(Effect.provide(besideServer));
+        assert.deepStrictEqual(migrated, migrationManifest);
+        yield* Effect.scoped(holdHome);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

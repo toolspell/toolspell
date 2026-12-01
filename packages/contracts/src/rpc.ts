@@ -29,7 +29,7 @@ import { EventEnvelope } from "./events.ts";
  * another version with HTTP 426, so they can tell the user to update.
  * Additive changes do not need a bump: responses tolerate unknown values.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const PROTOCOL_QUERY_PARAM = "protocol";
 export const WS_PATH = "/ws";
 
@@ -117,6 +117,16 @@ export const FailedOutboxEffect = Schema.Struct({
 });
 export type FailedOutboxEffect = typeof FailedOutboxEffect.Type;
 
+/** The failed effect starts a job that has already finished, so another round would not run it. */
+export class OutboxRetryRefusedError extends Schema.TaggedError<OutboxRetryRefusedError>()(
+  "OutboxRetryRefusedError",
+  { id: Schema.Int, jobId: JobId },
+) {
+  override get message() {
+    return `Effect ${this.id} starts job ${this.jobId}, which has already finished, so a retry would not run it. Start a new job instead.`;
+  }
+}
+
 /**
  * A defect is a server bug, and its message can carry SQL, file paths, or other internals. A
  * client learns only that one happened; the server log keeps the cause. Every RPC uses this.
@@ -190,6 +200,7 @@ const OutboxRetryRpc = Rpc.make(RPC_METHODS.outboxRetry, {
   defect: ServerDefect,
   payload: Schema.Struct({ id: Schema.Int }),
   success: Schema.Boolean,
+  error: OutboxRetryRefusedError,
 });
 
 const AuthCreatePairingGrantRpc = Rpc.make(RPC_METHODS.authCreatePairingGrant, {

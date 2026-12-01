@@ -30,6 +30,9 @@ const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promi
 const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
 const failingWorkers = vi.hoisted(() => ({ message: undefined as string | undefined }));
 const checkpointWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
+const connectionWorkerStarted = vi.hoisted(() => ({
+  listener: undefined as ((worker: NodeWorkerThreads.Worker) => void) | undefined,
+}));
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
@@ -45,6 +48,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
       startedWorkers.push(this);
       workerExits.set(this, new Promise((resolve) => this.once("exit", () => resolve())));
       if (args[1]?.workerData?.frames !== undefined) checkpointWorkers.push(this);
+      else connectionWorkerStarted.listener?.(this);
     }
     override terminate() {
       // A "ready" already queued when termination starts reaches the parent before "exit".
@@ -292,10 +296,15 @@ it.effect("coalesces savepoints with queries and preserves nested rollback", () 
 
           yield* sql.withTransaction(sql`UPDATE counters SET value = 4 WHERE id = 1`);
           yield* sql`UPDATE counters SET value = 5 WHERE id = 1`;
+          // A request that cannot be sent fails like a statement and holds no reference after.
+          using refs = vi.spyOn(worker, "ref");
+          using unrefs = vi.spyOn(worker, "unref");
           const unsent = yield* sql
             .withTransaction(sql.unsafe("SELECT ?", [Symbol("uncloneable")]))
-            .pipe(Effect.exit);
-          assert.isTrue(Exit.isFailure(unsent));
+            .pipe(Effect.flip);
+          assert.equal(unsent._tag, "SqlError");
+          yield* sql`SELECT value FROM counters WHERE id = 1`;
+          assert.equal(unrefs.mock.calls.length, refs.mock.calls.length);
         }),
       );
       assert.deepEqual(yield* sql`SELECT value FROM counters WHERE id = 1`, [{ value: 5 }]);
@@ -374,21 +383,35 @@ it.effect("waits for another process's lock while the database opens", () =>
     seed.exec("PRAGMA journal_mode = WAL; CREATE TABLE entries(name TEXT NOT NULL)");
     seed.close();
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // Holds the lock until its stdin closes, and only commits its row then.
     const holder = yield* spawner.spawn(
       ChildProcess.make(process.execPath, [
         "-e",
         `const db = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
-        db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+        db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; INSERT INTO entries VALUES ('held')");
         console.log("held");
-        setTimeout(() => db.close(), 300);`,
+        process.stdin.once("end", () => { db.exec("COMMIT"); db.close(); }).resume();`,
         filename,
       ]),
     );
     yield* Stream.runHead(holder.stdout);
-    yield* Effect.gen(function* () {
+    // The writer opens the database as soon as its thread starts, while the lock is still held.
+    const writerOnline = yield* Deferred.make<void>();
+    connectionWorkerStarted.listener = (worker) =>
+      worker.once("online", () => Deferred.doneUnsafe(writerOnline, Exit.void));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        connectionWorkerStarted.listener = undefined;
+      }),
+    );
+    const count = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      assert.deepEqual(yield* sql`SELECT COUNT(*) FROM entries`.values, [[0]]);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+      return yield* sql`SELECT COUNT(*) FROM entries`.values;
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })), Effect.forkChild);
+    yield* Deferred.await(writerOnline);
+    yield* Stream.run(Stream.empty, holder.stdin);
+    // The open and the read waited for the release, so they see the row it committed.
+    assert.deepEqual(yield* Fiber.join(count), [[1]]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

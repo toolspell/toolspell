@@ -113,9 +113,11 @@ Each takes `--home-dir` for a home other than the default.
 Side effects such as starting a job run after their command committed, and a failing one retries
 with a backoff. After 5 attempts it stops and waits, and a job it was starting fails with "The
 server could not start this job.". `toolspell outbox list` shows those with their last error, and
-`toolspell outbox retry <id>` gives one another 5 attempts. With the server running, both go
-through it, so a retry runs at once; without one, they work on the home's storage, and the next
-start runs it. Pass the server's `--home-dir` if it uses another home.
+`toolspell outbox retry <id>` gives one another 5 attempts. A retry of a job start whose job
+already failed is refused, since it would not run the job; start a new job instead. Retention
+removes such a row a week after it failed. With the
+server running, both go through it, so a retry runs at once; without one, they work on the home's
+storage, and the next start runs it. Pass the server's `--home-dir` if it uses another home.
 
 ## Damaged database
 

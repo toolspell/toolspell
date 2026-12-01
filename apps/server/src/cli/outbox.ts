@@ -11,6 +11,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../config.ts";
 import * as EffectOutbox from "../core/EffectOutbox.ts";
+import * as ProjectionStore from "../core/ProjectionStore.ts";
 import * as HomeLock from "../persistence/HomeLock.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { layerAuthBesideServer } from "../server.ts";
@@ -45,7 +46,11 @@ const withHomeOutbox = Effect.fn("cli.outbox.withHome")(
     return yield* EffectOutbox.EffectOutbox.pipe(
       Effect.flatMap(direct),
       Effect.provide(
-        EffectOutbox.layer.pipe(Layer.provide(Sqlite.layer), Layer.provide(HomeLock.layer)),
+        EffectOutbox.layer.pipe(
+          Layer.provide(ProjectionStore.layer),
+          Layer.provide(Sqlite.layer),
+          Layer.provide(HomeLock.layer),
+        ),
       ),
     );
   },
@@ -96,15 +101,26 @@ const retryCommand = Command.make(
   (flags) =>
     withHomeOutbox(
       flags.homeDir,
-      (call) => call("outbox.retry", { id: flags.id }),
-      (outbox) => outbox.retryFailed(flags.id),
+      // The refusal is an answer, not a failed call, so it passes the call's error mapping.
+      (call) =>
+        call("outbox.retry", { id: flags.id }).pipe(
+          Effect.catchTags({ OutboxRetryRefusedError: (refused) => Effect.succeed(refused) }),
+        ),
+      (outbox) =>
+        outbox
+          .retryFailed(flags.id)
+          .pipe(
+            Effect.catchTags({ OutboxRetryRefusedError: (refused) => Effect.succeed(refused) }),
+          ),
     ).pipe(
       Effect.flatMap((retried) =>
-        Console.log(
-          retried
-            ? `Queued effect ${flags.id} for another round of attempts.`
-            : `No failed effect found for ${flags.id}.`,
-        ),
+        typeof retried !== "boolean"
+          ? Effect.fail(retried)
+          : Console.log(
+              retried
+                ? `Queued effect ${flags.id} for another round of attempts.`
+                : `No failed effect found for ${flags.id}.`,
+            ),
       ),
     ),
 ).pipe(Command.withDescription("Give a failed outbox effect another round of attempts."));

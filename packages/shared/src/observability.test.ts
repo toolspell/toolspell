@@ -10,6 +10,7 @@ import * as Tracer from "effect/Tracer";
 
 import {
   clientSpanRecords,
+  clientTraceData,
   makeLocalFileTracer,
   makeTraceFile,
   redactCauseCredentials,
@@ -86,6 +87,8 @@ describe("local file tracer", () => {
             });
             yield* Effect.logWarning("upgrade failed", Cause.fail(new Error(`GET ${url}`))).pipe(
               Effect.andThen(Effect.annotateCurrentSpan("url.full", url)),
+              Effect.andThen(Effect.annotateCurrentSpan("access_token", "attribute-secret")),
+              Effect.andThen(Effect.annotateCurrentSpan("token_count", "12")),
               Effect.andThen(
                 Effect.die(new Error(`authorization: Bearer bearer-secret for ${url}`)),
               ),
@@ -100,12 +103,15 @@ describe("local file tracer", () => {
         assert.include(written, "Bearer <redacted>");
         assert.notInclude(written, "ticket-secret");
         assert.notInclude(written, "bearer-secret");
+        assert.notInclude(written, "attribute-secret");
+        assert.include(written, `"token_count":"12"`);
         // What the delegate, such as an OTLP exporter, sends on.
         const [span] = delegated;
         assert.include(
           String(span?.attributes.get("url.full")),
           `${WS_TICKET_QUERY_PARAM}=<redacted>`,
         );
+        assert.strictEqual(span?.attributes.get("access_token"), "<redacted>");
         const sent = JSON.stringify(span?.events, (_key, value: unknown) =>
           typeof value === "bigint" ? String(value) : value,
         );
@@ -116,6 +122,56 @@ describe("local file tracer", () => {
         assert.notInclude(Cause.pretty(cause), "pair-secret");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it("keeps credentials a client span carries out of its trace record and collector export", () => {
+    const secret = { stringValue: "client-secret" };
+    const batch = {
+      resourceSpans: [
+        {
+          resource: { attributes: [{ key: "http.request.header.authorization", value: secret }] },
+          scopeSpans: [
+            {
+              scope: { name: "Bearer scope-secret", version: "token=version-secret" },
+              spans: [
+                {
+                  traceId: "a".repeat(32),
+                  spanId: "b".repeat(16),
+                  name: "web.render",
+                  kind: 1,
+                  startTimeUnixNano: "1000000",
+                  endTimeUnixNano: "3000000",
+                  attributes: [
+                    { key: "access_token", value: secret },
+                    {
+                      key: "nested",
+                      value: { kvlistValue: { values: [{ key: "token", value: secret }] } },
+                    },
+                    { key: "token_count", value: { stringValue: "12" } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const exported = JSON.stringify(clientTraceData(batch));
+    for (const leaked of ["client-secret", "scope-secret", "version-secret"]) {
+      assert.notInclude(exported, leaked);
+    }
+    assert.include(exported, `{"key":"token_count","value":{"stringValue":"12"}}`);
+    // The trace file redacts credential-shaped text in the whole line; a value under a
+    // credential's key has no such shape.
+    const [record] = clientSpanRecords(batch);
+    assert.deepStrictEqual(record?.attributes, {
+      access_token: "<redacted>",
+      nested: { token: "<redacted>" },
+      token_count: "12",
+    });
+    assert.deepStrictEqual(record?.resourceAttributes, {
+      "http.request.header.authorization": "<redacted>",
+    });
+  });
 
   it.effect("hands every span to a delegate under the same ids, and appends client spans", () =>
     Effect.gen(function* () {

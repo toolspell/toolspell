@@ -56,8 +56,18 @@ const redactExitCredentials = (exit: Exit.Exit<unknown, unknown>) => {
   return cause === exit.cause ? exit : Exit.failCause(cause);
 };
 
-const redactValue = (value: unknown) =>
-  typeof value === "string" ? redactCredentials(value) : value;
+// Attribute keys that name a credential, such as `access_token` or
+// `http.request.header.authorization`; their whole string value is one.
+const CREDENTIAL_KEY = new RegExp(
+  `(^|[._-])(${WS_TICKET_QUERY_PARAM}|token|dpop|authorization|cookie|password|secret|api[_-]?key)$`,
+  "i",
+);
+const REDACTED = "<redacted>";
+
+const isCredentialKey = (key: string) => CREDENTIAL_KEY.test(key);
+
+const redactAttribute = (key: string, value: unknown) =>
+  typeof value !== "string" ? value : isCredentialKey(key) ? REDACTED : redactCredentials(value);
 
 type SpanOptions = Parameters<Tracer.Tracer["span"]>[0];
 
@@ -102,14 +112,16 @@ class FileSpan implements Tracer.Span {
   }
 
   attribute(key: string, value: unknown) {
-    const redacted = redactValue(value);
+    const redacted = redactAttribute(key, value);
     this.attributes.set(key, redacted);
     this.#delegate.attribute(key, redacted);
   }
 
   event(name: string, startTime: bigint, attributes: Record<string, unknown> = {}) {
     const recorded: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(attributes)) recorded[key] = redactValue(value);
+    for (const [key, value] of Object.entries(attributes)) {
+      recorded[key] = redactAttribute(key, value);
+    }
     this.events.push([name, startTime, recorded]);
     this.#delegate.event(name, startTime, recorded);
   }
@@ -414,6 +426,10 @@ const SPAN_KINDS = ["unspecified", "internal", "server", "client", "producer", "
 // An attribute nests at most this deep; a client cannot make the writer recurse without end.
 const MAX_VALUE_DEPTH = 8;
 
+// Other strings stay for the whole-line redaction when the record is written.
+const redactKeyed = (key: string, value: unknown) =>
+  typeof value === "string" && isCredentialKey(key) ? REDACTED : value;
+
 const anyValue = (value: unknown, depth: number): unknown => {
   if (typeof value !== "object" || value === null || depth > MAX_VALUE_DEPTH) return null;
   const any = value as Record<string, unknown>;
@@ -437,7 +453,10 @@ const anyValue = (value: unknown, depth: number): unknown => {
           ? [
               [
                 (entry as { key: string }).key,
-                anyValue((entry as { value?: unknown }).value, depth + 1),
+                redactKeyed(
+                  (entry as { key: string }).key,
+                  anyValue((entry as { value?: unknown }).value, depth + 1),
+                ),
               ],
             ]
           : [],
@@ -448,7 +467,11 @@ const anyValue = (value: unknown, depth: number): unknown => {
 };
 
 const attributesOf = (attributes: ReadonlyArray<typeof OtlpKeyValue.Type> | undefined) =>
-  clamp((attributes ?? []).map(({ key, value }) => [key, anyValue(value, 0)] as const));
+  clamp(
+    (attributes ?? []).map(
+      ({ key, value }) => [key, redactKeyed(key, anyValue(value, 0))] as const,
+    ),
+  );
 
 const nanos = (value: string | number) => {
   try {
@@ -523,7 +546,13 @@ const otlpKeyValues = (
   (entries ?? []).flatMap((entry) => {
     const key = (entry as { key?: unknown } | null | undefined)?.key;
     if (typeof key !== "string") return [];
-    return [{ key, value: otlpAnyValue((entry as { value?: unknown }).value, depth) }];
+    const value = otlpAnyValue((entry as { value?: unknown }).value, depth);
+    return [
+      {
+        key,
+        value: "stringValue" in value && isCredentialKey(key) ? { stringValue: REDACTED } : value,
+      },
+    ];
   });
 
 const otlpNanos = (value: string | number) => String(nanos(value));
@@ -540,8 +569,10 @@ export const clientTraceData = (data: OtlpTraceData): OtlpTracer.TraceData => ({
     },
     scopeSpans: (resourceSpan.scopeSpans ?? []).map((scopeSpan) => ({
       scope: {
-        name: scopeSpan.scope?.name ?? "",
-        ...(scopeSpan.scope?.version === undefined ? {} : { version: scopeSpan.scope.version }),
+        name: redactCredentials(scopeSpan.scope?.name ?? ""),
+        ...(scopeSpan.scope?.version === undefined
+          ? {}
+          : { version: redactCredentials(scopeSpan.scope.version) }),
       },
       spans: (scopeSpan.spans ?? []).map((span) => ({
         traceId: span.traceId,

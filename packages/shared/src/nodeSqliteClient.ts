@@ -484,8 +484,16 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             received,
             savepoints: [...pendingSavepoints],
           };
-          // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-          worker.postMessage(message);
+          try {
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
+            worker.postMessage(message);
+          } catch (cause) {
+            // Nothing reached the worker, so no reply will clear the request. The savepoints stay
+            // queued for the next request.
+            pending.delete(id);
+            if (pending.size === 0) worker.unref();
+            return resume(Effect.fail(failed(cause, workerFailureMessages.execute, "execute")));
+          }
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
         });
