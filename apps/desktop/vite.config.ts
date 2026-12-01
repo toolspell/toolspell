@@ -19,4 +19,9 @@ const electronBundle = (entry: string, clean: boolean) => ({
 
 export default defineConfig({
   pack: [electronBundle("src/main.ts", true), electronBundle("src/preload.ts", false)],
+  test: {
+    // `require("electron")` downloads a missing binary, so concurrent workers race to extract it
+    // into the same dist/. Install it once before any worker starts.
+    globalSetup: ["./scripts/ensure-electron-runtime.ts"],
+  },
 });
