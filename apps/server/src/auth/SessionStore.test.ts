@@ -82,8 +82,9 @@ describe("session tokens", () => {
   it.effect("expire with their session", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore;
-      const issued = yield* sessions.issue(browserSession);
-      yield* TestClock.adjust(DEFAULT_SESSION_TTL);
+      // Short: the clock jump also runs every background loop of the server's services.
+      const issued = yield* sessions.issue({ ...browserSession, ttl: Duration.minutes(5) });
+      yield* TestClock.adjust(Duration.minutes(5));
       assert.strictEqual(yield* failureReason(Redacted.value(issued.token)), "expired");
       assert.deepStrictEqual(yield* sessions.listActive, []);
     }).pipe(Effect.provide(layer)),
