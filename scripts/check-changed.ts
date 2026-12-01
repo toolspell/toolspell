@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { affectedPackages, readWorkspace, type WorkspacePackage } from "./lib/affected.ts";
-import { budgetNote, openPrTitle, titleProblems } from "./lib/pr-rules.ts";
+import { budgetNote, multiCommitNote, openPrTitle, titleProblems } from "./lib/pr-rules.ts";
 import { vpCommand } from "./lib/vp.ts";
 
 const root = NodePath.dirname(import.meta.dirname);
@@ -102,8 +102,11 @@ const run = (step: Step) =>
 /** Fails on a title the PR would get that `PR title` rejects. Branches only: main takes no PRs. */
 const checkTitles = (mergeBase: string, onBase: boolean) => {
   if (onBase || git(root, ["branch", "--show-current"]).trim() === "") return true;
-  const problems = titleProblems(root, mergeBase, openPrTitle(root));
+  const prTitle = openPrTitle(root);
+  const problems = titleProblems(root, mergeBase, prTitle);
   for (const problem of problems) process.stdout.write(`check:changed: ${problem}\n`);
+  const note = prTitle === undefined ? multiCommitNote(root, mergeBase) : undefined;
+  if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
   return problems.length === 0;
 };
 

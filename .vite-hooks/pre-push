@@ -1,2 +1,6 @@
 # The full check:changed takes minutes; a push checks only the PR title rule, which CI would fail.
+# It checks the checked-out branch, so skip pushes that do not include it (git lists them on stdin).
+branch=$(git branch --show-current)
+[ -n "$branch" ] || exit 0
+awk -v ref="refs/heads/$branch" '$1 == ref { found = 1 } END { exit !found }' || exit 0
 node scripts/check-changed.ts --title-only

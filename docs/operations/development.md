@@ -229,12 +229,14 @@ dash. It runs whole packages, not only the tests beside changed files.
 
 It also fails on a title the branch's PR would get that the `PR title` check rejects: the open
 PR's title when `gh` finds one, otherwise every commit subject on the branch, since
-`gh pr create --fill` and `gh stack submit --auto` take a single commit's subject. When the change
+`gh pr create --fill` and `gh stack submit --auto` take a single commit's subject. With several
+commits they take the branch name, so it reminds you to give the PR its title. When the change
 grows `scripts/agent-context-budget.json`, it notes that the PR needs the
 `pr:agent-context-increase` label.
 
 The pre-commit hook formats and lints staged files. The pre-push hook runs only that title check
-(`node scripts/check-changed.ts --title-only`), not the full `check:changed`. The prepare-commit-msg hook adds a Codex
+(`node scripts/check-changed.ts --title-only`) when the push includes the checked-out branch, not
+the full `check:changed`. The prepare-commit-msg hook adds a Codex
 `Co-authored-by` trailer to new commits made in a Codex session (Codex has no attribution setting;
 Claude Code adds its own). GitHub carries every branch commit's co-authors into the squash commit.
 

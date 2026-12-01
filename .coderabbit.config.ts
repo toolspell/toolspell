@@ -46,8 +46,11 @@ export default defineConfig((ctx) => ({
     profile: "quiet" as const,
     // Requests changes on major and critical findings and approves once those are resolved, so it
     // shows as a reviewer; minor findings stay visible without blocking.
-    auto_approvals: { enabled: true, min_blocking_severity: "major" as const },
-    allow_author_approval: !isGated(ctx),
+    auto_approvals: {
+      enabled: true,
+      min_blocking_severity: "major" as const,
+      allow_author_approval: !isGated(ctx),
+    },
     security_risk_instructions: SECURITY_RISK,
     merge_risk_instructions: MERGE_RISK,
     // Labels come from .github/labels.json and the workflows; there is one maintainer.

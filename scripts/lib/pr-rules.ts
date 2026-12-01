@@ -18,7 +18,7 @@ export const openPrTitle = (cwd: string) => {
     const title = NodeChildProcess.execFileSync(
       "gh",
       ["pr", "view", "--json", "title,state", "--jq", 'select(.state == "OPEN") | .title'],
-      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 },
+      { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 },
     ).trim();
     return title === "" ? undefined : title;
   } catch {
@@ -29,7 +29,8 @@ export const openPrTitle = (cwd: string) => {
 /**
  * Problems with the titles this branch's PR can get. An open PR's title is the squash subject.
  * Before one exists, `gh pr create --fill` and `gh stack submit --auto` take the subject of a
- * single commit, so every commit subject on the branch must already be a valid title.
+ * single commit, so every commit subject on the branch must already be a valid title. With several
+ * commits they take the branch name instead, which `multiCommitNote` warns about.
  */
 export const titleProblems = (cwd: string, mergeBase: string, prTitle: string | undefined) => {
   if (prTitle !== undefined) {
@@ -73,4 +74,12 @@ export const budgetNote = (cwd: string, mergeBase: string, files: ReadonlyArray<
   return grown.length === 0
     ? undefined
     : `agent context grew (${grown.join(", ")}): the PR needs the label ${BUDGET_LABEL}.`;
+};
+
+/** Before a PR exists, several commits mean `--fill` and `--auto` would title it by branch name. */
+export const multiCommitNote = (cwd: string, mergeBase: string) => {
+  const count = Number(git(cwd, ["rev-list", "--count", "--no-merges", `${mergeBase}..HEAD`]));
+  return count > 1
+    ? `${count} commits and no open PR: give the PR its title explicitly, since gh pr create --fill and gh stack submit --auto would use the branch name.`
+    : undefined;
 };

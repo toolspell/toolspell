@@ -5,7 +5,13 @@ import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 
-import { BUDGET_LABEL, budgetGrowth, budgetNote, titleProblems } from "./pr-rules.ts";
+import {
+  BUDGET_LABEL,
+  budgetGrowth,
+  budgetNote,
+  multiCommitNote,
+  titleProblems,
+} from "./pr-rules.ts";
 
 const repo = () => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-pr-rules-"));
@@ -27,7 +33,7 @@ const repo = () => {
 describe("titleProblems", () => {
   it("checks every commit subject before a PR exists, and only the PR title after", () => {
     using fixture = repo();
-    const base = fixture.commit("chore: base", "a.ts", "");
+    fixture.commit("chore: base", "a.ts", "");
     fixture.git("switch", "--quiet", "--create", "side");
     fixture.commit("fix(web): good subject", "b.ts", "");
     fixture.commit("WIP", "c.ts", "");
@@ -35,12 +41,14 @@ describe("titleProblems", () => {
     fixture.commit("chore: on main", "d.ts", "");
     fixture.git("switch", "--quiet", "side");
     fixture.git("merge", "--quiet", "--no-edit", "main");
+    const mergeBase = fixture.git("merge-base", "HEAD", "main");
 
-    const problems = titleProblems(fixture.dir, base, undefined);
+    const problems = titleProblems(fixture.dir, mergeBase, undefined);
     assert.strictEqual(problems.length, 1);
     assert.include(problems[0], '"WIP"');
-    assert.deepStrictEqual(titleProblems(fixture.dir, base, "feat(web): job list"), []);
-    assert.include(titleProblems(fixture.dir, base, "Side")[0], "PR title");
+    assert.include(multiCommitNote(fixture.dir, mergeBase), "2 commits");
+    assert.deepStrictEqual(titleProblems(fixture.dir, mergeBase, "feat(web): job list"), []);
+    assert.include(titleProblems(fixture.dir, mergeBase, "Side")[0], "PR title");
   });
 });
 
