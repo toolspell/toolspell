@@ -227,7 +227,16 @@ from the root. A change to shared config runs every test. The agent-docs
 check always runs: `AGENTS.md` and skill files stay under 300 lines, and no markdown contains an em
 dash. It runs whole packages, not only the tests beside changed files.
 
-The pre-commit hook formats and lints staged files. The prepare-commit-msg hook adds a Codex
+It also fails on a title the branch's PR would get that the `PR title` check rejects: the open
+PR's title when `gh` finds one, otherwise every commit subject on the branch, since
+`gh pr create --fill` and `gh stack submit --auto` take a single commit's subject. With several
+commits they take the branch name, so it reminds you to give the PR its title. When the change
+grows `scripts/agent-context-budget.json`, it notes that the PR needs the
+`pr:agent-context-increase` label.
+
+The pre-commit hook formats and lints staged files. The pre-push hook runs only that title check
+(`node scripts/check-changed.ts --title-only`) when the push includes the checked-out branch, not
+the full `check:changed`. The prepare-commit-msg hook adds a Codex
 `Co-authored-by` trailer to new commits made in a Codex session (Codex has no attribution setting;
 Claude Code adds its own). GitHub carries every branch commit's co-authors into the squash commit.
 
@@ -247,7 +256,7 @@ and text after it steers that one review (`@codex review for the reconnect race`
 instructions, such as approving, are not supported. Codex never approves, so
 [`codex-review.yml`](../../.github/workflows/codex-review.yml) would set a `Codex review` commit
 status from its summary comment and its open threads. It is disabled for now. CodeRabbit approves
-once its findings are resolved.
+once its major and critical findings are resolved; minor ones do not block its approval.
 Claude reviews only when asked: a PR comment starting with `@claude review`, from the account in the
 repository variable `CLAUDE_ALLOWED_ACTOR`, runs
 [`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a `Claude review`
@@ -263,9 +272,20 @@ therefore also run on `merge_group`; a check that judges only the PR itself skip
 which counts as passing. Every review thread must be resolved before merging.
 
 Queue a PR only once the review bots have reviewed its head commit: GitHub does not wait for them,
-since they are not required checks. CodeRabbit and Codex review every push, so wait for any review
-still running on the head, unless Codex has replied that its usage limit is reached. A review that
-lands after queueing means pulling the PR out of the queue again.
+since they are not required checks. Codex reviews every push, so wait for any review still running
+on the head, unless Codex has replied that its usage limit is reached. A review that lands after
+queueing means pulling the PR out of the queue again.
+
+CodeRabbit reviews a PR when it opens and then only when asked, so a review loop ends after one
+round unless someone asks again:
+
+- After the push that fixes a round's findings, ask for the next round with a `@coderabbitai review`
+  comment. It reviews only what changed since its last review.
+- Answer each finding in its own thread: fixed in `<sha>`, declined with the reason, or moved to
+  `#<issue>`. A summary comment does not replace the thread replies.
+- Close an answered thread that stays open (a decline, a move, or a fix CodeRabbit did not pick
+  up) with `@coderabbitai resolve` alone as a reply in that thread. Never post it as a top-level PR
+  comment: there it resolves every CodeRabbit thread, answered or not.
 
 A PR need not be up to date with `main` to merge; update it when it
 conflicts or when `main` changed what it depends on. Update a Dependabot PR with a `@dependabot rebase` comment, not
