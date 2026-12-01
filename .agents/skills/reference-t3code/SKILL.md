@@ -50,4 +50,5 @@ its own:
 - **Improved:** what T3 does, what we do, and the trigger above that justifies it.
 - **Weakened:** anything less strong than T3. It needs the maintainer's OK, or it gets fixed.
 
-Put the three lists in the PR body. "Nothing" is a valid entry; a missing list is not.
+Renames and other neutral adaptations this skill requires belong in none of the lists. Put the
+three lists in the PR body. "Nothing" is a valid entry; a missing list is not.

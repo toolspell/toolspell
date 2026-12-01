@@ -22,7 +22,9 @@ visible in your replies; keep everything else in plan files.
 
 Role files in `.claude/agents/` fix model, effort, tools and turn limits. Start a child by its role
 name and never pass a `model` parameter: it overrides the role file. A role file loads only in a
-session started after it exists; in an older session, start a fresh one.
+session started after it exists; in an older session, start a fresh one. The role files are Claude
+Code subagents; Codex has none, so a Codex session keeps the same split by choosing each child's
+model and limits itself.
 
 | Role     | Use it for                                                           |
 | -------- | -------------------------------------------------------------------- |
@@ -37,6 +39,9 @@ done, no design decision is open, and the context it needs is small. Otherwise i
 builder. Do not default to a builder for bounded work.
 
 ## A phase, step by step
+
+When the maintainer asks only for a plan or an estimate, deliver it and stop; start scouts and
+builders only once they ask for the work.
 
 1. A scout writes the brief for one checkbox group. Save it next to the plan and pass its path
    on.
@@ -84,7 +89,8 @@ alignment night (2026-11-30 to 2026-12-01):
   made 150 to 240 calls and read 39M cached tokens on average; the 4 Sonnet agents cost under 1%
   together.
 
-Then run at most two lanes in parallel. T3 Code pauses and resumes on a usage limit by itself; do
+Then run at most two lanes in parallel, each in its own worktree (T3 Code's `delegate_task` with
+`isolation: "worktree"`), never sharing a checkout; integrate them before the review. T3 Code pauses and resumes on a usage limit by itself; do
 not build a quota probe.
 
 ## Last step: the left-behind pass
