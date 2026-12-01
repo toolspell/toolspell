@@ -6,6 +6,15 @@ import * as Effect from "effect/Effect";
 
 import * as Net from "./Net.ts";
 
+// Containers can allow binding addresses they do not have (ip_nonlocal_bind), so the probe
+// below only means something where a plain bind fails too.
+const canBindRaw = (host: string) =>
+  Effect.callback<boolean>((resume) => {
+    const server = NodeNet.createServer();
+    server.once("error", () => resume(Effect.succeed(false)));
+    server.listen(0, host, () => server.close(() => resume(Effect.succeed(true))));
+  });
+
 const listenOn = (host: string) =>
   Effect.acquireRelease(
     Effect.callback<NodeNet.Server>((resume) => {
@@ -44,6 +53,7 @@ it.layer(Net.layer)("NetService", (it) => {
       const net = yield* Net.NetService;
       const port = yield* net.reserveLoopbackPort();
       // TEST-NET-1 (RFC 5737) is never assigned to a local interface.
+      if (yield* canBindRaw("192.0.2.123")) return;
       const error = yield* Effect.flip(net.probeListenOnHost(port, "192.0.2.123"));
       assert.deepStrictEqual(
         [error._tag, error.host, error.code],
