@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { CommandId, isJobSettled, JobId, WorkspaceId, type Job } from "@toolspell/contracts";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -23,6 +23,7 @@ import { Progress } from "~/components/ui/progress";
 import { Spinner } from "~/components/ui/spinner";
 import { atoms, newId } from "~/client";
 import { useAction } from "~/hooks/useAction";
+import { useAtomCommand } from "~/hooks/useAtomCommand";
 
 export const Route = createFileRoute("/workspaces/$workspaceId")({ component: WorkspacePage });
 
@@ -37,11 +38,7 @@ const STATUS_VARIANT = {
 // Every event builds a new jobs array, so the compiler cannot reuse the row elements. The views
 // keep an unchanged job's object, and this boundary skips the rows whose job is the same.
 const JobRow = memo(function JobRow({ job }: { readonly job: Job }) {
-  const dispatch = useAtomSet(atoms.dispatchAtom, { mode: "promise" });
-  const cancel = useAction(
-    () => dispatch({ type: "job.cancel", commandId: CommandId.make(newId()), jobId: job.id }),
-    "Could not cancel the job",
-  );
+  const cancel = useAction(atoms.dispatch, "Could not cancel the job");
 
   return (
     <li className="flex flex-col gap-2 px-4 py-3">
@@ -53,7 +50,9 @@ const JobRow = memo(function JobRow({ job }: { readonly job: Job }) {
             variant="destructive"
             size="sm"
             disabled={cancel.pending}
-            onClick={() => cancel.run()}
+            onClick={() =>
+              cancel.run({ type: "job.cancel", commandId: CommandId.make(newId()), jobId: job.id })
+            }
           >
             {cancel.slow && <Spinner data-icon="inline-start" />}
             Cancel
@@ -78,7 +77,7 @@ function WorkspacePage() {
   const refreshJobs = useAtomRefresh(atoms.jobsAtom(workspaceId));
   const workspaces = AsyncResult.value(workspacesResult);
   const view = AsyncResult.value(jobsResult);
-  const dispatch = useAtomSet(atoms.dispatchAtom, { mode: "promise" });
+  const dispatch = useAtomCommand(atoms.dispatch);
   const workspace = Option.flatMapNullishOr(workspaces, ({ workspaces: all }) =>
     all.find((entry) => entry.id === workspaceId),
   );

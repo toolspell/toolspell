@@ -31,6 +31,8 @@ import * as PlatformConnectionSource from "../platform/source.ts";
 import { currentClient, EnvironmentRpcUnavailableError, followSessions } from "../rpc/client.ts";
 import { makeEnvironmentHttpApiClient } from "../rpc/http.ts";
 import type { RpcProtocolClient } from "../rpc/protocol.ts";
+import { createRuntimeCommand, reportFailure } from "./command.ts";
+import { makeSlowRequestsAtom, trackRequestLatency } from "./requestLatency.ts";
 import { resubscribeOnTransientFailure } from "./resubscribe.ts";
 import {
   applyJobsItem,
@@ -171,7 +173,10 @@ export const makeToolspellAtoms = <ER>(
   >,
 ) => {
   /** Set while the primary target has not answered who it is; the loader keeps retrying. */
-  const primaryUnreachableAtom = Atom.make(false).pipe(Atom.keepAlive);
+  const primaryUnreachableAtom = Atom.make(false).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("toolspell:primary-unreachable"),
+  );
 
   // Untraced: `primaryAtom` runs it once per registration.
   const loadPrimary = Effect.fnUntraced(function* () {
@@ -228,7 +233,7 @@ export const makeToolspellAtoms = <ER>(
         }),
       ),
     )
-    .pipe(Atom.keepAlive);
+    .pipe(Atom.keepAlive, Atom.withLabel("toolspell:primary"));
 
   /** The supervisor whose session this client signed out of, and that session's generation. */
   const signedOutAtom = Atom.make<{
@@ -278,52 +283,100 @@ export const makeToolspellAtoms = <ER>(
         }),
       ).pipe(Stream.orElseSucceed(() => UNREACHABLE));
     })
-    .pipe(Atom.keepAlive);
+    .pipe(Atom.keepAlive, Atom.withLabel("toolspell:connection-view"));
 
   const currentViewAtom = Atom.make((get) =>
     Option.getOrElse(AsyncResult.value(get(connectionViewAtom)), () =>
       get(primaryUnreachableAtom) ? UNREACHABLE : CONNECTING,
     ),
+  ).pipe(Atom.withLabel("toolspell:current-view"));
+  const accessAtom = Atom.make((get) => get(currentViewAtom).access).pipe(
+    Atom.withLabel("toolspell:access"),
   );
-  const accessAtom = Atom.make((get) => get(currentViewAtom).access);
-  const connectionAtom = Atom.make((get) => get(currentViewAtom).connection);
+  const connectionAtom = Atom.make((get) => get(currentViewAtom).connection).pipe(
+    Atom.withLabel("toolspell:connection"),
+  );
 
   /** Whether this session may call a method, from the server's scope table. It only hides UI. */
   const permissionAtom = Atom.family((method: RpcMethod) =>
     Atom.make((get) => {
       const access = get(accessAtom);
       return access.status === "paired" && canCall(access.scopes, method);
-    }),
+    }).pipe(Atom.withLabel(`toolspell:permission:${method}`)),
   );
+
+  /**
+   * The version the primary environment's server reported on its last connect, for the version
+   * skew notice. It stays while the server is away.
+   */
+  const serverVersionAtom = runtime
+    .atom((get) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const environmentId = yield* get.result(primaryAtom);
+          return registry.runStream(
+            environmentId,
+            EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+              Effect.map((supervisor) =>
+                SubscriptionRef.changes(supervisor.prepared).pipe(
+                  Stream.filter(Option.isSome),
+                  Stream.map(({ value }) => ({
+                    environmentId,
+                    serverVersion: value.serverVersion,
+                  })),
+                  Stream.changesWith(
+                    (previous, next) => previous.serverVersion === next.serverVersion,
+                  ),
+                ),
+              ),
+              Stream.unwrap,
+            ),
+          );
+        }),
+      ),
+    )
+    .pipe(Atom.keepAlive, Atom.withLabel("toolspell:server-version"));
+
+  const slowRequestsAtom = makeSlowRequestsAtom();
 
   /** Starts the next attempt now, or asks the primary environment who it is again. */
-  const retryAtom = runtime.fn(
-    Effect.fn("Toolspell.retry")(function* (_: void, get: Atom.FnContext) {
-      const primary = get(primaryAtom);
-      if (!AsyncResult.isSuccess(primary)) {
-        get.refresh(primaryAtom);
-        return;
-      }
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      yield* registry.retryNow(primary.value);
-    }),
-  );
+  const retryAtom = runtime
+    .fn(
+      Effect.fn("Toolspell.retry")(function* (_: void, get: Atom.FnContext) {
+        const primary = get(primaryAtom);
+        if (!AsyncResult.isSuccess(primary)) {
+          get.refresh(primaryAtom);
+          return;
+        }
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.retryNow(primary.value);
+      }),
+    )
+    .pipe(Atom.withLabel("toolspell:retry"));
 
   // A call never waits for the primary environment, as it never waits for a session: it fails at
-  // once and the caller retries. Untraced: each caller's own span covers it.
+  // once and the caller retries. Untraced: each command's own span covers it.
   const inPrimary = Effect.fnUntraced(function* <A, E>(
-    get: Atom.FnContext,
+    registry: AtomRegistry.AtomRegistry,
+    method: RpcMethod,
     request: (
       client: RpcProtocolClient,
     ) => Effect.Effect<A, E, EnvironmentSupervisor.EnvironmentSupervisor>,
   ) {
-    const primary = get(primaryAtom);
+    const primary = registry.get(primaryAtom);
     if (!AsyncResult.isSuccess(primary)) return yield* new EnvironmentRpcUnavailableError({});
-    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    return yield* registry.run(primary.value, Effect.flatMap(currentClient(), request));
+    const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
+    return yield* environments.run(
+      primary.value,
+      Effect.flatMap(currentClient(), (client) =>
+        trackRequestLatency(request(client), registry, slowRequestsAtom, method),
+      ),
+    );
   });
 
   const followPrimary = <A, E, PE>(
+    label: string,
     primary: Effect.Effect<EnvironmentId, PE>,
     open: (client: RpcProtocolClient) => Stream.Stream<A, E>,
   ) =>
@@ -336,29 +389,49 @@ export const makeToolspellAtoms = <ER>(
           followSessions((client) => open(client).pipe(resubscribeOnTransientFailure)),
         );
       }),
-    );
+    ).pipe(Stream.tapCause((cause) => Effect.sync(() => reportFailure(label, cause))));
+
+  // Kept this long after its last reader leaves, so a page opened again shows its data at once
+  // and its subscription carries on instead of starting over from a snapshot.
+  const VIEW_IDLE_TTL = "5 minutes";
 
   const liveView = <View, Item, E>(
+    label: string,
     initial: View,
     open: (client: RpcProtocolClient, cursor: EventSequence | undefined) => Stream.Stream<Item, E>,
     apply: (view: View, item: Item) => View,
     cursorOf: (view: View) => EventSequence | undefined,
-  ) =>
-    runtime.atom((get) => {
-      let view = initial;
-      return followPrimary(get.result(primaryAtom), (client) =>
-        Stream.suspend(() => open(client, cursorOf(view))),
-      ).pipe(
-        Stream.map((item) => {
-          view = apply(view, item);
-          return view;
-        }),
-        // A replay that changes nothing keeps the view, so readers do not re-render.
-        Stream.changesWith((previous, next) => previous === next),
-      );
-    });
+  ) => {
+    const retained = runtime
+      .atom((get) => {
+        let view = initial;
+        return followPrimary(label, get.result(primaryAtom), (client) =>
+          Stream.suspend(() => open(client, cursorOf(view))),
+        ).pipe(
+          Stream.map((item) => {
+            view = apply(view, item);
+            return view;
+          }),
+          // A replay that changes nothing keeps the view, so readers do not re-render.
+          Stream.changesWith((previous, next) => previous === next),
+        );
+      })
+      .pipe(Atom.setIdleTTL(VIEW_IDLE_TTL), Atom.withLabel(`${label}:retained`));
+    // Only data is worth keeping: a reader that comes back to a view that ended in a failure
+    // subscribes again instead of finding the old failure.
+    return Atom.readable(
+      (get) => {
+        if (Option.isNone(get.self()) && AsyncResult.isFailure(get.once(retained))) {
+          get.refresh(retained);
+        }
+        return get(retained);
+      },
+      (refresh) => refresh(retained),
+    ).pipe(Atom.withLabel(label));
+  };
 
   const workspacesAtom = liveView(
+    "toolspell:workspaces",
     emptyWorkspacesView,
     (client, afterSequence) =>
       client("workspaces.subscribe", afterSequence === undefined ? {} : { afterSequence }),
@@ -394,6 +467,7 @@ export const makeToolspellAtoms = <ER>(
 
   const jobsAtom = Atom.family((workspaceId: WorkspaceId) =>
     liveView(
+      `toolspell:jobs:${workspaceId}`,
       emptyJobsView(workspaceId),
       (client, afterSequence) =>
         withJobProgress(
@@ -409,40 +483,70 @@ export const makeToolspellAtoms = <ER>(
     ),
   );
 
-  /** Loaded again on each session, so it is current after a reconnect. */
-  const sessionsAtom = runtime.atom((get) =>
-    followPrimary(get.result(primaryAtom), (client) =>
-      Stream.fromEffect(client("auth.listSessions", undefined)),
-    ),
-  );
+  /**
+   * Loaded again on each session, so it is current after a reconnect, and on each visit: unlike a
+   * live view it has no events to stay current with.
+   */
+  const sessionsAtom = runtime
+    .atom((get) =>
+      followPrimary("toolspell:sessions", get.result(primaryAtom), (client) =>
+        Stream.fromEffect(
+          trackRequestLatency(
+            client("auth.listSessions", undefined),
+            get.registry,
+            slowRequestsAtom,
+            "auth.listSessions",
+          ),
+        ),
+      ),
+    )
+    .pipe(Atom.withLabel("toolspell:sessions"));
 
-  const dispatchAtom = runtime.fn(
-    Effect.fn("Toolspell.dispatch")(function* (command: ClientCommand, get: Atom.FnContext) {
-      return yield* inPrimary(get, (client) => client("commands.dispatch", command));
-    }),
-  );
-
-  const createPairingGrantAtom = runtime.fn(
-    Effect.fn("Toolspell.createPairingGrant")(function* (
-      scopes: ReadonlyArray<AuthScope>,
-      get: Atom.FnContext,
+  const dispatch = createRuntimeCommand(runtime, {
+    label: "Toolspell.dispatch",
+    execute: Effect.fn("Toolspell.dispatch")(function* (
+      command: ClientCommand,
+      registry: AtomRegistry.AtomRegistry,
     ) {
-      return yield* inPrimary(get, (client) => client("auth.createPairingGrant", { scopes }));
+      return yield* inPrimary(registry, "commands.dispatch", (client) =>
+        client("commands.dispatch", command),
+      );
     }),
-  );
+  });
 
-  const revokeSessionAtom = runtime.fn(
-    Effect.fn("Toolspell.revokeSession")(function* (sessionId: AuthSessionId, get: Atom.FnContext) {
-      yield* inPrimary(get, (client) => client("auth.revokeSession", { sessionId }));
-      const registry = yield* AtomRegistry.AtomRegistry;
+  const createPairingGrant = createRuntimeCommand(runtime, {
+    label: "Toolspell.createPairingGrant",
+    execute: Effect.fn("Toolspell.createPairingGrant")(function* (
+      scopes: ReadonlyArray<AuthScope>,
+      registry: AtomRegistry.AtomRegistry,
+    ) {
+      return yield* inPrimary(registry, "auth.createPairingGrant", (client) =>
+        client("auth.createPairingGrant", { scopes }),
+      );
+    }),
+  });
+
+  const revokeSession = createRuntimeCommand(runtime, {
+    label: "Toolspell.revokeSession",
+    execute: Effect.fn("Toolspell.revokeSession")(function* (
+      sessionId: AuthSessionId,
+      registry: AtomRegistry.AtomRegistry,
+    ) {
+      yield* inPrimary(registry, "auth.revokeSession", (client) =>
+        client("auth.revokeSession", { sessionId }),
+      );
       registry.refresh(sessionsAtom);
     }),
-  );
+  });
 
   /** Ends this client's own session. The server closes its socket, and the pairing screen follows. */
-  const signOutAtom = runtime.fn(
-    Effect.fn("Toolspell.signOut")(function* (_: void, get: Atom.FnContext) {
-      yield* inPrimary(get, (client) =>
+  const signOut = createRuntimeCommand(runtime, {
+    label: "Toolspell.signOut",
+    execute: Effect.fn("Toolspell.signOut")(function* (
+      _: void,
+      registry: AtomRegistry.AtomRegistry,
+    ) {
+      yield* inPrimary(registry, "auth.signOut", (client) =>
         Effect.gen(function* () {
           const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
           const { generation } = yield* SubscriptionRef.get(supervisor.state);
@@ -450,34 +554,43 @@ export const makeToolspellAtoms = <ER>(
           yield* client("auth.signOut", undefined).pipe(
             Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.void),
           );
-          get.set(signedOutAtom, { supervisor, generation });
+          registry.set(signedOutAtom, { supervisor, generation });
         }),
       );
     }),
-  );
+  });
 
-  /** Pairs this browser with the primary environment; run it before anything connects. */
-  const pairAtom = runtime.fn(
-    Effect.fn("Toolspell.pairPrimary")(function* (token: string) {
+  /** Pairs this browser with the primary environment. */
+  const pair = createRuntimeCommand(runtime, {
+    label: "Toolspell.pairPrimary",
+    execute: Effect.fn("Toolspell.pairPrimary")(function* (token: string) {
       const source = yield* PlatformConnectionSource.PlatformConnectionSource;
       const primary = yield* source.primary;
-      return yield* pairWithToken(primary.httpBaseUrl, token);
+      const session = yield* pairWithToken(primary.httpBaseUrl, token);
+      // A connection that checked before this session existed waits as unpaired; it checks again.
+      const environments = yield* EnvironmentRegistry.EnvironmentRegistry;
+      for (const environmentId of (yield* SubscriptionRef.get(environments.entries)).keys()) {
+        yield* environments.retryNow(environmentId).pipe(Effect.ignore);
+      }
+      return session;
     }),
-  );
+  });
 
   return {
     accessAtom,
     permissionAtom,
     connectionAtom,
+    serverVersionAtom,
+    slowRequestsAtom,
     retryAtom,
     workspacesAtom,
     jobsAtom,
     sessionsAtom,
-    dispatchAtom,
-    createPairingGrantAtom,
-    revokeSessionAtom,
-    signOutAtom,
-    pairAtom,
+    dispatch,
+    createPairingGrant,
+    revokeSession,
+    signOut,
+    pair,
   };
 };
 

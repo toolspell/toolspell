@@ -1,4 +1,4 @@
-import { useAtomRefresh, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { CommandId, WorkspaceId } from "@toolspell/contracts";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import * as Option from "effect/Option";
@@ -10,6 +10,7 @@ import { LiveViewFailure } from "~/components/LiveViewFailure";
 import { Card } from "~/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
 import { atoms, newId } from "~/client";
+import { useAtomCommand } from "~/hooks/useAtomCommand";
 
 export const Route = createFileRoute("/")({ component: WorkspacesPage });
 
@@ -17,18 +18,21 @@ function WorkspacesPage() {
   const result = useAtomValue(atoms.workspacesAtom);
   const retry = useAtomRefresh(atoms.workspacesAtom);
   const view = AsyncResult.value(result);
-  const dispatch = useAtomSet(atoms.dispatchAtom, { mode: "promise" });
+  const dispatch = useAtomCommand(atoms.dispatch);
   const navigate = Route.useNavigate();
 
   const create = async (name: string) => {
     const workspaceId = WorkspaceId.make(newId());
-    await dispatch({
+    const result = await dispatch({
       type: "workspace.create",
       commandId: CommandId.make(newId()),
       workspaceId,
       name,
     });
-    await navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } });
+    if (AsyncResult.isSuccess(result)) {
+      await navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } });
+    }
+    return result;
   };
 
   return (

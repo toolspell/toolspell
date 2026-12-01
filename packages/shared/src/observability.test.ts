@@ -13,8 +13,8 @@ import {
   clientTraceData,
   makeLocalFileTracer,
   makeTraceFile,
-  redactCauseCredentials,
 } from "./observability.ts";
+import { redactCauseCredentials } from "./redaction.ts";
 
 describe("local file tracer", () => {
   it.effect("rotates by size, keeps every file within the limit, and drops the oldest", () =>

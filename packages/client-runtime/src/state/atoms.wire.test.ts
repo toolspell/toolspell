@@ -16,6 +16,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import * as Connection from "../connection/layer.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
@@ -27,6 +28,7 @@ import {
   type FakeEnvironment,
 } from "../testing/fakeEnvironment.ts";
 import { makeToolspellAtoms, type ConnectionStatus } from "./atoms.ts";
+import type { WorkspacesView } from "./views.ts";
 
 /**
  * The client's atoms against a fake environment over its fake wire, on the test's clock. Each
@@ -285,12 +287,7 @@ describe("live views over the wire", () => {
         workspaceId: DOCS_WORKSPACE_ID,
         name: "Documentation",
       } as const;
-      const dispatch = () => {
-        client.registry.set(client.atoms.dispatchAtom, command);
-        return AtomRegistry.getResult(client.registry, client.atoms.dispatchAtom, {
-          suspendOnWaiting: true,
-        });
-      };
+      const dispatch = () => client.atoms.dispatch.run(client.registry, command);
       const first = yield* dispatch();
       const retried = yield* dispatch();
       assert.deepStrictEqual(retried, first);
@@ -305,16 +302,8 @@ describe("live views over the wire", () => {
       yield* client.mount(client.atoms.connectionAtom);
       yield* client.connection("connected");
 
-      client.registry.set(client.atoms.createPairingGrantAtom, ["read"]);
-      const grant = yield* AtomRegistry.getResult(
-        client.registry,
-        client.atoms.createPairingGrantAtom,
-        { suspendOnWaiting: true },
-      );
-      client.registry.set(client.atoms.pairAtom, grant.token);
-      const session = yield* AtomRegistry.getResult(client.registry, client.atoms.pairAtom, {
-        suspendOnWaiting: true,
-      });
+      const grant = yield* client.atoms.createPairingGrant.run(client.registry, ["read"]);
+      const session = yield* client.atoms.pair.run(client.registry, grant.token);
       assert.deepStrictEqual(session.scopes, ["read"]);
     }),
   );
@@ -327,15 +316,14 @@ describe("live views over the wire", () => {
       yield* client.mount(client.atoms.accessAtom);
       yield* client.until(client.atoms.accessAtom, (access) => access.status === "unreachable");
 
-      client.registry.set(client.atoms.dispatchAtom, {
-        type: "workspace.rename",
-        commandId: CommandId.make("command-offline"),
-        workspaceId: DOCS_WORKSPACE_ID,
-        name: "Documentation",
-      });
-      const error = yield* AtomRegistry.getResult(client.registry, client.atoms.dispatchAtom, {
-        suspendOnWaiting: true,
-      }).pipe(Effect.flip);
+      const error = yield* client.atoms.dispatch
+        .run(client.registry, {
+          type: "workspace.rename",
+          commandId: CommandId.make("command-offline"),
+          workspaceId: DOCS_WORKSPACE_ID,
+          name: "Documentation",
+        })
+        .pipe(Effect.flip);
       assert.strictEqual(error._tag, "EnvironmentRpcUnavailableError");
 
       // Reconnecting never replays it.
@@ -358,10 +346,7 @@ describe("live views over the wire", () => {
       yield* client.mount(client.atoms.accessAtom);
       yield* client.view(client.atoms.workspacesAtom, (view) => view.workspaces.length > 0);
 
-      client.registry.set(client.atoms.signOutAtom, undefined);
-      yield* AtomRegistry.getResult(client.registry, client.atoms.signOutAtom, {
-        suspendOnWaiting: true,
-      });
+      yield* client.atoms.signOut.run(client.registry, undefined);
       if (offline) environment.goOffline();
       yield* TestClock.adjust("1 second");
       yield* client.until(client.atoms.accessAtom, (access) => access.status === status);
@@ -422,6 +407,19 @@ describe("bearer credentials over the wire", () => {
 describe("finding the environment over the wire", () => {
   const paired = (access: { readonly status: string }) => access.status === "paired";
   const unreachable = (access: { readonly status: string }) => access.status === "unreachable";
+
+  it.effect("connects once a pairing link pairs a browser it already found unpaired", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment({ paired: false });
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.accessAtom);
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === "unpaired");
+
+      const paired = yield* client.atoms.pair.run(client.registry, environment.issuePairingToken());
+      assert.isTrue(paired.authenticated);
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === "paired");
+    }),
+  );
 
   it.effect("finds a server that was down at page load without a click", () =>
     Effect.gen(function* () {
@@ -516,6 +514,75 @@ describe("finding the environment over the wire", () => {
       assert.deepStrictEqual(environment.record.subscriptions.at(-1), {
         method: "workspaces.subscribe",
       });
+    }),
+  );
+});
+
+describe("a view after its last reader leaves", () => {
+  const hasWorkspaces = (view: WorkspacesView) => view.workspaces.length > 0;
+  // The registry lets go of an unread atom in a task of its own, on the next scheduler turn.
+  const registryTurn = Effect.promise(
+    () =>
+      new Promise<void>((resolve) =>
+        (globalThis as unknown as { setImmediate: (task: () => void) => void }).setImmediate(
+          resolve,
+        ),
+      ),
+  );
+  /** Reads the view while mounted, then leaves, as a page that closes does. */
+  const visit = <A>(client: Effect.Success<ReturnType<typeof connect>>, read: Effect.Effect<A>) =>
+    Effect.scoped(client.mount(client.atoms.workspacesAtom).pipe(Effect.andThen(read))).pipe(
+      Effect.tap(() => registryTurn),
+    );
+
+  it.effect("keeps its data and subscription for a reader that comes back", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      yield* visit(client, client.view(client.atoms.workspacesAtom, hasWorkspaces));
+
+      const again = yield* visit(
+        client,
+        Effect.sync(() => client.registry.get(client.atoms.workspacesAtom)),
+      );
+      assert.isTrue(AsyncResult.isSuccess(again));
+      assert.deepStrictEqual(environment.record.subscriptions, [
+        { method: "workspaces.subscribe" },
+      ]);
+    }),
+  );
+
+  it.effect("lets go once nobody read it for the idle time, and starts over", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      // The registry sweeps idle atoms on wall-clock timers.
+      vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      yield* visit(client, client.view(client.atoms.workspacesAtom, hasWorkspaces));
+
+      vi.advanceTimersByTime(6 * 60_000);
+      yield* visit(client, client.view(client.atoms.workspacesAtom, hasWorkspaces));
+      assert.deepStrictEqual(environment.record.subscriptions, [
+        { method: "workspaces.subscribe" },
+        { method: "workspaces.subscribe" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("subscribes again for a reader that comes back to a failed view", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      environment.breakMethod("workspaces.subscribe");
+      const client = yield* connect(environment);
+      yield* visit(
+        client,
+        client.until(client.atoms.workspacesAtom, (result) => AsyncResult.isFailure(result)),
+      );
+
+      environment.repairMethod("workspaces.subscribe");
+      yield* visit(client, client.view(client.atoms.workspacesAtom, hasWorkspaces));
+      assert.strictEqual(environment.record.subscriptions.length, 2);
     }),
   );
 });

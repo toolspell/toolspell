@@ -12,7 +12,10 @@ export const atoms = makeToolspellAtoms(atomRuntime);
 export const preferences = makeDevicePreferences({ runtime: atomRuntime, themeIds: THEME_IDS });
 
 /** Set when a pairing link failed, so the pairing screen can say why. */
-export const pairingErrorAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+export const pairingErrorAtom = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("toolspell:pairing-error"),
+);
 
 export const newId = (): string => randomUUID();
 

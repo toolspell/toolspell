@@ -1,5 +1,5 @@
 import { Toast } from "@base-ui/react/toast";
-import { CircleAlertIcon, CircleCheckIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, CircleCheckIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 
@@ -9,6 +9,7 @@ const toastManager = Toast.createToastManager();
 const ICONS: Partial<Record<string, typeof CircleAlertIcon>> = {
   error: CircleAlertIcon,
   success: CircleCheckIcon,
+  warning: TriangleAlertIcon,
 };
 
 /** The one toast host, mounted in the root route. */
@@ -44,7 +45,7 @@ function ToastItem({ toast }: { readonly toast: Toast.Root.ToastObject }) {
     <Toast.Root
       toast={toast}
       data-slot="toast"
-      className="flex translate-x-(--toast-swipe-movement-x) items-start gap-2 rounded-lg bg-popover p-3 text-xs/relaxed text-popover-foreground shadow-lg ring-1 ring-foreground/10 transition-[opacity,translate] duration-200 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0 data-swiping:transition-none data-[type=error]:[&>svg]:text-destructive [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0"
+      className="flex translate-x-(--toast-swipe-movement-x) items-start gap-2 rounded-lg bg-popover p-3 text-xs/relaxed text-popover-foreground shadow-lg ring-1 ring-foreground/10 transition-[opacity,translate] duration-200 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0 data-swiping:transition-none data-[type=error]:[&>svg]:text-destructive data-[type=warning]:[&>svg]:text-warning [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0"
     >
       {Icon && <Icon aria-hidden />}
       <Toast.Content className="flex min-w-0 flex-1 flex-col gap-0.5">

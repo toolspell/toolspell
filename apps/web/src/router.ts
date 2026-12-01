@@ -14,8 +14,10 @@ export const createAppRouter = (history?: RouterHistory) =>
     defaultNotFoundComponent: RouteNotFound,
   });
 
+export type AppRouter = ReturnType<typeof createAppRouter>;
+
 declare module "@tanstack/react-router" {
   interface Register {
-    router: ReturnType<typeof createAppRouter>;
+    router: AppRouter;
   }
 }

@@ -76,6 +76,13 @@ with its session's credential; the session needs the `operate` scope, and a requ
 client's `resourceAttributes`, and go on to the OTLP traces collector when one is set. Spans
 reach the file and the collector with the same credential redaction as logs.
 
+The web client and the desktop app's window export theirs as `toolspell-web`
+([client tracing](../../packages/client-runtime/src/observability/clientTracing.ts)). Only a session
+that may `operate` exports, as the endpoint requires; a refusal turns export off until the session
+changes, instead of asking again. HTTP calls carry `traceparent` and `b3`, so a server request span
+joins the client's trace. Spans leave the client without query strings, where socket tickets travel,
+and with credentials redacted, so a collector the client never sees gets no token either.
+
 ## OpenTelemetry export
 
 Export is off until a URL is set. Each signal has its own full OTLP/HTTP endpoint:

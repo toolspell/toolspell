@@ -7,7 +7,7 @@ import * as ConnectionResolver from "./resolver.ts";
 
 /**
  * The connection services, built once per app. Platforms provide what they need: an HTTP
- * client, a WebSocket constructor, and connection wakeups.
+ * client, a WebSocket constructor, network reports, and connection wakeups.
  */
 export const layer = EnvironmentRegistry.layer.pipe(
   Layer.provide(Layer.mergeAll(ConnectionResolver.layer, RpcSession.layer)),

@@ -4,8 +4,9 @@ import * as Layer from "effect/Layer";
 import type * as Stream from "effect/Stream";
 
 /**
- * A platform hint that a connection may have died unseen, such as a tab coming back into view.
- * The supervisor probes a live session and cuts a backoff wait short on each one.
+ * A platform hint that a connection may have died unseen: the app came back into view
+ * (`application-active`), or the device moved to another network (`network-changed`). Both start
+ * the retry ladder over.
  */
 export type ConnectionWakeup = "application-active" | "network-changed";
 

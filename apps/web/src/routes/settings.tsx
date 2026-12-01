@@ -1,5 +1,5 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { STANDARD_AUTH_SCOPES, type AuthSession } from "@toolspell/contracts";
+import type { AuthSession } from "@toolspell/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -12,7 +12,7 @@ import { FieldError } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { atoms, errorMessage, preferences } from "~/client";
 import { confirm } from "~/confirmDialog";
-import { pairingLinkUrl } from "~/connection/pairingLink";
+import { createPairingLink } from "~/connection/pairingLink";
 import { desktopBridge } from "~/env";
 import { useAction } from "~/hooks/useAction";
 import { useRelativeTime } from "~/hooks/useRelativeTime";
@@ -65,8 +65,7 @@ function SettingsPage() {
 
 function ThisDevice() {
   const access = useAtomValue(atoms.accessAtom);
-  const signOut = useAtomSet(atoms.signOutAtom, { mode: "promise" });
-  const run = useAction(() => signOut(), "Could not sign out");
+  const run = useAction(atoms.signOut, "Could not sign out");
   const scopes = access.status === "paired" ? access.scopes : [];
   const ask = async () => {
     const confirmed = await confirm({
@@ -100,14 +99,14 @@ function Devices() {
     useAtomValue(atoms.permissionAtom("auth.createPairingGrant")) &&
     access.status === "paired" &&
     access.pairable;
-  const createPairingGrant = useAtomSet(atoms.createPairingGrantAtom, { mode: "promise" });
   const [link, setLink] = useState<{ readonly url: string; readonly expiresAt: number } | null>(
     null,
   );
-  const createLink = useAction(async () => {
-    const grant = await createPairingGrant(STANDARD_AUTH_SCOPES);
-    setLink({ url: pairingLinkUrl(grant.token), expiresAt: grant.expiresAt });
-  }, "Could not create a pairing link");
+  const createLink = useAction(createPairingLink, "Could not create a pairing link");
+  const create = async () => {
+    const result = await createLink.run();
+    if (AsyncResult.isSuccess(result)) setLink(result.value);
+  };
 
   const list = AsyncResult.value(sessions);
   const loadError = AsyncResult.isFailure(sessions)
@@ -124,11 +123,7 @@ function Devices() {
             after 10 minutes.
           </p>
           <div>
-            <Button
-              variant="outline"
-              disabled={createLink.pending}
-              onClick={() => createLink.run()}
-            >
+            <Button variant="outline" disabled={createLink.pending} onClick={create}>
               {createLink.slow && <Spinner data-icon="inline-start" />}
               Create pairing link
             </Button>
@@ -159,9 +154,8 @@ function Devices() {
 
 function SessionRow({ session }: { readonly session: AuthSession }) {
   const canRevoke = useAtomValue(atoms.permissionAtom("auth.revokeSession"));
-  const revokeSession = useAtomSet(atoms.revokeSessionAtom, { mode: "promise" });
   const lastSeen = useRelativeTime(session.lastSeenAt);
-  const revoke = useAction(() => revokeSession(session.id), "Could not revoke the device");
+  const revoke = useAction(atoms.revokeSession, "Could not revoke the device");
   const ask = async () => {
     const confirmed = await confirm({
       title: `Revoke ${session.label}?`,
@@ -169,7 +163,7 @@ function SessionRow({ session }: { readonly session: AuthSession }) {
       confirmLabel: "Revoke",
       destructive: true,
     });
-    if (confirmed) await revoke.run();
+    if (confirmed) await revoke.run(session.id);
   };
 
   return (

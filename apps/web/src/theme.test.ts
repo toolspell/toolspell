@@ -1,7 +1,10 @@
+import * as KeyValueStoreChanges from "@toolspell/client-runtime/platform/storageChanges";
 import {
   makeDevicePreferences,
   THEME_PREFERENCE_KEY,
 } from "@toolspell/client-runtime/state/preferences";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -78,7 +81,12 @@ const runBootScript = (stored: string | undefined, systemDark: boolean) => {
 
 const runRuntime = (stored: string | undefined, systemDark: boolean) => {
   const preferences = makeDevicePreferences({
-    runtime: Atom.runtime(KeyValueStore.layerStorage(() => storageWith(stored))),
+    runtime: Atom.runtime(
+      Layer.merge(
+        KeyValueStore.layerStorage(() => storageWith(stored)),
+        KeyValueStoreChanges.layer({ changes: Stream.never }),
+      ),
+    ),
     themeIds: THEME_IDS,
   });
   const document = fakeDocument();

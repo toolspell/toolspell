@@ -18,7 +18,7 @@
       "entry": ["src/bin.ts", "src/**/*.test.ts"],
     },
     "apps/web": {
-      "entry": ["src/main.tsx", "src/routes/**/*.tsx", "src/**/*.test.ts"],
+      "entry": ["src/bootstrap.ts", "src/routes/**/*.tsx", "src/**/*.test.ts"],
       "ignore": ["src/routeTree.gen.ts", "src/components/ui/**"],
       "ignoreDependencies": [
         "tailwindcss",

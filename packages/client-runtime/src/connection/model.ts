@@ -92,8 +92,13 @@ export interface PreparedConnection {
   readonly scopes: ReadonlyArray<AuthScope>;
   /** Whether the server takes pairing links, from its auth policy. */
   readonly pairable: boolean;
+  /** The version the server reported with its protocol, for the client's version-skew notice. */
+  readonly serverVersion: string;
   readonly target: ConnectionTarget;
 }
+
+/** What the device reports about its network; `unknown` where it cannot tell. */
+export type NetworkStatus = "unknown" | "online" | "offline";
 
 /**
  * - `connecting`: an attempt runs. `lastFailure` is set when an earlier one failed.

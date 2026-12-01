@@ -10,9 +10,10 @@ reconnect loops when several views need the same server.
 An app composes the client runtime once, as one layer, and every Atom runtime derives from it
 ([web](../../apps/web/src/lib/runtime.ts)). The platform provides what differs between clients as
 layers ([browser](../../apps/web/src/connection/platform.ts)): the HTTP client, the WebSocket
-constructor, the key-value store for device preferences, the primary environment's target, and
-connection wakeups. Code in `client-runtime` never reaches for a browser global, so tests run it
-on fakes and the clock on `TestClock`.
+constructor, the key-value store for device preferences and the changes other tabs make to it, the
+primary environment's target, network reports, and connection wakeups. The desktop app's window
+uses the browser's layers, so both clients get the same signals. Code in `client-runtime` never
+reaches for a browser global, so tests run it on fakes and the clock on `TestClock`.
 
 ## Environments
 
@@ -58,7 +59,8 @@ Each attempt first asks the server over HTTP whether it speaks the same protocol
 client has a session ([resolver](../../packages/client-runtime/src/connection/resolver.ts)), then
 mints a bearer client's ticket. An unpaired or outdated client gets a clear screen instead of a
 socket that fails forever. Every reconnect repeats the check, so a revoked device or an updated
-server shows up without a reload.
+server shows up without a reload. Pairing makes every connection check again: one may have checked
+before the new session existed and would otherwise wait as unpaired.
 
 ## One retry owner
 
@@ -69,14 +71,20 @@ socket. Transient failures wait out capped exponential backoff with jitter, whic
 session stays up; the first loss of a live session retries almost at once. An unpaired or
 incompatible answer would repeat, so the supervisor waits for an explicit retry or a wakeup.
 
-A retry or wakeup while connected probes the live session instead of replacing it, so a healthy
-socket stays; only an unanswered probe replaces the session, and its replacement starts at once.
+A retry, a wakeup, or an offline report while connected probes the live session instead of
+replacing it, so a healthy socket stays; only an unanswered probe replaces the session, and its
+replacement starts at once. Device reports (visibility, network, `online` and `offline`) are hints:
+an offline report is often wrong, as for a server on the same machine, so none of them ever parks
+the connection. A tab coming back into view starts the retry ladder over; a hidden tab sends
+nothing, so a tab nobody looks at backs off instead of retrying every few seconds. The
+[supervisor](../../packages/client-runtime/src/connection/supervisor.ts) holds the probe deadlines.
 
 Views never retry the transport. They follow the supervisor's current session and resubscribe from
 their cursor on each new one. A denial, a server defect, or protocol data the client cannot decode
 would fail the same way again, so it ends the view, and the page shows the failure in place of the
 data or over its last data, with a manual retry. A view's subscription runs while something reads
-it and is released once nothing does.
+it and for a few minutes after the last reader leaves, so a page opened again shows its data at
+once and its subscription carries on, instead of starting over from a snapshot.
 
 A socket opening is not evidence that the data is current. Each view has its own state: a snapshot
 or the events after its cursor. Labeling a view's failure "reconnecting" would promise a transport
@@ -94,7 +102,17 @@ data actually applied.
 
 Reconnection does not replay mutations, and a call without a live session fails at once. Commands
 carry a client-generated `commandId`, and the server answers a retried command with its original
-result, so a caller that retries after a dropped socket cannot apply a command twice.
+result, so a caller that retries after a dropped socket cannot apply a command twice. A request the
+server leaves unanswered for long says so in a toast
+([`requestLatency.ts`](../../packages/client-runtime/src/state/requestLatency.ts)); subscriptions
+stay open by design and never count.
+
+## Versions
+
+The protocol version gates the connection: a client cannot talk to a server on another one. Within
+one protocol, a server older than the client only gets a notice the user can dismiss, since the
+client may offer what that server lacks ([`versionSkew.ts`](../../apps/web/src/versionSkew.ts)); a
+newer server is no mismatch.
 
 ## Errors users see
 

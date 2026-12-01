@@ -1,5 +1,4 @@
 // Adapted from T3 Code (MIT): packages/shared/src/observability.ts.
-import { WS_TICKET_QUERY_PARAM } from "@toolspell/contracts";
 import * as Cause from "effect/Cause";
 import type * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -16,6 +15,7 @@ import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import type * as OtlpTracer from "effect/observability/OtlpTracer";
 
 import { makeRotatingFileSink, type RotatingFileSinkOptions } from "./logging.ts";
+import { isCredentialKey, redactCauseCredentials, redactCredentials } from "./redaction.ts";
 
 export interface LocalFileTracerOptions extends RotatingFileSinkOptions {
   /** How long ended spans may wait in the buffer before a write. */
@@ -30,41 +30,13 @@ const FLUSH_AT = 256;
 const MAX_PENDING = 50_000;
 const MAX_ATTRIBUTE_LENGTH = 1_000;
 
-// Socket tickets, pairing tokens, token exchanges, and DPoP proofs stay valid after the request
-// that carried them, in URL queries and fragments, form bodies, or headers.
-const URL_CREDENTIALS = new RegExp(
-  `(^|[?&#"\\s])(${WS_TICKET_QUERY_PARAM}|token|subject_token|access_token|dpop)=[^&#"\\\\\\s]*`,
-  "g",
-);
-const HEADER_CREDENTIALS = /\b(Bearer|DPoP)\s+[\w.~+/=-]+/gi;
-
-/** The text with every credential this server hands out replaced by `<redacted>`. */
-export const redactCredentials = (text: string) =>
-  text.replace(URL_CREDENTIALS, "$1$2=<redacted>").replace(HEADER_CREDENTIALS, "$1 <redacted>");
-
-/** A cause whose rendering names a credential becomes a defect with the redacted rendering. */
-export const redactCauseCredentials = (cause: Cause.Cause<unknown>): Cause.Cause<unknown> => {
-  if (cause.reasons.length === 0 || Cause.hasInterruptsOnly(cause)) return cause;
-  const pretty = Cause.pretty(cause);
-  const redacted = redactCredentials(pretty);
-  return redacted === pretty ? cause : Cause.die(new Error(redacted));
-};
-
 const redactExitCredentials = (exit: Exit.Exit<unknown, unknown>) => {
   if (Exit.isSuccess(exit)) return exit;
   const cause = redactCauseCredentials(exit.cause);
   return cause === exit.cause ? exit : Exit.failCause(cause);
 };
 
-// Attribute keys that name a credential, such as `access_token` or
-// `http.request.header.authorization`; their whole string value is one.
-const CREDENTIAL_KEY = new RegExp(
-  `(^|[._-])(${WS_TICKET_QUERY_PARAM}|token|dpop|authorization|cookie|password|secret|api[_-]?key)$`,
-  "i",
-);
 const REDACTED = "<redacted>";
-
-const isCredentialKey = (key: string) => CREDENTIAL_KEY.test(key);
 
 const redactAttribute = (key: string, value: unknown) =>
   typeof value !== "string" ? value : isCredentialKey(key) ? REDACTED : redactCredentials(value);

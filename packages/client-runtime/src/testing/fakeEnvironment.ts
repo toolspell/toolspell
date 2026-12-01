@@ -8,6 +8,7 @@ import {
   AuthAccessTokenType,
   AuthorizationError,
   AuthSessionId,
+  CLIENT_TRACES_PATH,
   CommandRejectedError,
   EnvironmentAuthenticatedAuth,
   isJobSettled,
@@ -70,9 +71,11 @@ import {
   CookieCredential,
   type BearerTokenProvider,
 } from "../authorization/credential.ts";
+import * as Connectivity from "../connection/connectivity.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import type { EnvironmentTarget } from "../environment/endpoint.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
+import * as KeyValueStoreChanges from "../platform/storageChanges.ts";
 import { FakeWebSocket, serveRpcSocket } from "./fakeSocket.ts";
 
 const FAKE_ENVIRONMENT_ID = EnvironmentId.make("environment-fake");
@@ -156,6 +159,10 @@ export interface FakeEnvironmentOptions {
   readonly policy?: ServerAuthPolicy;
   /** The protocol the server speaks; another one than the client's makes it incompatible. */
   readonly protocolVersion?: number;
+  /** The version the server reports. */
+  readonly serverVersion?: string;
+  /** The scopes of the client's sessions. Defaults to all of them. */
+  readonly scopes?: ReadonlyArray<AuthScope>;
   /** Replaces the default workspaces and jobs. */
   readonly seed?: ReadonlyArray<DomainEvent>;
   /**
@@ -166,6 +173,25 @@ export interface FakeEnvironmentOptions {
   /** Running jobs' progress, which is not in the event log. Defaults to the seeded running job's. */
   readonly progress?: ReadonlyArray<JobProgressUpdate>;
 }
+
+/** A span a client exported, with the credential its export carried. */
+export interface ExportedSpan {
+  readonly authorization: string | undefined;
+  readonly resource: Readonly<Record<string, unknown>>;
+  readonly name: string;
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly parentSpanId: string | undefined;
+  readonly attributes: Readonly<Record<string, unknown>>;
+}
+
+interface OtlpAttribute {
+  readonly key: string;
+  readonly value: Readonly<Record<string, unknown>>;
+}
+
+const otlpAttributes = (attributes: ReadonlyArray<OtlpAttribute> = []) =>
+  Object.fromEntries(attributes.map(({ key, value }) => [key, Object.values(value)[0]]));
 
 const defaultProgress: ReadonlyArray<JobProgressUpdate> = [
   { jobId: RUNNING_JOB_ID, progress: 40, message: "Tokenized 160 of 400 pages" },
@@ -182,6 +208,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   const wsBaseUrl = "ws://toolspell.test/";
   const auth = descriptorFor(options.policy ?? "loopback-browser");
   const protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
+  const serverVersion = options.serverVersion ?? "0.0.0-fake";
 
   const sessions: Array<FakeSession> = [];
   const pairingTokens = new Map<string, ReadonlyArray<AuthScope>>();
@@ -203,6 +230,12 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   let stalled: { readonly started: () => void } | undefined;
   let browserCookie: string | undefined;
   let reachable = true;
+  let tracesRefusedWith: 401 | 403 | undefined;
+  const exportedSpans: Array<ExportedSpan> = [];
+  const spanWaiters = new Set<{
+    readonly matches: (span: ExportedSpan) => boolean;
+    readonly resolve: (span: ExportedSpan) => void;
+  }>();
   let counter = 0;
   let runContext: ((effect: Effect.Effect<void>) => void) | undefined;
 
@@ -214,6 +247,10 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     tokenRenewals: 0,
     pairingGrants: 0,
     commands: [] as Array<ClientCommand>,
+    /** The `traceparent` header of each API request, as the client's tracer propagated it. */
+    traceparents: [] as Array<string>,
+    /** Every span export the client sent, refused or not. */
+    traceExports: 0,
   };
 
   const nextId = (prefix: string) => `${prefix}-${++counter}`;
@@ -247,7 +284,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
 
   const openSession = (
     method: ServerAuthSessionMethod,
-    scopes: ReadonlyArray<AuthScope> = ALL_AUTH_SCOPES,
+    scopes: ReadonlyArray<AuthScope> = options.scopes ?? ALL_AUTH_SCOPES,
   ) => {
     const session: FakeSession = {
       id: AuthSessionId.make(nextId("session")),
@@ -332,13 +369,13 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
       HttpApiBuilder.group(EnvironmentHttpApi, "metadata", (handlers) =>
         handlers
           .handle("health", () =>
-            Effect.succeed({ ok: true, version: "0.0.0-fake", protocolVersion }),
+            Effect.succeed({ ok: true, version: serverVersion, protocolVersion }),
           )
           .handle("descriptor", () =>
             Effect.succeed({
               environmentId,
               label: "Fake environment",
-              serverVersion: "0.0.0-fake",
+              serverVersion,
               auth,
             }),
           ),
@@ -419,6 +456,54 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     Layer.provide(HttpServer.layerServices),
   );
 
+  // The server's span endpoint: a session that may operate posts OTLP/HTTP JSON.
+  const receiveTraces = async (request: Request) => {
+    record.traceExports += 1;
+    const authorization = request.headers.get("authorization") ?? undefined;
+    const session = sessionOf(authorization);
+    if (session === undefined || tracesRefusedWith === 401)
+      return new Response(null, { status: 401 });
+    if (!session.scopes.includes("operate") || tracesRefusedWith === 403) {
+      return new Response(null, { status: 403 });
+    }
+    const body = (await request.json()) as {
+      readonly resourceSpans: ReadonlyArray<{
+        readonly resource: { readonly attributes?: ReadonlyArray<OtlpAttribute> };
+        readonly scopeSpans: ReadonlyArray<{
+          readonly spans: ReadonlyArray<{
+            readonly name: string;
+            readonly traceId: string;
+            readonly spanId: string;
+            readonly parentSpanId?: string;
+            readonly attributes?: ReadonlyArray<OtlpAttribute>;
+          }>;
+        }>;
+      }>;
+    };
+    for (const { resource, scopeSpans } of body.resourceSpans) {
+      for (const { spans } of scopeSpans) {
+        for (const span of spans) {
+          const exported: ExportedSpan = {
+            authorization,
+            resource: otlpAttributes(resource.attributes),
+            name: span.name,
+            traceId: span.traceId,
+            spanId: span.spanId,
+            parentSpanId: span.parentSpanId || undefined,
+            attributes: otlpAttributes(span.attributes),
+          };
+          exportedSpans.push(exported);
+          for (const waiter of spanWaiters) {
+            if (!waiter.matches(exported)) continue;
+            spanWaiters.delete(waiter);
+            waiter.resolve(exported);
+          }
+        }
+      }
+    }
+    return new Response(null, { status: 204 });
+  };
+
   const fetchLayer = Layer.effect(
     FetchHttpClient.Fetch,
     Effect.gen(function* () {
@@ -430,6 +515,9 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
         if (!reachable || new URL(request.url).origin !== new URL(httpBaseUrl).origin) {
           return Promise.reject(new TypeError("Failed to fetch"));
         }
+        const traceparent = request.headers.get("traceparent");
+        if (traceparent !== null) record.traceparents.push(traceparent);
+        if (new URL(request.url).pathname === CLIENT_TRACES_PATH) return receiveTraces(request);
         if (stalled !== undefined) {
           stalled.started();
           // Unanswered until the client gives up, as a server that hangs.
@@ -506,7 +594,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     Layer.mergeAll(
       ToolspellRpcs.toLayer({
         "server.getInfo": () =>
-          Effect.succeed({ version: "0.0.0-fake", protocolVersion, scopes: session.scopes }),
+          Effect.succeed({ version: serverVersion, protocolVersion, scopes: session.scopes }),
         "commands.dispatch": (command) =>
           Effect.suspend(() => {
             const known = receipts.get(command.commandId);
@@ -671,7 +759,9 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     FetchHttpClient.layer.pipe(Layer.provide(fetchLayer)),
     webSocketLayer,
     KeyValueStore.layerMemory,
+    KeyValueStoreChanges.layer({ changes: Stream.never }),
     PlatformConnectionSource.layer({ primary: Effect.succeed(target) }),
+    Connectivity.layer({ status: Effect.succeed("online"), changes: Stream.never }),
     ConnectionWakeups.layer({ changes: Stream.never }),
   );
 
@@ -700,6 +790,12 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
         target.credential._tag === "BearerCredential" ? bearerToken : browserCookie,
       );
       if (session !== undefined) revoke(session);
+    },
+    /** A pairing link's token, as `toolspell pair` prints one. */
+    issuePairingToken: () => {
+      const token = nextId("pairing");
+      pairingTokens.set(token, options.scopes ?? ALL_AUTH_SCOPES);
+      return token;
     },
     /** Opens an admin bearer session and returns its token, as the desktop app's sign-in does. */
     issueBearerToken: () => openSession("bearer-access-token").token,
@@ -740,6 +836,17 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     },
     /** Makes every later call of `method` end with a server defect. */
     breakMethod: (method: RpcMethod) => void brokenMethods.add(method),
+    /** Makes later calls of `method` work again. */
+    repairMethod: (method: RpcMethod) => void brokenMethods.delete(method),
+    /** The first span the client exported, or exports later, that matches. */
+    exportedSpan: (matches: (span: ExportedSpan) => boolean) =>
+      new Promise<ExportedSpan>((resolve) => {
+        const exported = exportedSpans.find(matches);
+        if (exported !== undefined) resolve(exported);
+        else spanWaiters.add({ matches, resolve });
+      }),
+    /** Refuses span exports from now on, as for a session that may not send them. */
+    refuseTraces: (status: 401 | 403) => void (tracesRefusedWith = status),
     /** Each ticket the server issued, and whether a socket spent it. */
     tickets: () => [...tickets].map(([ticket, { spent }]) => ({ ticket, spent })),
   };

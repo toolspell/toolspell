@@ -1,5 +1,5 @@
 // Adapted from T3 Code (MIT): apps/server/src/serverLogger.ts.
-import { redactCauseCredentials, redactCredentials } from "@toolspell/shared/observability";
+import { redactCauseCredentials, redactCredentials } from "@toolspell/shared/redaction";
 import * as Cause from "effect/Cause";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
