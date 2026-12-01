@@ -171,9 +171,16 @@ export const makeToolspellAtoms = <ER>(
   // Untraced: `primaryAtom` runs it once per registration.
   const loadPrimary = Effect.fnUntraced(function* () {
     const atomRegistry = yield* AtomRegistry.AtomRegistry;
+    const source = yield* PlatformConnectionSource.PlatformConnectionSource;
     for (let failures = 0; ; failures++) {
-      const loaded = yield* loadPrimaryConnectionRegistration().pipe(
-        Effect.timeout(EnvironmentSupervisor.CONNECTION_ESTABLISHMENT_TIMEOUT),
+      // Only the server's answer is timed: the target may wait for its server to start, as the
+      // desktop app's does through a long database upgrade.
+      const loaded = yield* source.primary.pipe(
+        Effect.flatMap((primary) =>
+          loadPrimaryConnectionRegistration(primary).pipe(
+            Effect.timeout(EnvironmentSupervisor.CONNECTION_ESTABLISHMENT_TIMEOUT),
+          ),
+        ),
         Effect.option,
       );
       atomRegistry.set(primaryUnreachableAtom, Option.isNone(loaded));

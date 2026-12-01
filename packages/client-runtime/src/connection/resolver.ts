@@ -62,7 +62,8 @@ const make = Effect.gen(function* () {
         new ConnectionTransientError({ environmentId, reason: "endpoint-unavailable", cause });
       const unauthorized = (cause: unknown) =>
         new ConnectionTransientError({ environmentId, reason: "unauthorized", cause });
-      const client = yield* makeEnvironmentHttpApiClient(target.httpBaseUrl, credential);
+      // A browser's cookie goes along by itself; a bearer token is named per call below.
+      const client = yield* makeEnvironmentHttpApiClient(target.httpBaseUrl);
       const descriptor = yield* client.metadata.descriptor().pipe(Effect.mapError(unavailable));
       if (descriptor.environmentId !== environmentId) {
         return yield* new ConnectionEnvironmentChangedError({
@@ -77,10 +78,16 @@ const make = Effect.gen(function* () {
           serverProtocolVersion: health.protocolVersion,
         });
       }
-      const checkSession = client.auth.session({ headers: {} }).pipe(Effect.mapError(unavailable));
-      let session = yield* checkSession;
+      const checkSession = (token?: Redacted.Redacted<string>) =>
+        client.auth
+          .session({
+            headers:
+              token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` },
+          })
+          .pipe(Effect.mapError(unavailable));
 
       if (credential._tag === "CookieCredential") {
+        const session = yield* checkSession();
         if (!session.authenticated) {
           return yield* new ConnectionUnpairedError({
             environmentId,
@@ -96,14 +103,20 @@ const make = Effect.gen(function* () {
         } satisfies PreparedConnection;
       }
 
-      // A refused token is the provider's to replace, never a reason to show a pairing screen.
+      // A refused token is the provider's to replace, never a reason to show a pairing screen. The
+      // renewal names the token this check sent, so one that was replaced meanwhile stays.
+      const { provider } = credential;
+      const token = yield* provider.current.pipe(Effect.mapError(unauthorized));
+      let session = yield* checkSession(token);
       if (!session.authenticated) {
-        yield* credential.provider.renew.pipe(Effect.mapError(unauthorized));
-        session = yield* checkSession;
+        session = yield* checkSession(
+          yield* provider.renew(token).pipe(Effect.mapError(unauthorized)),
+        );
         if (!session.authenticated) return yield* unauthorized(undefined);
       }
+      const authorized = yield* makeEnvironmentHttpApiClient(target.httpBaseUrl, credential);
       // A ticket opens one socket within minutes, so each attempt mints its own.
-      const issued = yield* client.auth
+      const issued = yield* authorized.auth
         .webSocketTicketFor({ headers: {}, params: { use: "rpc" } })
         .pipe(
           Effect.catchTags({

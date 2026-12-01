@@ -1,8 +1,11 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/app/DesktopApp.ts.
+import type { DesktopLocalBackend } from "@toolspell/contracts/desktop";
 import * as Cause from "effect/Cause";
+import type * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import type * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -10,9 +13,12 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
-import { choosePort, LOOPBACK, readRememberedPort, rememberPort } from "../backend/port.ts";
+import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
+import { choosePort, LOOPBACK } from "../backend/port.ts";
+import { proveDevWeb } from "../backend/readiness.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronSession from "../electron/ElectronSession.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
@@ -136,9 +142,14 @@ const session = Effect.gen(function* () {
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
   const uncaughtErrors = yield* DesktopUncaughtErrors.DesktopUncaughtErrors;
+  const electronProtocol = yield* ElectronProtocol.ElectronProtocol;
+  const localAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
   const { path } = environment;
   // Electron calls back outside any fiber; this context keeps the run's log annotations.
   const context = yield* Effect.context<CallbackServices>();
+  const devWebProofServices = yield* Effect.context<
+    HttpClient.HttpClient | SecureRandom.SecureRandom | Mac.Mac
+  >();
   const run = Effect.runForkWith(context);
 
   const onBackendFatal = Effect.fn("DesktopApp.onBackendFatal")(function* (
@@ -160,15 +171,7 @@ const session = Effect.gen(function* () {
     if (Option.isSome(environment.configuredPort)) return environment.configuredPort.value;
     // Vite proxies to the dev runner's port, so a development app must not pick its own.
     if (environment.isDevelopment) return yield* new DesktopDevelopmentPortRequiredError();
-    const file = path.join(environment.userDataPath, "server-port.json");
-    const remembered = yield* readRememberedPort(file);
-    const port = yield* choosePort(remembered);
-    if (!Option.contains(remembered, port)) {
-      yield* rememberPort(file, port).pipe(
-        Effect.catch((error) => logWarning("Could not remember the port.", { port, error })),
-      );
-    }
-    return port;
+    return yield* choosePort;
   });
 
   const registerProcessHooks = Effect.gen(function* () {
@@ -187,6 +190,26 @@ const session = Effect.gen(function* () {
     yield* uncaughtErrors.reportToLog;
   });
 
+  /** Serves the window's origin: Vite in development once it proves itself, else the built client. */
+  const registerProtocol = (backendOrigin: string) =>
+    electronProtocol.registerDesktopProtocol({
+      scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
+      source: Option.match(environment.devWebOrigin, {
+        onNone: () => ({ _tag: "Assets", directory: environment.clientAssetsDir }) as const,
+        onSome: (origin) =>
+          ({
+            _tag: "DevServer",
+            origin,
+            prove: proveDevWeb(origin, environment.devWebSecret).pipe(
+              Effect.tapError((error) => logWarning("Dev Vite did not prove itself.", { error })),
+              Effect.provide(devWebProofServices),
+            ),
+          }) as const,
+      }),
+      environmentOrigins: [backendOrigin],
+      logPath: path.join(identity.logDir, DesktopObservability.DESKTOP_LOG_FILE),
+    });
+
   const start = Effect.gen(function* () {
     // The app uses no browser permission yet; each one a feature needs gets allowed by name.
     yield* electronSession.denyAllPermissions;
@@ -198,35 +221,49 @@ const session = Effect.gen(function* () {
       mode: environment.launchMode,
       reason: environment.launchReason,
     });
-    yield* desktopWindow.ensureMain;
 
+    // Chosen once per launch and kept across restarts: the window's policy and the bridge rely on it.
+    const port = yield* resolvePort;
+    const backendOrigin = `http://${LOOPBACK}:${port}`;
+    const socketOrigin = `ws://${LOOPBACK}:${port}`;
+    const readyBackend: DesktopLocalBackend = {
+      httpBaseUrl: `${backendOrigin}/`,
+      wsBaseUrl: `${socketOrigin}/`,
+      // In development the server serves no client; browsers open Vite.
+      ...Option.match(environment.devWebOrigin, {
+        onNone: () => ({}),
+        onSome: (origin) => ({ webBaseUrl: `${origin}/` }),
+      }),
+    };
+    yield* registerProtocol(backendOrigin);
+    // Between runs another process may hold the port; the window's reconnects must not hand it
+    // the bearer token.
+    yield* electronSession.cancelRequestsWhile([`${backendOrigin}/*`, `${socketOrigin}/*`], () =>
+      Option.isNone(SubscriptionRef.getUnsafe(state.readyBackend)),
+    );
+    // The window's origin needs no server, so it opens while the home may still be busy.
+    yield* desktopWindow.ensureMain;
     // A server started while another holds the home can only exit with 78; a quick relaunch
     // waits for the previous app's server to finish stopping.
     if (!(yield* DesktopHomeOwner.awaitHomeRelease())) return yield* reportHomeInUse();
-    const port = yield* resolvePort;
     if (yield* Ref.get(state.quitting)) return;
-    const server = `http://${LOOPBACK}:${port}`;
-    const web = Option.getOrElse(environment.devWebOrigin, () => server);
-    yield* Ref.set(state.origins, Option.some({ server, web }));
-    // Between runs another process may hold the port; the open app's reconnects and reloads must
-    // not hand it the session cookie.
-    yield* electronSession.cancelRequestsWhile(
-      [`${web}/*`, `${web.replace(/^http/, "ws")}/*`],
-      () => Option.isNone(Ref.getUnsafe(state.bootstrapToken)),
-    );
     yield* backend.start({
       port,
-      // Only once the main window loads the app, so the recovery window never closes into nothing.
-      onReady: desktopWindow
-        .handleBackendReady(backend.currentBootstrapToken)
-        .pipe(Effect.andThen(SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" }))),
-      onExit: desktopWindow.handleBackendNotReady,
+      onReady: SubscriptionRef.set(state.readyBackend, Option.some(readyBackend)).pipe(
+        Effect.andThen(SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" })),
+      ),
+      onExit: SubscriptionRef.set(state.readyBackend, Option.none()),
       onFatal: (error) => onBackendFatal(error).pipe(Effect.provide(context)),
       onStartupFailure: (failure) =>
         SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Failing", ...failure }),
       onMigrationProgress: (progress) =>
         SubscriptionRef.set(state.databaseMigrationProgress, progress),
     });
+    // The window asks for this token first; minting it once the run is ready saves a round trip.
+    yield* localAuth.getBearerToken(Option.none()).pipe(
+      Effect.catch((error) => logWarning("Could not sign in to the server.", { error })),
+      Effect.forkScoped,
+    );
   }).pipe(Effect.withSpan("DesktopApp.start"));
 
   // Quit can outrun the layers' release; the server stops here, before any service goes away.

@@ -71,6 +71,37 @@ export const readDesktopBootstrap = Effect.fn("bootstrap.read")(function* (fd: n
   );
 });
 
+/**
+ * The settings a server runs with. A launcher's message decides everything it carries, and its
+ * absent web origin means the server's own: flags, env and a checkout's `.env` may name another
+ * port, home or web origin, which would put a wrong origin in printed links.
+ */
+export const launchSettings = (
+  launched: Option.Option<DesktopBackendBootstrap>,
+  flags: {
+    readonly homeDir: Option.Option<string>;
+    readonly host: string;
+    readonly port: number;
+    readonly webOrigin: Option.Option<string>;
+  },
+) =>
+  Option.match(launched, {
+    onNone: () => ({
+      mode: "web" as const,
+      homeDir: flags.homeDir,
+      host: flags.host,
+      port: flags.port,
+      webOrigin: flags.webOrigin,
+    }),
+    onSome: (bootstrap) => ({
+      mode: bootstrap.mode,
+      homeDir: bootstrap.home === undefined ? flags.homeDir : Option.some(bootstrap.home),
+      host: bootstrap.host,
+      port: bootstrap.port,
+      webOrigin: Option.fromUndefinedOr(bootstrap.webOrigin),
+    }),
+  });
+
 class ReadySignalError extends Schema.TaggedError<ReadySignalError>()("ReadySignalError", {
   fd: Schema.Number,
   cause: Schema.Defect(),

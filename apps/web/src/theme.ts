@@ -60,7 +60,7 @@ export const syncTheme = (
     preference,
     (value) => {
       apply();
-      // Only the window's background and pre-load pages follow this; the page already did.
+      // Only the window's background and error pages follow this; the page already did.
       localApi.window
         .setTheme(value === "system" ? "system" : THEMES[value].appearance)
         .catch(() => {});

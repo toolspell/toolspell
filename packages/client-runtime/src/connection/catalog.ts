@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { fetchEnvironmentDescriptor } from "../environment/descriptor.ts";
-import * as PlatformConnectionSource from "../platform/source.ts";
+import type { EnvironmentTarget } from "../environment/endpoint.ts";
 import { PrimaryConnectionTarget, type ConnectionTarget } from "./model.ts";
 
 export interface ConnectionCatalogEntry {
@@ -19,9 +19,7 @@ export class PrimaryConnectionRegistration extends Schema.TaggedClass<PrimaryCon
 /** Asks the platform's primary target who it is, so its connection is keyed by environment id. */
 export const loadPrimaryConnectionRegistration = Effect.fn(
   "ConnectionCatalog.loadPrimaryRegistration",
-)(function* () {
-  const source = yield* PlatformConnectionSource.PlatformConnectionSource;
-  const primary = yield* source.primary;
+)(function* (primary: EnvironmentTarget) {
   const descriptor = yield* fetchEnvironmentDescriptor(primary.httpBaseUrl);
   return new PrimaryConnectionRegistration({
     target: new PrimaryConnectionTarget({

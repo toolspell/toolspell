@@ -237,6 +237,11 @@ const make = Effect.gen(function* () {
       port: input.port,
       host: LOOPBACK,
       home: environment.serverHome,
+      // In development a browser uses Vite, which the window's scheme forwards to.
+      ...Option.match(environment.devWebOrigin, {
+        onNone: () => ({}),
+        onSome: (webOrigin) => ({ webOrigin }),
+      }),
       bootstrapToken: Redacted.value(yield* currentBootstrapToken),
       bootstrapSecret,
       readyFd: READY_FD,
@@ -255,6 +260,7 @@ const make = Effect.gen(function* () {
           TOOLSPELL_HOME: undefined,
           TOOLSPELL_HOST: undefined,
           TOOLSPELL_PORT: undefined,
+          TOOLSPELL_WEB_URL: undefined,
         },
         extendEnv: false,
         stdin: "pipe",

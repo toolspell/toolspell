@@ -26,6 +26,9 @@ import baseConfig from "../../vite.config.ts";
 const { run: _rootRunConfig, test: rootTestConfig, ...basePackageConfig } = baseConfig;
 const { projects: _rootTestProjects, ...baseTestConfig } = rootTestConfig ?? {};
 
+/** Where the dev runner binds Vite for dev:desktop unless --host names another interface. */
+const DESKTOP_WEB_HOST = "127.0.0.1";
+
 // Dev is single-origin: the browser only talks to Vite, which proxies these to the
 // server. Never bake a server URL into the bundle; remote browsers would break.
 const PROXIED_PREFIXES = ["/api", "/oauth", "/ws", "/health", "/.well-known/toolspell"];
@@ -173,8 +176,8 @@ const renderScenariosProject = {
   },
 } satisfies TestProjectInlineConfiguration;
 
-// dev:desktop's window loads this server only after it answers a fresh challenge with the dev
-// runner's secret, the proof apps/desktop/src/backend/readiness.ts checks.
+// dev:desktop's window scheme forwards to this server only after it answers a fresh challenge with
+// the dev runner's secret, the proof apps/desktop/src/backend/readiness.ts checks.
 function devProofPlugin(): Plugin {
   return {
     name: "toolspell:dev-proof",
@@ -244,6 +247,13 @@ const appConfig = mergeConfig(
       // The dev runner sets the host: --host for other devices, 127.0.0.1 for the desktop window.
       // The server stays on loopback.
       ...(env.webHost === undefined ? {} : { host: env.webHost }),
+      // Adapted from T3 Code (MIT). dev:desktop's window runs on its own scheme, so the HMR client
+      // cannot find Vite from the page's origin and gets Vite's address, which the window's policy
+      // allows. Only while Vite listens on loopback alone: then every browser that reaches it is on
+      // this machine. With --host, browsers elsewhere derive it from their page instead.
+      ...(env.devWebSecret !== undefined && env.webHost === DESKTOP_WEB_HOST
+        ? { hmr: { protocol: "ws", host: DESKTOP_WEB_HOST, clientPort: env.webPort } }
+        : {}),
       proxy: Object.fromEntries(
         PROXIED_PREFIXES.map((prefix) => [
           prefix,

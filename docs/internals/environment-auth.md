@@ -19,7 +19,8 @@ carried in the same transaction, so re-pairing does not pile up sessions. A clie
 browser spends a grant at `/oauth/token` instead (below).
 
 A pairing link carries its token in the URL fragment, which browsers never send to a server, so it
-stays out of logs. The web client exchanges it before the first render and removes it from history.
+stays out of logs. The web client exchanges it before the first render and removes it from history;
+in the desktop app, which never pairs, it ignores the fragment.
 
 The access read model never returns pairing secrets. Only the response that creates a grant holds
 the raw token; otherwise read access to the session list would become a way to acquire another
@@ -129,17 +130,24 @@ in memory, and a token derived from it. The server accepts, as an admin credenti
 derived for the current 12-hour window, the previous one, and the next one for clock lag
 ([`desktopBootstrapToken.ts`](../../packages/shared/src/desktopBootstrapToken.ts)), so the app can
 sign in again for as long as it runs, and no token works for more than a day and a half. A launcher
-that sends no secret has its token accepted for a day. Neither touches the database. Each desktop
-sign-in ends the app's earlier session of the same kind (cookie or bearer) and closes its sockets,
-so launches and reloads do not pile up admin sessions.
+that sends no secret has its token accepted for a day. Neither touches the database. Only the token
+route takes this credential; the pairing route refuses it, so a reusable admin credential never
+travels in a page URL. Each desktop sign-in ends the app's earlier desktop session and closes its
+sockets, so launches and reloads do not pile up admin sessions.
 
-The desktop window pairs when it loads the app without a live session, with a token it derives at
-that moment, so it signs in again after its session expired however long the app has run. It
-pairs only when it loads, so the web client offers no self sign-out there: a signed-out window
-would stay on the pairing screen until its next load.
+The desktop app's main process signs its window in: once a run is ready, it trades a token it
+derives at that moment at `/oauth/token` and hands the bearer token to the window over IPC
+([`DesktopLocalEnvironmentAuth.ts`](../../apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts)).
+It hands the token out only while a run is ready, so asking for it is how the window waits for its
+server. It keeps the token, so reloads and server restarts share one session, and exchanges again
+only for a token the window reports refused, such as an expired or revoked one, however long the
+app has run. A signed-out window would sign straight back in, so the web client offers no self
+sign-out there, and a revoked desktop session is followed by one new one.
 
 A paired device creates further links from Settings. A device can grant at most the scopes it has;
-creating a link needs `admin`. Listings show the startup link too, marked as such, so a leaked one
+creating a link needs `admin`. A link names the origin that served the page; the desktop app's
+custom scheme opens in no browser, so its links name where browsers open its server: the server
+itself, or Vite in `dev:desktop`, which the bridge reports with the server's address. Listings show the startup link too, marked as such, so a leaked one
 can be revoked before it expires.
 
 From the server's machine, `toolspell auth session list|revoke` and

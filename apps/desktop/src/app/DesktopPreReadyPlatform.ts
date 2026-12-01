@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const configure = Effect.gen(function* () {
@@ -14,5 +15,8 @@ const configure = Effect.gen(function* () {
   }
 }).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));
 
-/** Platform switches Electron reads only before it is ready; built before every other layer. */
-export const layer = Layer.effectDiscard(configure);
+/** Platform switches and scheme privileges Electron reads only before it is ready. */
+export const layer = Layer.mergeAll(
+  ElectronProtocol.layerSchemePrivileges,
+  Layer.effectDiscard(configure),
+);

@@ -19,7 +19,8 @@ import {
   SessionStatus,
 } from "./auth.ts";
 import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { AUTH_SESSION_PATH } from "./desktop.ts";
+
+export const AUTH_SESSION_PATH = "/api/auth/session";
 
 /**
  * Where a client's OTLP/HTTP JSON trace exporter posts its spans, with its session's credential

@@ -9,6 +9,7 @@ import { createRoot } from "react-dom/client";
 
 import { showBootError } from "./bootError.ts";
 import { atoms, errorMessage, pairingErrorAtom, preferences } from "./client.ts";
+import { desktopBridge } from "./env.ts";
 import { reloadOnceForChunkLoadError } from "./lib/chunkReloadGuard.ts";
 import { createAppRouter } from "./router.ts";
 import { syncTheme } from "./theme.ts";
@@ -18,8 +19,10 @@ const registry = AtomRegistry.make();
 
 // A pairing link carries its token in the URL fragment, which browsers never send to
 // a server, so it stays out of logs. It is exchanged once, before the first render,
-// and removed from history so a reload or a shared screenshot cannot reuse it.
+// and removed from history so a reload or a shared screenshot cannot reuse it. The desktop
+// app signs itself in and never pairs.
 const consumePairingToken = async () => {
+  if (desktopBridge() !== undefined) return;
   const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
   if (token === null) return;
   window.history.replaceState(null, "", "/");

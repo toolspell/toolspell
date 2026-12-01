@@ -5,6 +5,10 @@
   "license": "MIT",
   "type": "module",
   "exports": {
+    "./authorization/credential": {
+      "types": "./src/authorization/credential.ts",
+      "import": "./src/authorization/credential.ts"
+    },
     "./clock": {
       "types": "./src/clock.ts",
       "import": "./src/clock.ts"

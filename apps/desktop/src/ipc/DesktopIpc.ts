@@ -8,9 +8,10 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
-import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronIpcMain from "../electron/ElectronIpcMain.ts";
+import { isDesktopAppUrl } from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 
 const { logWarning, logError } = makeComponentLogger("desktop-ipc");
@@ -172,30 +173,22 @@ const make = Effect.fn("DesktopIpc.make")(function* (isTrustedSender: DesktopIpc
   });
 });
 
-const originOf = (url: string) => (URL.canParse(url) ? new URL(url).origin : undefined);
-
-/**
- * Only the main window's top frame showing the app may call. The origin check matters because
- * the window's local startup and retry pages run the preload too.
- */
+/** Only the main window's top frame showing the app, on the app's own origin, may call. */
 export const layer = Layer.effect(
   DesktopIpc,
   Effect.gen(function* () {
     const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const state = yield* DesktopState.DesktopState;
+    const { isDevelopment } = yield* DesktopEnvironment.DesktopEnvironment;
     return yield* make((event) =>
-      Effect.gen(function* () {
-        const main = yield* electronWindow.main;
-        const origins = yield* Ref.get(state.origins);
-        return (
+      Effect.map(
+        electronWindow.main,
+        (main) =>
           Option.isSome(main) &&
-          Option.isSome(origins) &&
           main.value.webContents.id === event.sender.id &&
           event.senderFrame !== null &&
           main.value.webContents.mainFrame === event.senderFrame &&
-          originOf(event.senderFrame.url) === origins.value.web
-        );
-      }),
+          isDesktopAppUrl(event.senderFrame.url, isDevelopment),
+      ),
     );
   }),
 );

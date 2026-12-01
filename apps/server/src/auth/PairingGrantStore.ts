@@ -90,9 +90,13 @@ export class PairingGrantStore extends Context.Service<
       { readonly grant: PairingGrantRecord; readonly token: string },
       SqlError.SqlError
     >;
-    /** Spends a live pairing token, once, or accepts the desktop app's credential. */
+    /**
+     * Spends a live pairing token, once. The desktop app's credential works only where
+     * `acceptDesktopCredential` says so: the token exchange takes it, a cookie sign-in never does.
+     */
     readonly consume: (
       token: string,
+      options?: { readonly acceptDesktopCredential?: boolean },
     ) => Effect.Effect<PairingGrantInput, PairingFailedError | SqlError.SqlError>;
     readonly listActive: Effect.Effect<ReadonlyArray<PairingGrantRecord>, SqlError.SqlError>;
     /** Whether a live grant was revoked. */
@@ -165,10 +169,18 @@ const make = Effect.gen(function* () {
     return { grant, token };
   });
 
-  const consume = Effect.fn("PairingGrantStore.consume")(function* (token: string) {
+  const consume = Effect.fn("PairingGrantStore.consume")(function* (
+    token: string,
+    options?: { readonly acceptDesktopCredential?: boolean },
+  ) {
     const now = yield* Clock.currentTimeMillis;
     const tokenHash = yield* hash(token);
-    if (yield* isDesktopToken(token, tokenHash, now)) return DESKTOP_GRANT;
+    if (
+      options?.acceptDesktopCredential === true &&
+      (yield* isDesktopToken(token, tokenHash, now))
+    ) {
+      return DESKTOP_GRANT;
+    }
     // One statement checks and spends, so two racing requests cannot both pair.
     const rows = yield* sql`
       UPDATE auth_pairing_grants SET consumed_at = ${now}

@@ -78,6 +78,12 @@ restarts its server. The desktop app's dev profile and its logs (`logs/desktop.l
 - `dev:desktop` adds a third port, `cdpPort`: Electron serves the Chrome DevTools Protocol on
   `127.0.0.1` there, so agents can drive and screenshot the window with Playwright. Only the dev
   supervisor turns it on; packaged builds never listen.
+- In `dev:desktop` the window loads `toolspell-dev://app`, which the app forwards to Vite once Vite
+  proves itself with the runner's `TOOLSPELL_DEV_WEB_SECRET`, and gets its server's address and
+  token from the bridge. The app names Vite's address (`TOOLSPELL_WEB_URL`) to its server as the
+  web origin for printed links. No server origin goes into the bundle. Vite hands its HMR client
+  its own address only while it listens on `127.0.0.1` alone; with `--host`, HMR in the desktop
+  window stops working, so browsers on other devices keep theirs.
 - `--audit-env` preloads [`scripts/env-audit.ts`](../../scripts/env-audit.ts) into every Node
   process the mode starts, Electron included. It logs `[env-audit]` lines naming each env var a
   file or dependency reads, once each, never values. Effect's `ConfigProvider` copies the whole

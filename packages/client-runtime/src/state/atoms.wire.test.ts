@@ -7,6 +7,7 @@ import {
   type EventSequence,
 } from "@toolspell/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -17,6 +18,7 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Connection from "../connection/layer.ts";
+import * as PlatformConnectionSource from "../platform/source.ts";
 import {
   BILLING_WORKSPACE_ID,
   DOCS_WORKSPACE_ID,
@@ -30,13 +32,18 @@ import { makeToolspellAtoms, type ConnectionStatus } from "./atoms.ts";
  * The client's atoms against a fake environment over its fake wire, on the test's clock. Each
  * `until` waits for the atom's first value that matches, which marks the milestone.
  */
-const connect = Effect.fn("test.connect")(function* (environment: FakeEnvironment) {
+const connect = Effect.fn("test.connect")(function* (
+  environment: FakeEnvironment,
+  /** Replaces the fake's own target, as a platform whose server starts later would. */
+  primary?: PlatformConnectionSource.PlatformConnectionSource["Service"]["primary"],
+) {
   const clock = yield* Clock.Clock;
-  const runtime = Atom.runtime(
-    Connection.layer.pipe(
-      Layer.provideMerge(Layer.mergeAll(environment.layer, Layer.succeed(Clock.Clock, clock))),
-    ),
+  const platform = Layer.mergeAll(
+    environment.layer,
+    Layer.succeed(Clock.Clock, clock),
+    primary === undefined ? Layer.empty : PlatformConnectionSource.layer({ primary }),
   );
+  const runtime = Atom.runtime(Connection.layer.pipe(Layer.provideMerge(platform)));
   const atoms = makeToolspellAtoms(runtime);
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
@@ -426,6 +433,30 @@ describe("finding the environment over the wire", () => {
 
       environment.comeBack();
       yield* TestClock.adjust("5 seconds");
+      yield* client.until(client.atoms.accessAtom, paired);
+    }),
+  );
+
+  it.effect("waits for a target whose server is still starting, however long it takes", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment({ credential: "bearer" });
+      const started = yield* Deferred.make<void>();
+      const client = yield* connect(
+        environment,
+        Deferred.await(started).pipe(Effect.as(environment.target)),
+      );
+      const statuses: Array<string> = [];
+      const cancel = client.registry.subscribe(
+        client.atoms.accessAtom,
+        (access) => statuses.push(access.status),
+        { immediate: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(cancel));
+      // Longer than any descriptor request may take, as a database upgrade can be.
+      yield* TestClock.adjust("2 minutes");
+      assert.deepStrictEqual(statuses, ["connecting"]);
+
+      yield* Deferred.succeed(started, undefined);
       yield* client.until(client.atoms.accessAtom, paired);
     }),
   );

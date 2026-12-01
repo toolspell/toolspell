@@ -16,13 +16,15 @@ Any pull request that changes one of these is not auto-approvable and requires h
   `apps/server/src/{http,ws,server}.ts` (routes, socket admission, cross-origin reads, trace
   redaction, Content Security Policy),
   `packages/shared/src/desktopBootstrapToken.ts` (the desktop app's derived tokens),
+  `packages/shared/src/webClientHeaders.ts` (the Content Security Policy both apply),
   `apps/server/src/cli/{auth,pair,runningServer}.ts` (access changes from the server's
   machine),
-  `apps/desktop/src/ipc/**`, `packages/contracts/src/desktopIpc.ts`,
-  `apps/desktop/src/preload.ts`, `apps/desktop/src/window/DesktopWindow.ts` and
-  `apps/desktop/src/electron/ElectronSession.ts` (desktop window isolation), and
-  `apps/desktop/src/backend/readiness.ts` and `apps/desktop/src/app/DesktopApp.ts` (the window
-  loading only its own server).
+  `packages/contracts/src/desktopIpc.ts` (the bridge's payload schemas) and, in
+  `apps/desktop/src`, `{preload,main}.ts`, `app/DesktopApp.ts`, `ipc/**`,
+  `backend/{readiness,DesktopLocalEnvironmentAuth}.ts`,
+  `electron/{ElectronProtocol,ElectronSession}.ts` and
+  `window/{DesktopWindow,RemoteRequestHeaders}.ts` (desktop window isolation, the window loading
+  only its own app, and its bearer token reaching only its own server).
 - `apps/server/src/core/**`: the command decisions, event sink, effect worker, and projections
   that "Durable intent and side effects" in `docs/internals/overview.md` constrains.
 - `PROTOCOL_VERSION` in `packages/contracts/src/rpc.ts`. Clients and servers update

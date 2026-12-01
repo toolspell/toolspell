@@ -17,7 +17,7 @@ export const localApi = {
     },
   },
   window: {
-    /** Colors the desktop window and its pre-load pages; a browser tab has neither. */
+    /** Colors the desktop window and its error pages; a browser tab has neither. */
     setTheme: async (source: DesktopThemeSource) => {
       await window.toolspellDesktop?.setTheme(source);
     },

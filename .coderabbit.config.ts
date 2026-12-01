@@ -10,13 +10,13 @@ const AUTH_PATHS = [
   "apps/server/src/{http,ws,server}.ts",
   "apps/server/src/cli/{auth,pair,runningServer}.ts",
   "packages/contracts/src/{auth,rpc,environmentHttp,desktopIpc}.ts",
-  "packages/shared/src/desktopBootstrapToken.ts",
-  "apps/desktop/src/preload.ts",
+  "packages/shared/src/{desktopBootstrapToken,webClientHeaders}.ts",
+  "apps/desktop/src/{preload,main}.ts",
   "apps/desktop/src/app/DesktopApp.ts",
-  "apps/desktop/src/backend/readiness.ts",
-  "apps/desktop/src/electron/ElectronSession.ts",
+  "apps/desktop/src/backend/{readiness,DesktopLocalEnvironmentAuth}.ts",
+  "apps/desktop/src/electron/{ElectronProtocol,ElectronSession}.ts",
   "apps/desktop/src/ipc/**",
-  "apps/desktop/src/window/DesktopWindow.ts",
+  "apps/desktop/src/window/{DesktopWindow,RemoteRequestHeaders}.ts",
 ];
 const AUTH_DOCS = ["SECURITY.md", "docs/internals/environment-auth.md"];
 
@@ -28,7 +28,7 @@ const SECURITY_RISK = `Rate security risk by the trust model in SECURITY.md. A c
 4. A session keeps working after revocation or expiry, including an open socket.
 5. A credential leaks into logs, URLs sent to the server, process listings, or child environments.
 6. Rendered content runs script in the app's origin or reaches the desktop preload bridge.
-7. The desktop window navigates to or loads an origin other than its server.
+7. The desktop window navigates to or loads an origin other than its own app origin, or its bearer token reaches anything but the server the app started.
 8. A page from another origin, including another port on the same host, opens the socket, pairs, reads a response with credentials, or is authenticated by the session cookie.
 Intended, not a risk: the server's OS user owns the server, so toolspell pair and toolspell auth need no credential; binding beyond loopback with --host is the user's choice; sessions last 30 days without renewing, and revocation ends them sooner; the desktop app's derived bootstrap token works repeatedly for at most a day and a half; a WebSocket ticket travels in the socket URL, works once within five minutes, and traces redact it; any origin reads the HTTP API without credentials; runners run with the server user's privileges.`;
 

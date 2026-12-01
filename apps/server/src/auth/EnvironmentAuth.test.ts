@@ -68,21 +68,12 @@ describe("pairing", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("the desktop's token pairs repeatedly as an admin, keeping one browser session", () =>
+  it.effect("the desktop's credential never pairs a browser; it is traded only for a token", () =>
     Effect.gen(function* () {
       const auth = yield* EnvironmentAuth;
-      for (const label of ["Desktop", "Desktop after a reload"]) {
-        const desktop = yield* auth.pair("launcher-token", label, undefined);
-        assert.deepInclude(desktop.session, {
-          subject: AUTH_SUBJECTS.desktop,
-          method: "browser-session-cookie",
-          scopes: ALL_AUTH_SCOPES,
-        });
-      }
-      assert.deepStrictEqual(
-        (yield* auth.listSessions).map(({ label }) => label),
-        ["Desktop after a reload"],
-      );
+      const refused = yield* Effect.flip(auth.pair("launcher-token", "Desktop", undefined));
+      assert.strictEqual(refused._tag, "PairingFailedError");
+      assert.deepStrictEqual(yield* auth.listSessions, []);
     }).pipe(Effect.provide(layerDesktop)),
   );
 
@@ -268,23 +259,19 @@ describe("token exchange", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("for the desktop app ends its earlier bearer session, not its browser one", () =>
+  it.effect("for the desktop app, as an admin, ends its earlier session", () =>
     Effect.gen(function* () {
       const auth = yield* EnvironmentAuth;
-      const window = yield* auth.pair("launcher-token", "Desktop window", undefined);
       yield* exchange("launcher-token");
-      yield* exchange("launcher-token");
+      const latest = yield* exchange("launcher-token");
       const desktop = (yield* auth.listSessions).filter(
         ({ subject }) => subject === AUTH_SUBJECTS.desktop,
       );
-      assert.deepStrictEqual(desktop.map(({ method }) => method).sort(), [
-        "bearer-access-token",
-        "browser-session-cookie",
-      ]);
-      assert.include(
-        desktop.map(({ id }) => id),
-        window.session.id,
+      assert.deepStrictEqual(
+        desktop.map(({ method, scopes }) => ({ method, scopes })),
+        [{ method: "bearer-access-token", scopes: ALL_AUTH_SCOPES }],
       );
+      assert.strictEqual(latest.scope, ALL_AUTH_SCOPES.join(" "));
     }).pipe(Effect.provide(layerDesktop)),
   );
 });

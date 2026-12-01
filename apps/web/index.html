@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#ffffff" />
     <!-- Applies the stored theme before the first paint, as syncTheme in src/theme.ts does after.
-         Keep it one attribute-less inline script: the server allows it by its hash. -->
+         It runs by its hash, which the server and the desktop app's scheme put in the page's
+         policy (packages/shared/src/webClientHeaders.ts); src/theme.test.ts runs it as written. -->
     <script>
       (() => {
         const themes = { light: ["light", "#ffffff"], dark: ["dark", "#0a0a0a"] };

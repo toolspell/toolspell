@@ -24,19 +24,20 @@ itself.
 
 Links from **Settings → Devices** grant read and operate. The desktop app and the link the server
 prints at startup grant all three. **Settings → Devices** appears only on devices with admin; every
-device can sign itself out.
+browser can sign itself out.
 
 ## Sign out or revoke a device
 
 - To sign out the browser you are using, open **Settings → This browser** and choose **Sign out**.
-  The desktop app has no sign-out: it signs itself in each time it starts.
+  The desktop app has no sign-out: it signs itself in to its own server.
 - To revoke another device, open **Settings → Devices** on a device with admin, choose
   **Revoke** next to it, and confirm.
 - From the server's machine: `toolspell auth session list` shows every signed-in device with its
   id, and `toolspell auth session revoke <id>` revokes one. Pass the server's `--home-dir` if it
   uses one.
 
-Either way, the device is disconnected right away and shows the pairing screen.
+Either way, the device is disconnected right away and shows the pairing screen. The desktop app
+signs itself in again at once, as a new session.
 
 An unused pairing link can be revoked too: `toolspell auth pairing list` shows them, and
 `toolspell auth pairing revoke <id>` makes one stop working.

@@ -7,10 +7,14 @@ import {
   WS_PATH,
 } from "@toolspell/contracts";
 import { OtlpTraceData } from "@toolspell/shared/observability";
+import {
+  cacheControl,
+  contentSecurityPolicy,
+  inlineScriptSources,
+} from "@toolspell/shared/webClientHeaders";
 import * as ByteSize from "effect/ByteSize";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
-import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -155,41 +159,9 @@ const apiRoutes = HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
   Layer.provide(Layer.mergeAll(AuthHttp.layerSameOrigin, AuthHttp.layerAuthenticated)),
 );
 
-const INLINE_SCRIPT = /<script>([\s\S]*?)<\/script>/g;
-
-/** Hash sources for index.html's attribute-less inline scripts, such as the theme boot script. */
-const inlineScriptSources = Effect.fn("http.inlineScriptSources")(function* (html: string) {
-  const digest = yield* Digest.Digest;
-  return yield* Effect.forEach(html.matchAll(INLINE_SCRIPT), ([, script = ""]) =>
-    // Browsers hash the text after the HTML parser turned CRLF into LF.
-    digest
-      .digest(Digest.sha256, new TextEncoder().encode(script.replace(/\r\n?/g, "\n")))
-      .pipe(Effect.map((hash) => `'sha256-${Base64.encode(hash)}'`)),
-  );
-});
-
-// Inline style attributes come from React and Base UI, so styles allow them. An inline script
-// runs only when index.html shipped it, by hash.
 // 'self' covers same-origin WebSockets in current browsers; the explicit sources cover older ones.
-const contentSecurityPolicy = (host: string | undefined, scripts: ReadonlyArray<string>) =>
-  [
-    "default-src 'self'",
-    ["script-src 'self'", ...scripts].join(" "),
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
-    "font-src 'self' data:",
-    host !== undefined && /^[\w.:[\]-]+$/.test(host)
-      ? `connect-src 'self' ws://${host} wss://${host}`
-      : "connect-src 'self'",
-    "frame-ancestors 'none'",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-  ].join("; ");
-
-// Vite names each file it emits under assets/ by its content, so a new build means new URLs.
-// A file copied from the web app's public/ keeps its name; never put one in public/assets/.
-const HASHED_ASSET_PATH = /^\/assets\/.+-[\w-]{8}\.[^/]+$/;
+const sameHostSocketSources = (host: string | undefined) =>
+  host !== undefined && /^[\w.:[\]-]+$/.test(host) ? [`ws://${host}`, `wss://${host}`] : [];
 
 const withClientHeaders = (
   request: HttpServerRequest.HttpServerRequest,
@@ -204,15 +176,17 @@ const withClientHeaders = (
       HttpServerResponse.removeHeader("last-modified"),
       HttpServerResponse.setHeaders({
         "Cache-Control": "no-cache",
-        "Content-Security-Policy": contentSecurityPolicy(request.headers.host, scripts),
+        "Content-Security-Policy": contentSecurityPolicy({
+          scriptSources: scripts,
+          connectSources: sameHostSocketSources(request.headers.host),
+        }),
       }),
     );
   }
-  const hashed = HASHED_ASSET_PATH.test(new URL(request.url, "http://localhost").pathname);
   return HttpServerResponse.setHeader(
     response,
     "Cache-Control",
-    hashed ? "public, max-age=31536000, immutable" : "no-cache",
+    cacheControl(new URL(request.url, "http://localhost").pathname),
   );
 };
 

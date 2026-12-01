@@ -1,20 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import type { DesktopThemeSource } from "@toolspell/contracts/desktop";
-import * as Mac from "effect/crypto/Mac";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
@@ -34,7 +27,8 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 
-const WEB = "http://127.0.0.1:4000";
+const APP = "toolspell-dev://app";
+const LOAD_FAILED = /^toolspell(?:-dev)?:\/\/app\/__toolspell\/load-failed\?/;
 
 const unused = <S>(_tag: { readonly Service: S }) => ({}) as S;
 
@@ -45,7 +39,6 @@ const makeFakeWindow = (events: Queue.Queue<string>, url: () => string) => {
   const windowListeners = new Map<string, Listener>();
   const contentsListeners = new Map<string, Listener>();
   let openHandler: Listener = () => undefined;
-  let localPage = "";
   const record = (event: string) => {
     Queue.offerUnsafe(events, event);
   };
@@ -79,8 +72,11 @@ const makeFakeWindow = (events: Queue.Queue<string>, url: () => string) => {
     show: () => record("show"),
     focus: () => record("focus"),
     loadURL: (target: string) => {
-      if (target.startsWith("data:")) localPage = decodeURIComponent(target);
-      record(target.startsWith("data:") ? "load local page" : `load ${target}`);
+      record(
+        LOAD_FAILED.test(target)
+          ? `show error: ${new URLSearchParams(target.replace(LOAD_FAILED, "")).get("reason")}`
+          : `load ${target}`,
+      );
       return Promise.resolve();
     },
     on: (name: string, listener: Listener) => windowListeners.set(name, listener),
@@ -93,8 +89,6 @@ const makeFakeWindow = (events: Queue.Queue<string>, url: () => string) => {
     emit: (name: string, ...args: Array<unknown>) => contentsListeners.get(name)?.(...args),
     emitWindow: (name: string) => windowListeners.get(name)?.(),
     open: (target: string) => openHandler({ url: target }),
-    /** The text of the local page it loaded last. */
-    localPage: () => localPage,
   };
 };
 
@@ -102,6 +96,7 @@ const display = { x: 0, y: 0, width: 1920, height: 1080 };
 
 interface WindowSetup {
   readonly background: boolean;
+  readonly isDevelopment?: boolean;
   readonly settings?: DesktopAppSettings.DesktopSettings;
   readonly displays?: ReadonlyArray<Electron.Rectangle>;
 }
@@ -159,7 +154,10 @@ const layerDesktopWindow = (
   return DesktopWindow.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        DesktopEnvironment.layerTest({ background: input.background }),
+        DesktopEnvironment.layerTest({
+          background: input.background,
+          isDevelopment: input.isDevelopment ?? true,
+        }),
         DesktopState.layer,
         electronWindow,
         Layer.succeed(ElectronApp.ElectronApp, {
@@ -174,10 +172,9 @@ const layerDesktopWindow = (
             ),
         }),
         Layer.succeed(ElectronMenu.ElectronMenu, unused(ElectronMenu.ElectronMenu)),
-        // The session check finds no session, so loading the app pairs.
         Layer.succeed(ElectronSession.ElectronSession, {
           ...unused(ElectronSession.ElectronSession),
-          fetch: () => Effect.succeed(Response.json({ authenticated: false, scopes: [] })),
+          rewriteRequestHeaders: () => Effect.void,
         }),
         Layer.succeed(ElectronShell.ElectronShell, {
           ...unused(ElectronShell.ElectronShell),
@@ -197,9 +194,6 @@ const layerDesktopWindow = (
           }),
         ),
         settings,
-        Layer.succeed(HttpClient.HttpClient, unused(HttpClient.HttpClient)),
-        Layer.succeed(Mac.Mac, unused(Mac.Mac)),
-        Layer.succeed(SecureRandom.SecureRandom, unused(SecureRandom.SecureRandom)),
         Logger.layer([capturedLogs], { mergeWithExisting: false }),
       ),
     ),
@@ -207,29 +201,43 @@ const layerDesktopWindow = (
   );
 };
 
-/** A main window showing `url`, opened through the service with the app's origins known. */
+/** A main window showing `url`, opened through the service. */
 const openMain = (input: WindowSetup & { readonly url?: string }) =>
   Effect.gen(function* () {
     const events = yield* Queue.unbounded<string>();
-    const fake = makeFakeWindow(events, () => input.url ?? `${WEB}/`);
+    const fake = makeFakeWindow(events, () => input.url ?? `${APP}/`);
     const created: Array<Electron.BrowserWindowConstructorOptions> = [];
     const layer = layerDesktopWindow({ ...input, events, windows: [fake.window], created });
     const context = yield* Layer.build(layer);
-    const state = Context.get(context, DesktopState.DesktopState);
-    yield* Ref.set(state.origins, Option.some({ server: WEB, web: WEB }));
     const desktopWindow = Context.get(context, DesktopWindow.DesktopWindow);
     const settings = Context.get(context, DesktopAppSettings.DesktopAppSettings);
     // Its callbacks run with the context that opened it, as the program does with its logger.
     yield* Effect.provide(desktopWindow.ensureMain, context);
-    yield* Queue.take(events); // the startup page
-    return { ...fake, events, desktopWindow, settings, created, state };
+    const appUrl = `${input.isDevelopment === false ? "toolspell" : "toolspell-dev"}://app/`;
+    // It loads the app's own origin at once, whether or not the server is ready.
+    let first = yield* Queue.take(events);
+    if (first.startsWith("log ")) first = yield* Queue.take(events);
+    assert.strictEqual(first, `load ${appUrl}`);
+    return { ...fake, events, desktopWindow, settings, created, appUrl };
   });
 
 const drain = (events: Queue.Queue<string>) => Queue.clear(events);
 
 describe("DesktopWindow", () => {
   it.effect.each([
-    { name: "stays on its own origin", url: `${WEB}/jobs`, prevented: false, opened: [] },
+    { name: "stays on its own origin", url: `${APP}/jobs`, prevented: false, opened: [] },
+    {
+      name: "opens the server's origin in the browser",
+      url: "http://127.0.0.1:4000/",
+      prevented: true,
+      opened: ["open http://127.0.0.1:4000/"],
+    },
+    {
+      name: "never loads another build's scheme",
+      url: "toolspell://app/",
+      prevented: true,
+      opened: [],
+    },
     {
       name: "opens other http(s) origins in the browser",
       url: "https://example.com/docs",
@@ -249,55 +257,8 @@ describe("DesktopWindow", () => {
     ),
   );
 
-  it.effect("a link on the startup or retry page loads the app again", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const main = yield* openMain({ background: false, url: "data:text/html,retry" });
-        let prevented = false;
-        main.emit("will-navigate", { preventDefault: () => (prevented = true) }, `${WEB}/`);
-        assert.isTrue(prevented);
-        // Without a ready server, loading the app shows the startup page.
-        assert.strictEqual(yield* Queue.take(main.events), "load local page");
-      }),
-    ),
-  );
-
-  it.effect("the startup page shows the server's database upgrade step by step", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const main = yield* openMain({ background: false, url: "data:text/html,starting" });
-        yield* SubscriptionRef.set(main.state.databaseMigrationProgress, { current: 2, total: 7 });
-        assert.strictEqual(yield* Queue.take(main.events), "load local page");
-        assert.include(main.localPage(), "Upgrading the database (2 of 7)");
-        yield* SubscriptionRef.set(main.state.databaseMigrationProgress, null);
-        assert.strictEqual(yield* Queue.take(main.events), "load local page");
-        assert.include(main.localPage(), "Starting Toolspell");
-      }),
-    ),
-  );
-
-  it.effect("pairs with the desktop token of the time it pairs, not of the run's start", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const main = yield* openMain({ background: false, url: "data:text/html,startup" });
-        const bootstrapToken = Clock.currentTimeMillis.pipe(
-          Effect.map((now) => Redacted.make(`token-at-${now}`)),
-        );
-        yield* main.desktopWindow.handleBackendReady(bootstrapToken);
-        assert.strictEqual(yield* Queue.take(main.events), `load ${WEB}/pair#token=token-at-0`);
-        // Hours later, such as after its session expired, it pairs with a fresh token.
-        yield* TestClock.adjust(Duration.hours(13));
-        main.emit("will-navigate", { preventDefault: () => undefined }, `${WEB}/`);
-        assert.strictEqual(
-          yield* Queue.take(main.events),
-          `load ${WEB}/pair#token=token-at-${Duration.toMillis(Duration.hours(13))}`,
-        );
-      }),
-    ),
-  );
-
   it.effect.each([
-    { name: "in the main frame shows the retry page", isMainFrame: true },
+    { name: "in the main frame shows the error page", isMainFrame: true },
     { name: "in a subframe only stops it", isMainFrame: false },
   ])("a redirect to another origin $name", ({ isMainFrame }) =>
     Effect.scoped(
@@ -310,15 +271,67 @@ describe("DesktopWindow", () => {
           preventDefault: () => (prevented = true),
         });
         main.emit("will-redirect", {
-          url: `${WEB}/pair`,
+          url: `${APP}/settings`,
           isMainFrame,
           preventDefault: () => assert.fail("a redirect within the app was blocked"),
         });
         assert.isTrue(prevented);
         assert.deepStrictEqual(yield* drain(main.events), [
           "log Blocked a redirect.",
-          ...(isMainFrame ? ["load local page"] : []),
+          ...(isMainFrame ? ["show error: It redirected to another origin."] : []),
         ]);
+      }),
+    ),
+  );
+
+  it.effect("in development, retries a load while Vite is not up, sooner first", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({ background: false });
+        // A reload keeps its route; the scheme fails a load as ERR_FAILED while Vite is gone.
+        const route = `${APP}/workspaces/abc?tab=jobs`;
+        const failed = (code: number) =>
+          main.emit("did-fail-load", {}, code, "ERR_FAILED", route, true);
+        failed(-102);
+        assert.deepStrictEqual(yield* drain(main.events), ["log The window failed to load."]);
+        yield* TestClock.adjust("100 millis");
+        assert.strictEqual(yield* Queue.take(main.events), `load ${route}`);
+        failed(-2);
+        yield* TestClock.adjust("249 millis");
+        assert.deepStrictEqual(yield* drain(main.events), ["log The window failed to load."]);
+        yield* TestClock.adjust("1 millis");
+        assert.strictEqual(yield* Queue.take(main.events), `load ${route}`);
+        // A load that succeeds starts the next streak at the shortest delay again.
+        main.emit("did-finish-load");
+        failed(-101);
+        yield* TestClock.adjust("100 millis");
+        assert.deepStrictEqual(yield* drain(main.events), [
+          "log The window failed to load.",
+          `load ${route}`,
+        ]);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "a packaged window's failed load", isDevelopment: false, code: -102 },
+    { name: "a failure no retry fixes in development", isDevelopment: true, code: -300 },
+    // The scheme's handler threw: a bug, which loading again repeats.
+    { name: "an unexpected failure in development", isDevelopment: true, code: -9 },
+  ])("$name shows the error page, once", ({ isDevelopment, code }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({ background: false, isDevelopment });
+        main.emit("did-fail-load", {}, code, "ERR_FAILED", main.appUrl, true);
+        assert.deepStrictEqual(yield* drain(main.events), [
+          "log The window failed to load.",
+          `show error: ERR_FAILED (${code})`,
+        ]);
+        // The error page failing as well does not load it again.
+        const errorPage = `${main.appUrl}__toolspell/load-failed?reason=x`;
+        main.emit("did-fail-load", {}, code, "ERR_FAILED", errorPage, true);
+        yield* TestClock.adjust("2 seconds");
+        assert.deepStrictEqual(yield* drain(main.events), ["log The window failed to load."]);
       }),
     ),
   );
@@ -372,19 +385,15 @@ describe("DesktopWindow", () => {
           crash();
           assert.strictEqual(yield* Queue.take(main.events), outOfBudget);
           // The dialog's Reload loads at once; the budgeted reloads wait for the delay.
-          if (!background) assert.strictEqual(yield* Queue.take(main.events), "load local page");
+          if (!background) assert.strictEqual(yield* Queue.take(main.events), `load ${APP}/`);
           assert.deepStrictEqual(yield* drain(main.events), []);
           yield* TestClock.adjust("500 millis");
           const reloads = yield* Effect.forEach([1, 2, 3], () => Queue.take(main.events));
-          assert.deepStrictEqual(reloads, [
-            "load local page",
-            "load local page",
-            "load local page",
-          ]);
+          assert.deepStrictEqual(reloads, [`load ${APP}/`, `load ${APP}/`, `load ${APP}/`]);
           yield* TestClock.adjust("1 minute");
           crash();
           yield* TestClock.adjust("500 millis");
-          assert.strictEqual(yield* Queue.take(main.events), "load local page");
+          assert.strictEqual(yield* Queue.take(main.events), `load ${APP}/`);
         }),
       ),
   );

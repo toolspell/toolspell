@@ -71,6 +71,8 @@ interface SpawnerOptions {
   readonly unkillable?: boolean;
   /** The spawner itself has a bug. */
   readonly dies?: boolean;
+  /** dev:desktop's Vite, which the app names to its server. */
+  readonly devWebOrigin?: string;
 }
 
 /** A spawner whose processes exit when stdin closes, unless the options say otherwise. */
@@ -185,7 +187,10 @@ const withManager = <A, E>(
     const layer = DesktopBackendManager.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
-          DesktopEnvironment.layerTest({ serverHome: "/data/toolspell" }),
+          DesktopEnvironment.layerTest({
+            serverHome: "/data/toolspell",
+            devWebOrigin: Option.fromUndefinedOr(options.devWebOrigin),
+          }),
           Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
             makeSpawner(recorded.spawned, options),
@@ -266,6 +271,7 @@ describe("DesktopBackendManager", () => {
           TOOLSPELL_HOME: undefined,
           TOOLSPELL_HOST: undefined,
           TOOLSPELL_PORT: undefined,
+          TOOLSPELL_WEB_URL: undefined,
         });
         assert.isTrue(server.command.options.detached);
         assert.isTrue(server.command.options.windowsHide);
@@ -281,6 +287,18 @@ describe("DesktopBackendManager", () => {
         assert.strictEqual(yield* Queue.size(recorded.exits), 1);
         assert.strictEqual(yield* Queue.size(recorded.spawned), 0);
       }),
+    ),
+  );
+
+  it.effect("names dev Vite to its server as the origin a browser opens", () =>
+    withManager(
+      (recorded) =>
+        Effect.gen(function* () {
+          const server = yield* Queue.take(recorded.spawned);
+          const bootstrap = yield* decodeBootstrap(server.bootstrap.trim());
+          assert.strictEqual(bootstrap.webOrigin, "http://127.0.0.1:5733");
+        }),
+      { devWebOrigin: "http://127.0.0.1:5733" },
     ),
   );
 

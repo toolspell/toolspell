@@ -8,7 +8,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { announceReady, readDesktopBootstrap } from "./bootstrap.ts";
+import { announceReady, launchSettings, readDesktopBootstrap } from "./bootstrap.ts";
 
 const decodeReady = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerReady));
 
@@ -35,6 +35,35 @@ const validLineOfLength = (length: number) => {
   const padding = length - JSON.stringify({ ...bootstrap, home: "" }).length;
   return JSON.stringify({ ...bootstrap, home: "x".repeat(padding) });
 };
+
+describe("launchSettings", () => {
+  // As a checkout's `.env` or an inherited env would set them.
+  const flags = {
+    homeDir: Option.some("/elsewhere"),
+    host: "0.0.0.0",
+    port: 5000,
+    webOrigin: Option.some("http://localhost:5733"),
+  };
+
+  it("takes everything from the launcher's message, the web origin too", () => {
+    assert.deepStrictEqual(launchSettings(Option.some(bootstrap), flags), {
+      mode: "desktop",
+      homeDir: Option.some("/data/toolspell"),
+      host: "127.0.0.1",
+      port: 3884,
+      webOrigin: Option.none(),
+    });
+    const devDesktop = { ...bootstrap, webOrigin: "http://127.0.0.1:28100" };
+    assert.deepStrictEqual(
+      launchSettings(Option.some(devDesktop), flags).webOrigin,
+      Option.some("http://127.0.0.1:28100"),
+    );
+  });
+
+  it("takes the flags without a launcher", () => {
+    assert.deepStrictEqual(launchSettings(Option.none(), flags), { mode: "web", ...flags });
+  });
+});
 
 describe("readDesktopBootstrap", () => {
   it.effect("decodes the first line and ignores what follows it", () =>

@@ -4,13 +4,27 @@
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
-import type { DesktopThemeSource as DesktopThemeSourceType } from "./desktop.ts";
+import type {
+  DesktopLocalBackend as DesktopLocalBackendType,
+  DesktopThemeSource as DesktopThemeSourceType,
+} from "./desktop.ts";
 
 export const DesktopThemeSource = Schema.Literals([
   "system",
   "light",
   "dark",
 ]) satisfies Schema.Codec<DesktopThemeSourceType>;
+
+export const DesktopLocalBackend = Schema.Struct({
+  httpBaseUrl: Schema.String,
+  wsBaseUrl: Schema.String,
+  webBaseUrl: Schema.optionalKey(Schema.String),
+}) satisfies Schema.Codec<DesktopLocalBackendType>;
+
+/** The session token the renderer says its server refused; absent asks for the current one. */
+export const DesktopRefusedBearerToken = Schema.UndefinedOr(
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4_096)),
+);
 
 const EXTERNAL_PROTOCOLS = new Set(["http:", "https:"]);
 
