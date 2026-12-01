@@ -114,14 +114,16 @@ clients tell environments apart before they pair. The policy follows from the se
 the interface it binds
 ([`EnvironmentAuthPolicy.ts`](../../apps/server/src/auth/EnvironmentAuthPolicy.ts)):
 
-- `desktop-managed-local`: the desktop app's own server on loopback.
+- `desktop-managed-local`: the desktop app's own server on loopback. It takes only the desktop
+  credential, never a pairing link: browsers and other devices use a server started from a
+  terminal.
 - `loopback-browser`: a server only this machine reaches.
 - `remote-reachable`: any other bind address, a host name included, since it resolves through DNS.
 
 ## Who can grant what
 
 Whoever starts a server on a machine owns it: the server prints an admin pairing link at startup,
-and `toolspell pair` mints one from the same machine.
+and `toolspell pair` mints one from the same machine, unless the server takes no pairing links.
 
 A launcher such as the desktop app signs itself in instead. Its typed bootstrap message on an
 inherited pipe (fd 3), not an environment variable, which every child process would inherit and
@@ -147,10 +149,9 @@ app has run. A signed-out window would sign straight back in, so the web client 
 sign-out there, and a revoked desktop session is followed by one new one.
 
 A paired device creates further links from Settings. A device can grant at most the scopes it has;
-creating a link needs `admin`. A link names the origin that served the page; the desktop app's
-custom scheme opens in no browser, so its links name where browsers open its server: the server
-itself, or Vite in `dev:desktop`, which the bridge reports with the server's address. Listings show the startup link too, marked as such, so a leaked one
-can be revoked before it expires.
+creating a link needs `admin`, and the server must take pairing links, so the desktop app offers
+none. A link names the origin that served the page. Listings show the startup link too, marked as
+such, so a leaked one can be revoked before it expires.
 
 From the server's machine, `toolspell auth session list|revoke` and
 `toolspell auth pairing list|revoke` manage access without a client

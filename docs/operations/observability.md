@@ -100,43 +100,40 @@ warns and exports nothing. `TOOLSPELL_OTLP_EXPORT_INTERVAL_MS` (default 10000) s
 batch goes out. The trace file keeps every span either way. With a logs URL, log lines go to the
 collector as log records instead of span events.
 
+## Desktop app
+
+The desktop app writes its own log, `desktop.log`, its spans, `desktop.trace.ndjson` (same format,
+`type: "effect-span"`), and its server's console output, `server.log`, to one directory:
+`.toolspell/desktop/logs` in development, and the platform's log folder for an installed app
+([Troubleshooting](../user/troubleshooting.md#the-desktop-app-does-not-start) names it). Its server
+still writes its trace file to its home.
+
 ## Status, doctor, and trace summary
 
-Each takes `--home-dir` for a home other than the default.
+[Troubleshooting](../user/troubleshooting.md#check-a-server) covers `toolspell status` and
+`toolspell doctor`. Both, like `toolspell trace summary`, take `--home-dir` for a home other than
+the default. `status` reads only the server's runtime file, so it answers even while the database
+is busy.
 
-- `toolspell status` says whether a server runs on the home, with its version, PID, start time,
-  origins, and the trace file's path. `--json` prints the same for scripts. It reads only the
-  server's runtime file, so it never waits on a busy database.
-- `toolspell doctor` reports the server, the database's size and reclaimable space, whether a newer
-  version would migrate it, and side effects that failed every attempt. It offers to reclaim
-  database space: `--dry-run` only shows the repair, `--fix` applies the recommended one, and in a
-  terminal it asks. The repair rewrites the database and refuses while a server runs.
-- `toolspell trace summary` counts the spans in the trace file and its rotated files by name, with
-  rate, p50, p90, max, interruptions and failures. `--since 30m` limits it to recent spans and
-  `--limit` sets how many names it shows.
+`toolspell trace summary` counts the spans in the trace file and its rotated files by name, with
+rate, p50, p90, max, interruptions and failures. `--since 30m` limits it to recent spans and
+`--limit` sets how many names it shows.
 
 ## Failed side effects
 
-Side effects such as starting a job run after their command committed, and a failing one retries
-with a backoff. After 5 attempts it stops and waits, and a job it was starting fails with "The
-server could not start this job.". `toolspell outbox list` shows those with their last error, and
-`toolspell outbox retry <id>` gives one another 5 attempts. A retry of a job start whose job
-already failed is refused, since it would not run the job; start a new job instead. Retention
-removes such a row a week after it failed. With the
-server running, both go through it, so a retry runs at once; without one, they work on the home's
-storage, and the next start runs it. Pass the server's `--home-dir` if it uses another home.
+A side effect that fails 5 attempts stops and waits for an admin; a job it was starting fails with
+it ([Troubleshooting](../user/troubleshooting.md#jobs-that-could-not-start)).
+`toolspell outbox list` shows those rows with their last error, and `toolspell outbox retry <id>`
+gives one another 5 attempts. With the server running, both go through it, so a retry runs at
+once; without one, they work on the home's storage, and the next start runs it. A retry of the
+start of a job that already failed is refused, since it would not run the job; retention removes
+such a row a week after it failed.
 
 ## Damaged database
 
-A server whose database file is damaged, or is not a SQLite database, stops at startup with an
-error that names the file. Its home's state lives in `<home>/userdata/state.sqlite`, next to
-`state.sqlite-wal` and `state.sqlite-shm`. To recover:
-
-1. Stop the server, or quit the desktop app.
-2. Move all three files out of `userdata`, keeping them in case the data matters, or put back a
-   copy of all three taken while no server ran.
-3. Start again. Without a database, the server creates a new, empty one; paired devices pair
-   again, since sessions live in it.
+[Troubleshooting](../user/troubleshooting.md#a-damaged-database) has the recovery. A dev database
+that fails after a schema change is not damaged, only stale: see
+[State and ports](./development.md#state-and-ports).
 
 ## jq recipes
 

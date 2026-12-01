@@ -41,7 +41,8 @@ boundary.
    environment descriptor, the session check, and pairing (the pair and token routes).
 2. A session calls an RPC its scopes do not allow, ends another session without `admin`, or a
    device grants more than it holds.
-3. A pairing token works twice, after expiry, or is recoverable from stored data. A session token
+3. A pairing token works twice, after expiry, on a server whose auth policy takes no pairing links
+   (the desktop app's), or is recoverable from stored data. A session token
    or WebSocket ticket is forged, or signs in with a copy of the database but not the home's
    secrets directory. A desktop bootstrap token works outside its time windows, without the
    run's secret, or anywhere but the token route.

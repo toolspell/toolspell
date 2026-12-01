@@ -48,5 +48,6 @@ An unused pairing link can be revoked too: `toolspell auth pairing list` shows t
 
 ## If a link does not work
 
-If the pairing screen says the link did not work, it was already used or has expired. Create a new one as
-described above. Links contain a secret: share them only with the device you want to pair.
+If the pairing screen says the link did not work, it was already used or has expired. Create a new
+one as described above. Links contain a secret: share them only with the device you want to pair.
+Other messages are explained in [Troubleshooting](./troubleshooting.md).
