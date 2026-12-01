@@ -1,0 +1,407 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  CommandId,
+  JobId,
+  WorkspaceId,
+  WS_TICKET_QUERY_PARAM,
+  type EventSequence,
+} from "@toolspell/contracts";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as Connection from "../connection/layer.ts";
+import {
+  BILLING_WORKSPACE_ID,
+  DOCS_WORKSPACE_ID,
+  makeFakeEnvironment,
+  RUNNING_JOB_ID,
+  type FakeEnvironment,
+} from "../testing/fakeEnvironment.ts";
+import { makeToolspellAtoms, type ConnectionStatus } from "./atoms.ts";
+
+/**
+ * The client's atoms against a fake environment over its fake wire, on the test's clock. Each
+ * `until` waits for the atom's first value that matches, which marks the milestone.
+ */
+const connect = Effect.fn("test.connect")(function* (environment: FakeEnvironment) {
+  const clock = yield* Clock.Clock;
+  const runtime = Atom.runtime(
+    Connection.layer.pipe(
+      Layer.provideMerge(Layer.mergeAll(environment.layer, Layer.succeed(Clock.Clock, clock))),
+    ),
+  );
+  const atoms = makeToolspellAtoms(runtime);
+  const registry = AtomRegistry.make();
+  yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+  const until = <A>(atom: Atom.Atom<A>, matches: (value: A) => boolean) =>
+    AtomRegistry.toStream(registry, atom).pipe(
+      Stream.filter(matches),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+  const view = <A, E>(
+    atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+    matches: (value: A) => boolean,
+  ) =>
+    until(atom, (result) => AsyncResult.isSuccess(result) && matches(result.value)).pipe(
+      Effect.map((result) => (result as AsyncResult.Success<A, E>).value),
+    );
+  // Mounted for the whole test, so a view keeps its subscription and cursor between waits.
+  const mount = (atom: Atom.Atom<unknown>) => AtomRegistry.mount(registry, atom);
+  const connection = (status: ConnectionStatus) =>
+    until(atoms.connectionAtom, (current) => current === status);
+  /** Drops every socket and waits out the reconnect's backoff. */
+  const dropAndReconnect = Effect.gen(function* () {
+    environment.dropConnections();
+    yield* connection("reconnecting");
+    yield* TestClock.adjust("1 second");
+    yield* connection("connected");
+  });
+  return { atoms, registry, until, view, mount, connection, dropAndReconnect };
+});
+
+const FRESH_WORKSPACE_ID = WorkspaceId.make("workspace-fresh");
+
+const jobProgress =
+  (progress: number) =>
+  (view: { readonly jobs: ReadonlyArray<{ readonly id: string; readonly progress: number }> }) =>
+    view.jobs.find((job) => job.id === RUNNING_JOB_ID)?.progress === progress;
+
+describe("live views over the wire", () => {
+  it.effect("a view shows the snapshot, then live events", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.workspacesAtom);
+      const first = yield* client.view(
+        client.atoms.workspacesAtom,
+        (view) => view.workspaces.length > 0,
+      );
+      assert.deepStrictEqual(first.workspaces.map((workspace) => workspace.name).toSorted(), [
+        "Billing service",
+        "Docs site",
+      ]);
+
+      const renamed = environment.emit({
+        type: "workspace.renamed",
+        workspaceId: BILLING_WORKSPACE_ID,
+        name: "Billing and invoicing",
+      });
+      const next = yield* client.view(
+        client.atoms.workspacesAtom,
+        (view) => view.sequence === renamed.sequence,
+      );
+      assert.isTrue(
+        next.workspaces.some((workspace) => workspace.name === "Billing and invoicing"),
+      );
+      assert.deepStrictEqual(environment.record.subscriptions, [
+        { method: "workspaces.subscribe" },
+      ]);
+    }),
+  );
+
+  it.effect("a reconnect resumes from the cursor and applies what it missed once", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
+      yield* client.mount(jobs);
+      yield* client.mount(client.atoms.connectionAtom);
+      yield* client.view(jobs, jobProgress(40));
+      const seen = environment.emit({
+        type: "job.progressed",
+        jobId: RUNNING_JOB_ID,
+        workspaceId: DOCS_WORKSPACE_ID,
+        progress: 50,
+        message: "Tokenized 200 of 400 pages",
+      });
+      yield* client.view(jobs, jobProgress(50));
+
+      environment.dropConnections();
+      yield* client.connection("reconnecting");
+      // Committed while the client is away; only the resume can deliver it.
+      environment.emit({
+        type: "job.queued",
+        jobId: JobId.make("job-sitemap"),
+        workspaceId: DOCS_WORKSPACE_ID,
+        input: "Generate the sitemap",
+      });
+      yield* TestClock.adjust("1 second");
+      const resumed = yield* client.view(jobs, (view) =>
+        view.jobs.some((job) => job.id === "job-sitemap"),
+      );
+
+      assert.deepStrictEqual(environment.record.subscriptions, [
+        { method: "jobs.subscribe" },
+        { method: "jobs.subscribe", afterSequence: seen.sequence },
+      ]);
+      assert.strictEqual(resumed.jobs.filter((job) => job.id === "job-sitemap").length, 1);
+      assert.strictEqual(resumed.jobs.length, 4);
+    }),
+  );
+
+  it.effect("every dropped stream subscribes again on the one new socket", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
+      yield* client.mount(client.atoms.workspacesAtom);
+      yield* client.mount(jobs);
+      yield* client.mount(client.atoms.connectionAtom);
+      const workspaces = yield* client.view(
+        client.atoms.workspacesAtom,
+        (view) => view.workspaces.length > 0,
+      );
+      const docsJobs = yield* client.view(jobs, (view) => view.jobs.length > 0);
+
+      yield* client.dropAndReconnect;
+      const progressed = environment.emit({
+        type: "job.progressed",
+        jobId: RUNNING_JOB_ID,
+        workspaceId: DOCS_WORKSPACE_ID,
+        progress: 70,
+        message: null,
+      });
+      yield* client.view(jobs, (view) => view.sequence === progressed.sequence);
+
+      const resumes = environment.record.subscriptions.slice(2);
+      assert.deepStrictEqual(
+        resumes.toSorted((a, b) => a.method.localeCompare(b.method)),
+        [
+          { method: "jobs.subscribe", afterSequence: docsJobs.sequence as EventSequence },
+          { method: "workspaces.subscribe", afterSequence: workspaces.sequence as EventSequence },
+        ],
+      );
+      assert.strictEqual(environment.record.socketUrls.length, 2);
+    }),
+  );
+
+  it.effect("a command goes over the socket, and a retried one gets its first answer", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.connectionAtom);
+      yield* client.connection("connected");
+      const command = {
+        type: "workspace.rename",
+        commandId: CommandId.make("command-rename-docs"),
+        workspaceId: DOCS_WORKSPACE_ID,
+        name: "Documentation",
+      } as const;
+      const dispatch = () => {
+        client.registry.set(client.atoms.dispatchAtom, command);
+        return AtomRegistry.getResult(client.registry, client.atoms.dispatchAtom, {
+          suspendOnWaiting: true,
+        });
+      };
+      const first = yield* dispatch();
+      const retried = yield* dispatch();
+      assert.deepStrictEqual(retried, first);
+      assert.strictEqual(environment.record.commands.length, 1);
+    }),
+  );
+
+  it.effect("a pairing link grants only the scopes it was created with", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.connectionAtom);
+      yield* client.connection("connected");
+
+      client.registry.set(client.atoms.createPairingGrantAtom, ["read"]);
+      const grant = yield* AtomRegistry.getResult(
+        client.registry,
+        client.atoms.createPairingGrantAtom,
+        { suspendOnWaiting: true },
+      );
+      client.registry.set(client.atoms.pairAtom, grant.token);
+      const session = yield* AtomRegistry.getResult(client.registry, client.atoms.pairAtom, {
+        suspendOnWaiting: true,
+      });
+      assert.deepStrictEqual(session.scopes, ["read"]);
+    }),
+  );
+
+  it.effect("a command fails at once while the server has not answered who it is", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      environment.goOffline();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.accessAtom);
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === "unreachable");
+
+      client.registry.set(client.atoms.dispatchAtom, {
+        type: "workspace.rename",
+        commandId: CommandId.make("command-offline"),
+        workspaceId: DOCS_WORKSPACE_ID,
+        name: "Documentation",
+      });
+      const error = yield* AtomRegistry.getResult(client.registry, client.atoms.dispatchAtom, {
+        suspendOnWaiting: true,
+      }).pipe(Effect.flip);
+      assert.strictEqual(error._tag, "EnvironmentRpcUnavailableError");
+
+      // Reconnecting never replays it.
+      environment.comeBack();
+      yield* TestClock.adjust("5 seconds");
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === "paired");
+      assert.deepStrictEqual(environment.record.commands, []);
+    }),
+  );
+
+  // The fake closes the socket before the reply goes out, as a real server may when it revokes.
+  it.effect.each([
+    { server: "closes the socket before answering", offline: false, status: "unpaired" },
+    { server: "cannot be reached afterwards", offline: true, status: "unreachable" },
+  ] as const)("a sign-out leaves the app when the server $server", ({ offline, status }) =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.workspacesAtom);
+      yield* client.mount(client.atoms.accessAtom);
+      yield* client.view(client.atoms.workspacesAtom, (view) => view.workspaces.length > 0);
+
+      client.registry.set(client.atoms.signOutAtom, undefined);
+      yield* AtomRegistry.getResult(client.registry, client.atoms.signOutAtom, {
+        suspendOnWaiting: true,
+      });
+      if (offline) environment.goOffline();
+      yield* TestClock.adjust("1 second");
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === status);
+    }),
+  );
+});
+
+describe("bearer credentials over the wire", () => {
+  it.effect("each socket opens with a fresh ticket the server has not seen", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment({ credential: "bearer" });
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.workspacesAtom);
+      yield* client.mount(client.atoms.connectionAtom);
+      yield* client.connection("connected");
+      yield* client.dropAndReconnect;
+
+      const used = environment.record.socketUrls.map(
+        (url) => new URL(url).searchParams.get(WS_TICKET_QUERY_PARAM) ?? "",
+      );
+      assert.strictEqual(used.length, 2);
+      assert.notStrictEqual(used[0], used[1]);
+      assert.deepStrictEqual(
+        environment.tickets(),
+        used.map((ticket) => ({ ticket, spent: true })),
+      );
+      assert.deepStrictEqual(environment.record.reusedTickets, []);
+      assert.strictEqual(environment.record.tokenRenewals, 1);
+    }),
+  );
+
+  it.effect("a refused token is replaced through the provider, never by pairing", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment({ credential: "bearer" });
+      const client = yield* connect(environment);
+      const accessStatuses: Array<string> = [];
+      const cancel = client.registry.subscribe(
+        client.atoms.accessAtom,
+        (access) => accessStatuses.push(access.status),
+        { immediate: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(cancel));
+      yield* client.mount(client.atoms.workspacesAtom);
+      yield* client.view(client.atoms.workspacesAtom, (view) => view.workspaces.length > 0);
+
+      environment.revokeClientSession();
+      yield* client.connection("reconnecting");
+      yield* TestClock.adjust("1 second");
+      yield* client.connection("connected");
+
+      assert.strictEqual(environment.record.tokenRenewals, 2);
+      assert.notInclude(accessStatuses, "unpaired");
+      assert.strictEqual(environment.record.socketUrls.length, 2);
+    }),
+  );
+});
+
+describe("finding the environment over the wire", () => {
+  const paired = (access: { readonly status: string }) => access.status === "paired";
+  const unreachable = (access: { readonly status: string }) => access.status === "unreachable";
+
+  it.effect("finds a server that was down at page load without a click", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      environment.goOffline();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.accessAtom);
+      yield* client.until(client.atoms.accessAtom, unreachable);
+
+      environment.comeBack();
+      yield* TestClock.adjust("5 seconds");
+      yield* client.until(client.atoms.accessAtom, paired);
+    }),
+  );
+
+  it.effect("gives up on a descriptor request that hangs, and asks again", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const stalled = environment.stallRequests();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.accessAtom);
+      yield* Effect.promise(() => stalled);
+      yield* TestClock.adjust("15 seconds");
+      yield* client.until(client.atoms.accessAtom, unreachable);
+
+      environment.answerRequests();
+      yield* TestClock.adjust("5 seconds");
+      yield* client.until(client.atoms.accessAtom, paired);
+    }),
+  );
+
+  it.effect.each(["value", "frame"] as const)(
+    "asks for an update instead of retrying when the server's %s cannot be decoded",
+    (unreadableReplies) =>
+      Effect.gen(function* () {
+        const environment = makeFakeEnvironment({ unreadableReplies });
+        const client = yield* connect(environment);
+        yield* client.mount(client.atoms.accessAtom);
+        yield* client.until(client.atoms.accessAtom, (access) => access.status === "incompatible");
+
+        yield* TestClock.adjust("5 minutes");
+        assert.strictEqual(environment.record.socketUrls.length, 1);
+      }),
+  );
+
+  it.effect("starts views over from a snapshot when another environment answers", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.workspacesAtom);
+      yield* client.mount(client.atoms.connectionAtom);
+      yield* client.view(client.atoms.workspacesAtom, (view) => view.workspaces.length === 2);
+
+      environment.restartAs("environment-reinstalled", [
+        { type: "workspace.created", workspaceId: FRESH_WORKSPACE_ID, name: "Fresh start" },
+      ]);
+      yield* client.connection("reconnecting");
+      yield* TestClock.adjust("1 second");
+      const fresh = yield* client.view(client.atoms.workspacesAtom, (view) =>
+        view.workspaces.some((workspace) => workspace.id === FRESH_WORKSPACE_ID),
+      );
+
+      assert.deepStrictEqual(
+        fresh.workspaces.map((workspace) => workspace.name),
+        ["Fresh start"],
+      );
+      // A cursor from the old environment would mean nothing to the new one.
+      assert.deepStrictEqual(environment.record.subscriptions.at(-1), {
+        method: "workspaces.subscribe",
+      });
+    }),
+  );
+});

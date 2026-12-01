@@ -3,7 +3,7 @@ import {
   idleStatus,
   statusDeadline,
   stepDelayedStatus,
-} from "@toolspell/client-runtime/delayed-status";
+} from "@toolspell/client-runtime/delayedStatus";
 import { useState, useSyncExternalStore } from "react";
 
 /** Whether to show an indicator for `active` work: only after a short delay, then for a minimum time. */

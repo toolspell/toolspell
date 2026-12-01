@@ -48,13 +48,13 @@ ships, and it hashes only `<script>` tags without attributes, so an inline scrip
 none.
 
 The theme preference is a device preference: per browser, not per server. Device preferences are
-entries in [`preferences.ts`](../../packages/client-runtime/src/preferences.ts), each its own
+entries in [`preferences.ts`](../../packages/client-runtime/src/state/preferences.ts), each its own
 storage key with a schema and a default, so a value that no longer decodes resets only itself.
 Read them through their atoms, never from `localStorage` directly.
 
 ## State
 
-Views read atoms from [`client-runtime`](../../packages/client-runtime/src/atoms.ts) with
+Views read atoms from [`client-runtime`](../../packages/client-runtime/src/state/atoms.ts) with
 `useAtomValue` and call mutations with `useAtomSet(atom, { mode: "promise" })`. A refreshing atom
 keeps its last value, so a reconnect does not flash a loading state. Local, ephemeral UI state
 stays in `useState`.

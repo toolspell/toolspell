@@ -1,5 +1,5 @@
 import { secondTick } from "@toolspell/client-runtime/clock";
-import { formatRelativeTime } from "@toolspell/client-runtime/relative-time";
+import { formatRelativeTime } from "@toolspell/client-runtime/relativeTime";
 import { useSyncExternalStore } from "react";
 
 /** "5 minutes ago", kept current by the shared clock. Re-renders only when the label changes. */

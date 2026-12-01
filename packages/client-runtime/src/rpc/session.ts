@@ -1,0 +1,119 @@
+// Adapted from T3 Code (MIT): packages/client-runtime/src/rpc/session.ts.
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as Socket from "effect/socket/Socket";
+
+import {
+  ConnectionIncompatibleError,
+  ConnectionTransientError,
+  type PreparedConnection,
+} from "../connection/model.ts";
+import { isProtocolDefect } from "../errors/transport.ts";
+import { makeRpcProtocolClient, PING_TIMEOUT, type RpcProtocolClient } from "./protocol.ts";
+
+const SOCKET_OPEN_TIMEOUT = "15 seconds";
+
+/** An answer this client cannot decode is incompatible: every reconnect would get the same. */
+type SessionProbeError = ConnectionTransientError | ConnectionIncompatibleError;
+
+/** One socket. It never reopens: the supervisor replaces the whole session instead. */
+export interface RpcSession {
+  readonly client: RpcProtocolClient;
+  /** Succeeds once the server answered a request on this socket. */
+  readonly ready: Effect.Effect<void, SessionProbeError>;
+  /** Asks the server for a fresh answer, to tell a live socket from one that died unseen. */
+  readonly probe: Effect.Effect<void, SessionProbeError>;
+  /** Fails when the socket closes. */
+  readonly closed: Effect.Effect<never, ConnectionTransientError>;
+}
+
+export class RpcSessionFactory extends Context.Service<
+  RpcSessionFactory,
+  {
+    readonly connect: (
+      connection: PreparedConnection,
+    ) => Effect.Effect<RpcSession, ConnectionTransientError, Scope.Scope>;
+  }
+>()("@toolspell/client-runtime/rpc/session/RpcSessionFactory") {}
+
+const make = Effect.gen(function* () {
+  const webSocketConstructor = yield* Socket.WebSocketConstructor;
+
+  const connect = Effect.fn("RpcSessionFactory.connect")(function* (
+    connection: PreparedConnection,
+  ) {
+    const { environmentId } = connection;
+    const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
+    const hooks = RpcClient.ConnectionHooks.of({
+      onConnect: Effect.void,
+      onDisconnect: Deferred.fail(
+        disconnected,
+        new ConnectionTransientError({ environmentId, reason: "transport" }),
+      ).pipe(Effect.asVoid),
+    });
+    const layerProtocol = Layer.effect(
+      RpcClient.Protocol,
+      RpcClient.makeProtocolSocket({
+        pingTimeout: PING_TIMEOUT,
+        retryTransientErrors: false,
+        retryPolicy: Schedule.recurs(0),
+      }).pipe(
+        // Teardown sends an interrupt per open stream; one written to a closed socket would wait
+        // out the client's interrupt timeout first.
+        Effect.map((protocol) =>
+          RpcClient.Protocol.of({
+            ...protocol,
+            // Untraced: it runs for every message.
+            send: Effect.fnUntraced(function* (clientId, request, transferables) {
+              if (request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)) return;
+              return yield* protocol.send(clientId, request, transferables);
+            }),
+          }),
+        ),
+      ),
+    ).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Socket.layerWebSocket(connection.socketUrl, { openTimeout: SOCKET_OPEN_TIMEOUT }).pipe(
+            Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
+          ),
+          RpcSerialization.layerJson,
+          Layer.succeed(RpcClient.ConnectionHooks, hooks),
+        ),
+      ),
+    );
+    const protocol = yield* Layer.build(layerProtocol);
+    const client = yield* makeRpcProtocolClient.pipe(Effect.provide(protocol));
+    const unreadable = () => new ConnectionIncompatibleError({ environmentId });
+    // A frame that does not parse fails the call; a reply whose value does not match its schema
+    // dies with the decode error.
+    const probe = client("server.getInfo", undefined).pipe(
+      Effect.asVoid,
+      Effect.mapError((cause) =>
+        isProtocolDefect(cause)
+          ? unreadable()
+          : new ConnectionTransientError({ environmentId, reason: "transport", cause }),
+      ),
+      Effect.catchDefect((defect) =>
+        Schema.isSchemaError(defect) ? Effect.fail(unreadable()) : Effect.die(defect),
+      ),
+    );
+    return {
+      client,
+      ready: probe,
+      probe,
+      closed: Deferred.await(disconnected),
+    } satisfies RpcSession;
+  });
+
+  return RpcSessionFactory.of({ connect });
+});
+
+export const layer = Layer.effect(RpcSessionFactory, make);

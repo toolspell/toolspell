@@ -1,6 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
 import { RouterProvider } from "@tanstack/react-router";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -21,11 +23,12 @@ const consumePairingToken = async () => {
   const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
   if (token === null) return;
   window.history.replaceState(null, "", "/");
-  try {
-    await Effect.runPromise(atoms.pair(token));
-  } catch (error) {
-    registry.set(pairingErrorAtom, errorMessage(error));
-  }
+  registry.set(atoms.pairAtom, token);
+  const paired = await Effect.runPromiseExit(
+    AtomRegistry.getResult(registry, atoms.pairAtom, { suspendOnWaiting: true }),
+  );
+  if (Exit.isFailure(paired))
+    registry.set(pairingErrorAtom, errorMessage(Cause.squash(paired.cause)));
 };
 
 syncTheme(registry, preferences.themeAtom);

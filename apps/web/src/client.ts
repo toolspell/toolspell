@@ -1,29 +1,34 @@
-import { makeToolspellAtoms } from "@toolspell/client-runtime/atoms";
-import { makeDevicePreferences } from "@toolspell/client-runtime/preferences";
-import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import { isProtocolDefect, isTransportError } from "@toolspell/client-runtime/errors/transport";
+import { makeToolspellAtoms } from "@toolspell/client-runtime/state/atoms";
+import { makeDevicePreferences } from "@toolspell/client-runtime/state/preferences";
 import * as Atom from "effect/reactivity/Atom";
 
+import { atomRuntime } from "./lib/runtime.ts";
 import { randomUUID } from "./lib/randomUUID.ts";
 import { THEME_IDS } from "./theme.ts";
 
-/** The web client always talks to the origin that served it (Vite proxies in dev). */
-export const atoms = makeToolspellAtoms({ origin: window.location.origin });
+export const atoms = makeToolspellAtoms(atomRuntime);
 
-export const preferences = makeDevicePreferences({
-  store: KeyValueStore.layerStorage(() => window.localStorage),
-  themeIds: THEME_IDS,
-});
+export const preferences = makeDevicePreferences({ runtime: atomRuntime, themeIds: THEME_IDS });
 
 /** Set when a pairing link failed, so the pairing screen can say why. */
 export const pairingErrorAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive);
 
 export const newId = (): string => randomUUID();
 
-/** Turns a rejected call into text for the user. Tagged server errors carry a message. */
-export const errorMessage = (error: unknown): string =>
-  typeof error === "object" &&
-  error !== null &&
-  "message" in error &&
-  typeof error.message === "string"
+/**
+ * Turns a rejected call into text for the user. Tagged server errors carry a message; a
+ * transport error's text names sockets and URLs, so it reads as a lost connection instead.
+ */
+export const errorMessage = (error: unknown): string => {
+  if (isProtocolDefect(error)) {
+    return "The server sent data this app does not understand. Reload the page to update it.";
+  }
+  if (isTransportError(error)) return "Lost the connection to the Toolspell server.";
+  return typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
     ? error.message
     : "Something went wrong.";
+};

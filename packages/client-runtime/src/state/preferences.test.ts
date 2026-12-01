@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { makeDevicePreferences, THEME_PREFERENCE_KEY } from "./preferences.ts";
@@ -21,7 +22,7 @@ const memoryStorage = (entries: Record<string, string>): Storage => {
 const setup = (entries: Record<string, string>) => {
   const storage = memoryStorage(entries);
   const preferences = makeDevicePreferences({
-    store: KeyValueStore.layerStorage(() => storage),
+    runtime: Atom.runtime(KeyValueStore.layerStorage(() => storage)),
     themeIds: ["light", "dark"],
   });
   return { storage, registry: AtomRegistry.make(), preferences };

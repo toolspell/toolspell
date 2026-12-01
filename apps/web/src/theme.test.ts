@@ -1,5 +1,9 @@
-import { makeDevicePreferences, THEME_PREFERENCE_KEY } from "@toolspell/client-runtime/preferences";
+import {
+  makeDevicePreferences,
+  THEME_PREFERENCE_KEY,
+} from "@toolspell/client-runtime/state/preferences";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -74,7 +78,7 @@ const runBootScript = (stored: string | undefined, systemDark: boolean) => {
 
 const runRuntime = (stored: string | undefined, systemDark: boolean) => {
   const preferences = makeDevicePreferences({
-    store: KeyValueStore.layerStorage(() => storageWith(stored)),
+    runtime: Atom.runtime(KeyValueStore.layerStorage(() => storageWith(stored))),
     themeIds: THEME_IDS,
   });
   const document = fakeDocument();

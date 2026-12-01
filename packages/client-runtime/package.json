@@ -5,29 +5,53 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    "./atoms": {
-      "types": "./src/atoms.ts",
-      "import": "./src/atoms.ts"
-    },
     "./clock": {
       "types": "./src/clock.ts",
       "import": "./src/clock.ts"
     },
-    "./delayed-status": {
+    "./delayedStatus": {
       "types": "./src/delayedStatus.ts",
       "import": "./src/delayedStatus.ts"
     },
-    "./relative-time": {
+    "./relativeTime": {
       "types": "./src/relativeTime.ts",
       "import": "./src/relativeTime.ts"
     },
-    "./views": {
-      "types": "./src/views.ts",
-      "import": "./src/views.ts"
+    "./connection/layer": {
+      "types": "./src/connection/layer.ts",
+      "import": "./src/connection/layer.ts"
     },
-    "./preferences": {
-      "types": "./src/preferences.ts",
-      "import": "./src/preferences.ts"
+    "./connection/wakeups": {
+      "types": "./src/connection/wakeups.ts",
+      "import": "./src/connection/wakeups.ts"
+    },
+    "./environment/endpoint": {
+      "types": "./src/environment/endpoint.ts",
+      "import": "./src/environment/endpoint.ts"
+    },
+    "./errors/transport": {
+      "types": "./src/errors/transport.ts",
+      "import": "./src/errors/transport.ts"
+    },
+    "./platform/source": {
+      "types": "./src/platform/source.ts",
+      "import": "./src/platform/source.ts"
+    },
+    "./state/atoms": {
+      "types": "./src/state/atoms.ts",
+      "import": "./src/state/atoms.ts"
+    },
+    "./state/preferences": {
+      "types": "./src/state/preferences.ts",
+      "import": "./src/state/preferences.ts"
+    },
+    "./state/views": {
+      "types": "./src/state/views.ts",
+      "import": "./src/state/views.ts"
+    },
+    "./testing/fakeEnvironment": {
+      "types": "./src/testing/fakeEnvironment.ts",
+      "import": "./src/testing/fakeEnvironment.ts"
     }
   },
   "scripts": {
