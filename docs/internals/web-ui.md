@@ -43,9 +43,9 @@ Components use tokens and the `dark:` variant only, never a theme id.
 The inline script in [`index.html`](../../apps/web/index.html) applies the stored theme before the
 first paint. It keeps its own copy of each theme's appearance and chrome color, and
 [`theme.test.ts`](../../apps/web/src/theme.test.ts) fails when that copy and the registry disagree.
-The server's Content-Security-Policy allows inline scripts only by the hash of what `index.html`
-ships, and it hashes only `<script>` tags without attributes, so an inline script there must have
-none.
+The Content-Security-Policy, served by the server and by the desktop app's scheme
+([`webClientHeaders.ts`](../../packages/shared/src/webClientHeaders.ts)), allows an inline script
+only by the hash of what `index.html` ships, so editing the script needs no other change.
 
 The theme preference is a device preference: per browser, not per server. Device preferences are
 entries in [`preferences.ts`](../../packages/client-runtime/src/state/preferences.ts), each its own

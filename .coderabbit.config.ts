@@ -10,8 +10,9 @@ const AUTH_PATHS = [
   "apps/server/src/{http,ws,server}.ts",
   "apps/server/src/cli/{auth,pair,runningServer}.ts",
   "packages/contracts/src/{auth,rpc,environmentHttp,desktopIpc}.ts",
-  "packages/shared/src/{desktopBootstrapToken,webClientHeaders}.ts",
-  "apps/desktop/src/{preload,main}.ts",
+  "packages/shared/src/{desktopBootstrapToken,webClientHeaders,observability,redaction}.ts",
+  "apps/server/src/observability/ServerLogger.ts",
+  "apps/desktop/src/preload.ts",
   "apps/desktop/src/app/DesktopApp.ts",
   "apps/desktop/src/backend/{readiness,DesktopLocalEnvironmentAuth}.ts",
   "apps/desktop/src/electron/{ElectronProtocol,ElectronSession}.ts",
@@ -24,7 +25,7 @@ const AUTH_DOCS = ["SECURITY.md", "docs/internals/environment-auth.md"];
 const SECURITY_RISK = `Rate security risk by the trust model in SECURITY.md. A change is risky when it could let a finding cross one of its boundaries:
 1. An unauthenticated request reaches more than the web client's static files, /health, the environment descriptor, the session check, and pairing (the pair and token routes).
 2. A session calls an RPC its scopes do not allow, ends another session without admin, or a device grants more than it holds.
-3. A pairing token works twice, after expiry, or is recoverable from stored data. A session token or WebSocket ticket is forged, or signs in with a copy of the database but not the home's secrets directory. A desktop bootstrap token works outside its time windows or without the run's secret.
+3. A pairing token works twice, after expiry, or is recoverable from stored data. A session token or WebSocket ticket is forged, or signs in with a copy of the database but not the home's secrets directory. A desktop bootstrap token works outside its time windows, without the run's secret, or anywhere but the token route.
 4. A session keeps working after revocation or expiry, including an open socket.
 5. A credential leaks into logs, URLs sent to the server, process listings, or child environments.
 6. Rendered content runs script in the app's origin or reaches the desktop preload bridge.

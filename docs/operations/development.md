@@ -215,8 +215,7 @@ changed files, knip, gitleaks over the branch's commits (the commit hook scans w
 and typecheck and every test of the affected packages and their dependents, in one `vp test run`
 from the root. A change to shared config runs every test. The agent-docs
 check always runs: `AGENTS.md` and skill files stay under 300 lines, and no markdown contains an em
-dash. Until GitHub CI exists there is no other gate, so it runs whole packages, not only the tests
-beside changed files.
+dash. It runs whole packages, not only the tests beside changed files.
 
 The pre-commit hook formats and lints staged files. The prepare-commit-msg hook adds a Codex
 `Co-authored-by` trailer to new commits made in a Codex session (Codex has no attribution setting;
