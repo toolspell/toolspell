@@ -44,8 +44,8 @@ with data, dev servers, and processes that may belong to the session you run in.
    Reading and copying from it are fine. Never start a server against it, never open it
    read-write, never clean it up.
 3. **Baking in origins.** Never add a server URL to the web bundle, such as a `VITE_*` variable for
-   the HTTP or WebSocket origin. Dev is single-origin: Vite proxies `/api`, `/ws`, and `/health`.
-   A baked localhost silently breaks every remote browser.
+   the HTTP or WebSocket origin. Dev is single-origin: Vite proxies `/api`, `/oauth`, `/ws`,
+   `/health`, and `/.well-known/toolspell`. A baked localhost silently breaks every remote browser.
 4. **Standing in your own way.** A hook or deny rule applies to your own session as soon as its
    config exists. Build and test a guard in a scratch directory with its own config, enable it in
    the checkout last, and never route around one that blocks you; say so instead.

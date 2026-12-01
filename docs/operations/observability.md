@@ -13,7 +13,7 @@ A line looks like this (shortened):
 
 ```json
 {
-  "name": "AuthStore.pair",
+  "name": "EnvironmentAuth.pair",
   "traceId": "4267ab11277af3a39793b21ceb49d906",
   "spanId": "8e87565fa4bbbfa3",
   "parentSpanId": "6f163c8344cd4d96",
@@ -55,7 +55,7 @@ jq -s -c 'map(select(.exit._tag == "Failure")) | group_by(.name)
 The causes of one span's failures:
 
 ```bash
-jq -r 'select(.name == "AuthStore.pair" and .exit._tag == "Failure") | .exit.cause' server.trace.ndjson*
+jq -r 'select(.name == "EnvironmentAuth.pair" and .exit._tag == "Failure") | .exit.cause' server.trace.ndjson*
 ```
 
 The trace ids of requests to one route, then one trace in start order:

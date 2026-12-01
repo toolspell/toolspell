@@ -3,13 +3,16 @@ import { assert, describe, it } from "@effect/vitest";
 import type { DesktopThemeSource } from "@toolspell/contracts/desktop";
 import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
@@ -166,7 +169,11 @@ const layerDesktopWindow = (
             ),
         }),
         Layer.succeed(ElectronMenu.ElectronMenu, unused(ElectronMenu.ElectronMenu)),
-        Layer.succeed(ElectronSession.ElectronSession, unused(ElectronSession.ElectronSession)),
+        // The session check finds no session, so loading the app pairs.
+        Layer.succeed(ElectronSession.ElectronSession, {
+          ...unused(ElectronSession.ElectronSession),
+          fetch: () => Effect.succeed(Response.json({ authenticated: false, scopes: [] })),
+        }),
         Layer.succeed(ElectronShell.ElectronShell, {
           ...unused(ElectronShell.ElectronShell),
           openExternal: (url) => record(`open ${url}`),
@@ -246,6 +253,26 @@ describe("DesktopWindow", () => {
         assert.isTrue(prevented);
         // Without a ready server, loading the app shows the startup page.
         assert.strictEqual(yield* Queue.take(main.events), "load local page");
+      }),
+    ),
+  );
+
+  it.effect("pairs with the desktop token of the time it pairs, not of the run's start", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const main = yield* openMain({ background: false, url: "data:text/html,startup" });
+        const bootstrapToken = Clock.currentTimeMillis.pipe(
+          Effect.map((now) => Redacted.make(`token-at-${now}`)),
+        );
+        yield* main.desktopWindow.handleBackendReady(bootstrapToken);
+        assert.strictEqual(yield* Queue.take(main.events), `load ${WEB}/pair#token=token-at-0`);
+        // Hours later, such as after its session expired, it pairs with a fresh token.
+        yield* TestClock.adjust(Duration.hours(13));
+        main.emit("will-navigate", { preventDefault: () => undefined }, `${WEB}/`);
+        assert.strictEqual(
+          yield* Queue.take(main.events),
+          `load ${WEB}/pair#token=token-at-${Duration.toMillis(Duration.hours(13))}`,
+        );
       }),
     ),
   );

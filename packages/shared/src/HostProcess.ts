@@ -1,5 +1,5 @@
 // Adapted from T3 Code (MIT): packages/shared/src/HostProcess.ts.
-// @effect-diagnostics nodeBuiltinImport:off -- the OS account's home comes from node:os.
+// @effect-diagnostics nodeBuiltinImport:off -- the OS account's home and the hostname come from node:os.
 import * as NodeOS from "node:os";
 
 import * as Context from "effect/Context";
@@ -10,6 +10,10 @@ export const Platform = Context.Reference<NodeJS.Platform>(
     defaultValue: () => process.platform,
   },
 );
+
+export const Hostname = Context.Reference<string>("@toolspell/shared/HostProcess/Hostname", {
+  defaultValue: () => NodeOS.hostname(),
+});
 
 export const Environment = Context.Reference<NodeJS.ProcessEnv>(
   "@toolspell/shared/HostProcess/Environment",

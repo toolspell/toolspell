@@ -40,7 +40,7 @@ come from the dev runner.
   where the value is used.
 - A launcher hands a secret it creates to its child over a file descriptor or a file, never the
   environment, which every grandchild inherits and process listings can show. The desktop app
-  sends the server its pairing token in the bootstrap message on fd 3
+  sends the server its bootstrap secret and token in the bootstrap message on fd 3
   ([Environment authentication](environment-auth.md#who-can-grant-what)). The one exception is
   the dev runner's per-run `TOOLSPELL_DEV_WEB_SECRET`, a dev-only value the desktop app deletes
   from its environment before it starts the server.

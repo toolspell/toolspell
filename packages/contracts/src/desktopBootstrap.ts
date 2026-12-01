@@ -16,8 +16,17 @@ export const DesktopBackendBootstrap = Schema.Struct({
   host: Schema.String,
   /** Absent leaves the server's own default home. */
   home: Schema.optionalKey(Schema.String),
-  /** One-time admin pairing token for this run. */
+  /**
+   * Admin bootstrap credential for this run. With `bootstrapSecret`, a token derived from it for
+   * the launch's window; without one, the server accepts this token itself for a day.
+   */
   bootstrapToken: Schema.String,
+  /**
+   * Fresh per app launch, never persisted: 32 random bytes as hex. The server accepts tokens
+   * derived from it for the current time window (`@toolspell/shared/desktopBootstrapToken`), so
+   * the app can sign in again while it runs.
+   */
+  bootstrapSecret: Schema.optionalKey(Schema.String.check(Schema.isMinLength(64))),
   /** Where the server writes `ServerReady` once it serves requests. */
   readyFd: InheritedFd,
   /** The launcher holds stdin open; the server exits when it closes. */

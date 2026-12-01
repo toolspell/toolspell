@@ -19,6 +19,12 @@ export const DESKTOP_BRIDGE_KEY = "toolspellDesktop";
 /** Kept here, free of Effect imports, so the Electron bundles stay small. */
 export const AUTH_SESSION_PATH = "/api/auth/session";
 
+/**
+ * The desktop window's origins: the packaged app's custom scheme, and the development build's.
+ * Only the desktop app can send them, so the server trusts them like its own origin.
+ */
+export const DESKTOP_APP_ORIGINS = ["toolspell://app", "toolspell-dev://app"] as const;
+
 /** Where dev:desktop's Vite proves it is the dev runner's, so the window never loads another. */
 export const DEV_WEB_PROOF_PATH = "/__toolspell/dev-proof";
 

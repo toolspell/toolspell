@@ -27,8 +27,11 @@ export class DesktopState extends Context.Service<
     readonly quitting: Ref.Ref<boolean>;
     /** Fixed with the port, once it is chosen. */
     readonly origins: Ref.Ref<Option.Option<DesktopOrigins>>;
-    /** The one-time pairing token of the run that signalled readiness, until it exits. */
-    readonly pairingToken: Ref.Ref<Option.Option<Redacted.Redacted<string>>>;
+    /**
+     * While a run that signalled readiness lives: the desktop app's bootstrap token for now,
+     * derived when the window pairs, since a token works for a limited time.
+     */
+    readonly bootstrapToken: Ref.Ref<Option.Option<Effect.Effect<Redacted.Redacted<string>>>>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
   }
 >()("@toolspell/desktop/app/DesktopState") {}
@@ -36,7 +39,7 @@ export class DesktopState extends Context.Service<
 const make = Effect.all({
   quitting: Ref.make(false),
   origins: Ref.make(Option.none<DesktopOrigins>()),
-  pairingToken: Ref.make(Option.none<Redacted.Redacted<string>>()),
+  bootstrapToken: Ref.make(Option.none<Effect.Effect<Redacted.Redacted<string>>>()),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
 });
 

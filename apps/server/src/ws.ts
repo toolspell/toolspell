@@ -4,6 +4,7 @@ import {
   PROTOCOL_VERSION,
   ToolspellRpcs,
   WS_PATH,
+  WS_TICKET_QUERY_PARAM,
 } from "@toolspell/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -16,23 +17,23 @@ import * as RpcServer from "effect/rpc/RpcServer";
 import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 
-import { AuthStore, type AuthenticatedSession } from "./auth/AuthStore.ts";
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import { isSameOriginRequest } from "./auth/http.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import { ServerConfig } from "./config.ts";
 import { Orchestrator } from "./core/Orchestrator.ts";
 import { Subscriptions } from "./core/Subscriptions.ts";
-import { authenticateRequest, isSameOriginRequest } from "./http.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 
 // Storage failures are defects here: the reporter logs each once with its cause in the request's
 // span, and the contracts' defect schema sends the client a generic error.
-const handlersFor = (session: AuthenticatedSession) =>
+const handlersFor = (session: EnvironmentAuth.AuthenticatedSession) =>
   ToolspellRpcs.toLayer(
     Effect.gen(function* () {
       const config = yield* ServerConfig;
       const orchestrator = yield* Orchestrator;
       const subscriptions = yield* Subscriptions;
-      const auth = yield* AuthStore;
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
       return ToolspellRpcs.of({
         "server.getInfo": () =>
           Effect.succeed({
@@ -49,11 +50,15 @@ const handlersFor = (session: AuthenticatedSession) =>
         // A device can hand out at most the permissions it has itself.
         "auth.createPairingGrant": ({ scopes }) =>
           auth
-            .createPairingGrant(scopes.filter((scope) => session.scopes.includes(scope)))
+            .createPairingGrant({
+              scopes: scopes.filter((scope) => session.scopes.includes(scope)),
+              subject: EnvironmentAuth.AUTH_SUBJECTS.pairingLink,
+            })
             .pipe(Effect.orDie),
-        "auth.listSessions": () => auth.list(session.id).pipe(Effect.orDie),
-        "auth.revokeSession": ({ sessionId }) => auth.revoke(sessionId).pipe(Effect.orDie),
-        "auth.signOut": () => auth.revoke(session.id).pipe(Effect.orDie),
+        "auth.listSessions": () => auth.listClientSessions(session.id).pipe(Effect.orDie),
+        "auth.revokeSession": ({ sessionId }) =>
+          auth.revokeSession(sessionId).pipe(Effect.asVoid, Effect.orDie),
+        "auth.signOut": () => auth.revokeSession(session.id).pipe(Effect.asVoid, Effect.orDie),
       });
     }),
   ).pipe(
@@ -97,15 +102,28 @@ export const route = HttpRouter.add(
     if (url.searchParams.get(PROTOCOL_QUERY_PARAM) !== String(PROTOCOL_VERSION)) {
       return incompatibleProtocol;
     }
-    if (!(yield* isSameOriginRequest(request))) {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const ticket = url.searchParams.get(WS_TICKET_QUERY_PARAM);
+    // A ticket is no ambient credential, so a client on any origin may use the one it minted.
+    if (ticket === null && !(yield* isSameOriginRequest(request))) {
       return HttpServerResponse.jsonUnsafe(
         { message: "Requests from other origins are not allowed." },
         { status: 403 },
       );
     }
-    const auth = yield* AuthStore;
-    const awaitRevocation = yield* auth.watchRevocations;
-    const session = yield* authenticateRequest(request);
+    const awaitInvalidation = yield* auth.watchInvalidations;
+    const session = yield* (
+      ticket === null
+        ? auth.authenticateRequest(request)
+        : auth.authenticateWebSocketTicket(ticket, "rpc")
+    ).pipe(
+      Effect.asSome,
+      Effect.catchTags({
+        MissingSessionCredentialError: () => Effect.succeedNone,
+        SessionCredentialInvalidError: () => Effect.succeedNone,
+        SqlError: Effect.die,
+      }),
+    );
     if (Option.isNone(session)) {
       return HttpServerResponse.jsonUnsafe({ message: "Pair this device first." }, { status: 401 });
     }
@@ -113,7 +131,7 @@ export const route = HttpRouter.add(
     yield* RpcServer.make(ToolspellRpcs, RPC_SERVER_OPTIONS).pipe(
       Effect.provideService(RpcServer.Protocol, protocol),
       Effect.provide(
-        Layer.merge(handlersFor(session.value), RpcAuthorization.layer(session.value.scopes)),
+        Layer.merge(handlersFor(session.value), RpcAuthorization.layer(session.value)),
       ),
       Effect.forkScoped,
     );
@@ -124,10 +142,10 @@ export const route = HttpRouter.add(
         Object.create(request, { upgrade: { value: Effect.map(request.upgrade, keepAlive) } }),
       ),
     );
-    // Revoking the session closes its open sockets too, not only future ones.
+    // Revoking the session, or its expiry, closes its open sockets too, not only future ones.
     return yield* Effect.raceFirst(
       keptAlive,
-      awaitRevocation(session.value.id).pipe(Effect.as(HttpServerResponse.empty())),
+      awaitInvalidation(session.value).pipe(Effect.as(HttpServerResponse.empty())),
     );
   }).pipe(Effect.provide(RpcSerialization.layerJson)),
 );

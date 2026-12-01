@@ -2,7 +2,9 @@
 
 Features are Effect services: on the server, in the desktop app, and in the shared client code.
 On the server, transports call them: WebSocket RPC handlers in
-[`ws.ts`](../../apps/server/src/ws.ts), HTTP routes in [`http.ts`](../../apps/server/src/http.ts),
+[`ws.ts`](../../apps/server/src/ws.ts), handlers for the typed HTTP API
+([`environmentHttp.ts`](../../packages/contracts/src/environmentHttp.ts)) in
+[`http.ts`](../../apps/server/src/http.ts) and [`auth/http.ts`](../../apps/server/src/auth/http.ts),
 and the CLI in [`bin.ts`](../../apps/server/src/bin.ts). This page holds the rules for writing them
 and for reviewing them, wherever they live. Review bots read it too: CodeRabbit through
 [`.coderabbit.config.ts`](../../.coderabbit.config.ts), and Macroscope's
@@ -51,7 +53,7 @@ with the package, such as `"@toolspell/desktop/ipc/DesktopIpc"`.
 
 One module per service, in this order: imports, errors and schemas, the `Context.Service` tag,
 `make`, then `layer`. [`ProjectionStore.ts`](../../apps/server/src/core/ProjectionStore.ts) and
-[`AuthStore.ts`](../../apps/server/src/auth/AuthStore.ts) are references.
+[`SessionStore.ts`](../../apps/server/src/auth/SessionStore.ts) are references.
 
 - **Imports.** Import Effect modules as namespaces from their subpaths:
   `import * as Effect from "effect/Effect"`, never `import { Effect } from "effect"`. Consumers use a

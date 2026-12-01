@@ -25,6 +25,7 @@ const SETTINGS = {
   TOOLSPELL_HOST: Config.String,
   TOOLSPELL_PORT: Config.Port,
   TOOLSPELL_WEB_URL: (name: string) => Config.schema(HttpUrl, name),
+  TOOLSPELL_DEV_ALLOWED_ORIGINS: Config.String,
   TOOLSPELL_PORT_OFFSET: (name: string) =>
     Config.schema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), name),
   TOOLSPELL_DEV_INSTANCE: Config.String,

@@ -1,24 +1,38 @@
 // @effect-diagnostics nodeBuiltinImport:off - the static routes serve a client directory on disk.
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ALL_AUTH_SCOPES,
-  AUTH_HTTP_PATHS,
+  AUTH_SESSION_PATH,
+  AuthAccessTokenType,
+  AuthEnvironmentBootstrapTokenType,
+  AuthTokenExchangeGrantType,
+  EnvironmentDescriptor,
   PROTOCOL_QUERY_PARAM,
   PROTOCOL_VERSION,
   STANDARD_AUTH_SCOPES,
   ToolspellRpcs,
   WS_PATH,
+  WS_TICKET_QUERY_PARAM,
+  type AuthAccessTokenResult,
   type AuthScope,
+  type AuthSessionId,
 } from "@toolspell/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import {
   FetchHttpClient,
   HttpClient,
@@ -34,13 +48,17 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { AuthStore } from "./auth/AuthStore.ts";
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as SessionStore from "./auth/SessionStore.ts";
 import * as ServerConfig from "./config.ts";
 import { MAX_REQUEST_BYTES, routes, staticRoutes } from "./http.ts";
 import * as FakeRunner from "./runners/FakeRunner.ts";
 import { layerHttpServer, layerServing } from "./server.ts";
 import { layerServicesTest } from "./testkit.ts";
 import { KEEPALIVE_INTERVAL } from "./ws.ts";
+
+// Literal, so a test fails when a path browsers already call moves.
+const PAIR_PATH = "/api/auth/pair";
 
 describe("static client routes", () => {
   it("send a security policy with pages, and cache only hashed assets", async () => {
@@ -120,12 +138,12 @@ describe("request bodies", () => {
     const { handler, dispose } = HttpRouter.toWebHandler(
       routes.pipe(
         Layer.provideMerge(layerServicesTest(FakeRunner.layer())),
-        Layer.provide(NodeHttpPlatform.layer),
+        Layer.provide(NodeHttpServer.layerHttpServices),
       ),
       { disableLogger: true },
     );
     const pair = (init: RequestInit) =>
-      handler(new Request(`http://localhost${AUTH_HTTP_PATHS.pair}`, { method: "POST", ...init }));
+      handler(new Request(`http://localhost${PAIR_PATH}`, { method: "POST", ...init }));
     try {
       const length = 1024 * 1024;
       const { body, pulled } = countedBody(length);
@@ -137,33 +155,169 @@ describe("request bodies", () => {
       assert.strictEqual(response.status, 413);
       assert.isAtMost(pulled(), maxPulled);
       // A small body still reaches the route, which rejects the unknown token.
-      const small = await pair({ body: JSON.stringify({ token: "unknown" }) });
+      const small = await pair({
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "unknown" }),
+      });
       assert.strictEqual(small.status, 401);
+      // Clients show this message on the pairing screen.
+      assert.deepInclude(await small.json(), {
+        message: "This pairing link is invalid, expired or already used.",
+      });
     } finally {
       await dispose();
     }
   });
 });
 
+const decodeDescriptor = Schema.decodeUnknownSync(EnvironmentDescriptor);
+
+describe("environment metadata", () => {
+  it("answers without a session, and a home keeps its environment id across restarts", async () => {
+    const homes = [0, 1].map(() =>
+      NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "toolspell-environment-")),
+    );
+    const start = async (homeDir: string) => {
+      const stateDir = NodePath.join(homeDir, "userdata");
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        routes.pipe(
+          Layer.provideMerge(
+            layerServicesTest(FakeRunner.layer(), {
+              homeDir,
+              stateDir,
+              databasePath: NodePath.join(stateDir, "state.sqlite"),
+            }),
+          ),
+          Layer.provide(NodeHttpServer.layerHttpServices),
+        ),
+        { disableLogger: true },
+      );
+      try {
+        const health = await handler(new Request("http://localhost/health"));
+        assert.deepStrictEqual(await health.json(), {
+          ok: true,
+          version: "0.0.0-test",
+          protocolVersion: PROTOCOL_VERSION,
+        });
+        const response = await handler(
+          new Request("http://localhost/.well-known/toolspell/environment"),
+        );
+        assert.strictEqual(response.status, 200);
+        return decodeDescriptor(await response.json());
+      } finally {
+        await dispose();
+      }
+    };
+    try {
+      const first = await start(homes[0]!);
+      const restarted = await start(homes[0]!);
+      const otherHome = await start(homes[1]!);
+      assert.strictEqual(first.serverVersion, "0.0.0-test");
+      // Clients choose between pairing and the desktop bootstrap before they hold a session.
+      assert.deepStrictEqual(first.auth, {
+        policy: "loopback-browser",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+      });
+      assert.strictEqual(restarted.environmentId, first.environmentId);
+      assert.notStrictEqual(otherHome.environmentId, first.environmentId);
+    } finally {
+      for (const home of homes) NodeFS.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
 // A real loopback server with the production wiring: routes, socket route, and limits.
-const layerLoopback = Layer.mergeAll(layerHttpServer, FetchHttpClient.layer).pipe(
-  Layer.provideMerge(layerServicesTest(FakeRunner.layer())),
-);
+const loopbackWith = (config: Partial<ServerConfig.ServerConfigShape> = {}) =>
+  Layer.mergeAll(layerHttpServer, FetchHttpClient.layer).pipe(
+    Layer.provideMerge(layerServicesTest(FakeRunner.layer(), config)),
+  );
+const layerLoopback = loopbackWith();
+
+const TOKEN_PATH = "/oauth/token";
+const TICKET_PATH = "/api/auth/websocket-ticket";
+
+const createGrant = (scopes: ReadonlyArray<AuthScope>) =>
+  Effect.flatMap(EnvironmentAuth.EnvironmentAuth, (auth) =>
+    auth.createPairingGrant({ scopes, subject: EnvironmentAuth.AUTH_SUBJECTS.pairingLink }),
+  );
 
 /** A paired session, as the cookie header a browser would send for it. */
 const pairSession = (scopes: ReadonlyArray<AuthScope>) =>
   Effect.gen(function* () {
-    const auth = yield* AuthStore;
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const config = yield* ServerConfig.ServerConfig;
-    const grant = yield* auth.createPairingGrant(scopes);
-    const paired = yield* auth.pair(grant.token, "test");
+    const paired = yield* auth.pair((yield* createGrant(scopes)).token, "test", undefined);
     return {
       id: paired.session.id,
-      cookie: `${config.sessionCookieName}=${Redacted.value(paired.sessionToken)}`,
+      expiresAt: paired.session.expiresAt,
+      cookie: `${config.sessionCookieName}=${Redacted.value(paired.token)}`,
+    };
+  });
+
+/** A session the client holds itself, as the authorization header it sends. */
+const bearerSession = (scopes: ReadonlyArray<AuthScope>, ttl?: Duration.Duration) =>
+  Effect.gen(function* () {
+    const sessions = yield* SessionStore.SessionStore;
+    const { session, token } = yield* sessions.issue({
+      subject: EnvironmentAuth.AUTH_SUBJECTS.pairingLink,
+      method: "bearer-access-token",
+      scopes,
+      label: "test",
+      ...(ttl === undefined ? {} : { ttl }),
+    });
+    return {
+      id: session.id,
+      expiresAt: session.expiresAt,
+      authorization: `Bearer ${Redacted.value(token)}`,
     };
   });
 
 const serverOrigin = HttpServer.addressFormattedWith(Effect.succeed);
+
+const send = (method: "GET" | "POST" | "OPTIONS", path: string, headers: Record<string, string>) =>
+  Effect.flatMap(serverOrigin, (origin) =>
+    HttpClientRequest.make(method)(`${origin}${path}`).pipe(
+      HttpClientRequest.setHeaders(headers),
+      HttpClient.execute,
+    ),
+  );
+
+/** Trades a bootstrap credential at the token route, as a bearer client does. */
+const exchangeToken = (
+  subjectToken: string,
+  options: { readonly headers?: Record<string, string>; readonly scope?: string } = {},
+) =>
+  Effect.flatMap(serverOrigin, (origin) =>
+    HttpClientRequest.post(`${origin}${TOKEN_PATH}`).pipe(
+      HttpClientRequest.setHeaders(options.headers ?? {}),
+      HttpClientRequest.bodyUrlParams({
+        grant_type: AuthTokenExchangeGrantType,
+        subject_token: subjectToken,
+        subject_token_type: AuthEnvironmentBootstrapTokenType,
+        requested_token_type: AuthAccessTokenType,
+        ...(options.scope === undefined ? {} : { scope: options.scope }),
+      }),
+      HttpClient.execute,
+    ),
+  );
+
+/** A ticket from the ticket route, for the session these headers carry. */
+const mintTicket = (headers: Record<string, string>) =>
+  send("POST", `${TICKET_PATH}/rpc`, headers).pipe(
+    Effect.flatMap((response) => response.json),
+    Effect.map((body) => (body as { readonly ticket: string }).ticket),
+  );
+
+const ticketFor = (id: AuthSessionId) =>
+  Effect.flatMap(EnvironmentAuth.EnvironmentAuth, (auth) =>
+    auth.issueWebSocketTicket({ id }, "rpc"),
+  ).pipe(Effect.map(({ ticket }) => Redacted.value(ticket)));
+
+const socketQuery = (ticket?: string) =>
+  `${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION}${
+    ticket === undefined ? "" : `&${WS_TICKET_QUERY_PARAM}=${encodeURIComponent(ticket)}`
+  }`;
 
 /** The status line of a WebSocket upgrade attempt: 101 when the server accepts it. */
 const upgradeStatus = (origin: string, query: string, headers: Record<string, string>) =>
@@ -198,12 +352,20 @@ const layerNodeWebSocket = Layer.succeed(Socket.WebSocketConstructor)(
     new globalThis.WebSocket(url, options as ConstructorParameters<typeof WebSocket>[1]),
 );
 
-const openSocket = Effect.fn("test.openSocket")(function* (cookie: string) {
+/** How a client presents its session at the upgrade: handshake headers, or a ticket. */
+interface SocketCredential {
+  readonly headers?: Record<string, string>;
+  readonly ticket?: string;
+}
+
+const socketUrl = (origin: string, credential: SocketCredential) =>
+  `${origin.replace(/^http/, "ws")}${WS_PATH}?${socketQuery(credential.ticket)}`;
+
+const openSocket = Effect.fn("test.openSocket")(function* (credential: SocketCredential) {
   const origin = yield* serverOrigin;
-  const socket = new globalThis.WebSocket(
-    `${origin.replace(/^http/, "ws")}${WS_PATH}?${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION}`,
-    { headers: { cookie } },
-  );
+  const socket = new globalThis.WebSocket(socketUrl(origin, credential), {
+    headers: credential.headers ?? {},
+  });
   const opened = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<CloseEvent>();
   socket.addEventListener("open", () => opened.resolve());
@@ -213,12 +375,13 @@ const openSocket = Effect.fn("test.openSocket")(function* (cookie: string) {
   return { socket, closed: Effect.promise(() => closed.promise) };
 });
 
-const rpcClient = Effect.fn("test.rpcClient")(function* (cookie: string) {
+const rpcClient = Effect.fn("test.rpcClient")(function* (credential: SocketCredential) {
   const origin = yield* serverOrigin;
-  const url = `${origin.replace(/^http/, "ws")}${WS_PATH}?${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION}`;
   const protocol = RpcClient.layerProtocolSocket().pipe(
     Layer.provide([
-      Socket.layerWebSocket(url, { headers: { cookie } }).pipe(Layer.provide(layerNodeWebSocket)),
+      Socket.layerWebSocket(socketUrl(origin, credential), {
+        headers: credential.headers ?? {},
+      }).pipe(Layer.provide(layerNodeWebSocket)),
       RpcSerialization.layerJson,
     ]),
   );
@@ -229,10 +392,10 @@ const rpcClient = Effect.fn("test.rpcClient")(function* (cookie: string) {
 
 describe("transport guards", () => {
   it.layer(layerLoopback, { excludeTestServices: true })((it) => {
-    const protocol = `${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION}`;
     it.effect.each([
       { name: "an up-to-date, paired, same-origin client", origin: "self", status: 101 },
       { name: "a client that sends no origin, such as a CLI", status: 101 },
+      { name: "the desktop app's window", origin: "toolspell://app", status: 101 },
       { name: "no protocol version", query: "", status: 426 },
       {
         name: "another protocol version",
@@ -240,24 +403,55 @@ describe("transport guards", () => {
         status: 426,
       },
       { name: "a foreign origin", origin: "http://evil.test", status: 403 },
-      { name: "no session cookie", cookie: "none", status: 401 },
-      { name: "an unknown session cookie", cookie: "toolspell_session_test=forged", status: 401 },
+      { name: "no session cookie", credential: "none", status: 401 },
+      { name: "an unknown session cookie", credential: "forged-cookie", status: 401 },
+      { name: "a bearer token, as the CLI sends it", credential: "bearer", status: 101 },
+      // A ticket is no ambient credential: the client that minted it may use it from anywhere.
+      {
+        name: "a ticket, from another origin",
+        credential: "ticket",
+        origin: "http://evil.test",
+        status: 101,
+      },
+      { name: "a forged ticket", credential: "forged-ticket", status: 401 },
+      { name: "a ticket of a revoked session", credential: "revoked-ticket", status: 401 },
     ] as const)("a socket upgrade from $name gets $status", (row) =>
       Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
         const session = yield* pairSession(STANDARD_AUTH_SCOPES);
-        const cookie = "cookie" in row ? row.cookie : session.cookie;
+        const bearer = yield* bearerSession(STANDARD_AUTH_SCOPES);
+        const credential = "credential" in row ? row.credential : "cookie";
+        const headers = {
+          cookie: { cookie: session.cookie },
+          "forged-cookie": { cookie: "toolspell_session_test=forged" },
+          bearer: { authorization: bearer.authorization },
+        }[credential as string];
+        const ticket =
+          credential === "ticket"
+            ? yield* ticketFor(session.id)
+            : credential === "revoked-ticket"
+              ? yield* ticketFor(bearer.id).pipe(Effect.tap(() => auth.revokeSession(bearer.id)))
+              : credential === "forged-ticket"
+                ? "eyJ2IjoxfQ.forged"
+                : undefined;
         const origin = yield* serverOrigin;
-        const status = yield* upgradeStatus(origin, "query" in row ? row.query : protocol, {
-          ...(cookie === "none" ? {} : { cookie }),
-          ...("origin" in row ? { origin: row.origin === "self" ? origin : row.origin } : {}),
-        });
+        const status = yield* upgradeStatus(
+          origin,
+          "query" in row ? row.query : socketQuery(ticket),
+          {
+            ...headers,
+            ...("origin" in row ? { origin: row.origin === "self" ? origin : row.origin } : {}),
+          },
+        );
         assert.strictEqual(status, row.status);
       }),
     );
 
     it.effect("a standard session subscribes, and an admin-only call is denied", () =>
       Effect.gen(function* () {
-        const standard = yield* rpcClient((yield* pairSession(STANDARD_AUTH_SCOPES)).cookie);
+        const standard = yield* rpcClient({
+          headers: { cookie: (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie },
+        });
         const first = yield* standard("workspaces.subscribe", {}).pipe(
           Stream.take(1),
           Stream.runCollect,
@@ -267,28 +461,47 @@ describe("transport guards", () => {
         assert.deepInclude(denied, { _tag: "AuthorizationError", requiredScope: "admin" });
 
         // The same call from an admin succeeds, so the denial is the scope and nothing else.
-        const admin = yield* rpcClient((yield* pairSession(ALL_AUTH_SCOPES)).cookie);
+        const admin = yield* rpcClient({
+          headers: { cookie: (yield* pairSession(ALL_AUTH_SCOPES)).cookie },
+        });
         assert.isAtLeast((yield* admin("auth.listSessions", undefined)).length, 2);
       }).pipe(Effect.scoped),
     );
 
     it.effect("revoking a session closes its open socket", () =>
       Effect.gen(function* () {
-        const auth = yield* AuthStore;
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
         const session = yield* pairSession(STANDARD_AUTH_SCOPES);
-        const { closed } = yield* openSocket(session.cookie);
-        yield* auth.revoke(session.id);
+        const { closed } = yield* openSocket({ headers: { cookie: session.cookie } });
+        assert.isTrue(yield* auth.revokeSession(session.id));
+        yield* closed;
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("a ticket opens a socket of its session, which revoking the session closes", () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const bearer = yield* bearerSession(STANDARD_AUTH_SCOPES);
+        const headers = { authorization: bearer.authorization };
+        // A client mints a fresh ticket for each connection.
+        const client = yield* rpcClient({ ticket: yield* mintTicket(headers) });
+        assert.deepStrictEqual(
+          (yield* client("server.getInfo", undefined)).scopes,
+          STANDARD_AUTH_SCOPES,
+        );
+        const { closed } = yield* openSocket({ ticket: yield* mintTicket(headers) });
+        assert.isTrue(yield* auth.revokeSession(bearer.id));
         yield* closed;
       }).pipe(Effect.scoped),
     );
 
     it.effect("a standard session signs itself out, and its socket closes", () =>
       Effect.gen(function* () {
-        const auth = yield* AuthStore;
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
         const admin = yield* pairSession(ALL_AUTH_SCOPES);
         const session = yield* pairSession(STANDARD_AUTH_SCOPES);
-        const { closed } = yield* openSocket(session.cookie);
-        const standard = yield* rpcClient(session.cookie);
+        const { closed } = yield* openSocket({ headers: { cookie: session.cookie } });
+        const standard = yield* rpcClient({ headers: { cookie: session.cookie } });
 
         const denied = yield* standard("auth.revokeSession", { sessionId: admin.id }).pipe(
           Effect.flip,
@@ -297,7 +510,7 @@ describe("transport guards", () => {
 
         yield* standard("auth.signOut", undefined);
         yield* closed;
-        const remaining = (yield* auth.list(admin.id)).map(({ id }) => id);
+        const remaining = (yield* auth.listSessions).map(({ id }) => id);
         assert.include(remaining, admin.id);
         assert.notInclude(remaining, session.id);
       }).pipe(Effect.scoped),
@@ -305,9 +518,9 @@ describe("transport guards", () => {
 
     it.effect("a socket message over the cap closes the socket with 1009", () =>
       Effect.gen(function* () {
-        const { socket, closed } = yield* openSocket(
-          (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie,
-        );
+        const { socket, closed } = yield* openSocket({
+          headers: { cookie: (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie },
+        });
         socket.send("x".repeat(MAX_REQUEST_BYTES + 1));
         assert.strictEqual((yield* closed).code, 1009);
       }).pipe(Effect.scoped),
@@ -316,13 +529,13 @@ describe("transport guards", () => {
     it.effect.each([
       { name: "a cross-origin pair request", origin: "http://evil.test", status: 403 },
       { name: "a pair request from the web origin", origin: "http://localhost:0", status: 200 },
+      { name: "a pair request from the desktop app", origin: "toolspell://app", status: 200 },
       { name: "a pair request without an origin", status: 200 },
     ] as const)("$name gets $status", (row) =>
       Effect.gen(function* () {
-        const auth = yield* AuthStore;
-        const grant = yield* auth.createPairingGrant(STANDARD_AUTH_SCOPES);
+        const grant = yield* createGrant(STANDARD_AUTH_SCOPES);
         const origin = yield* serverOrigin;
-        const response = yield* HttpClientRequest.post(`${origin}${AUTH_HTTP_PATHS.pair}`).pipe(
+        const response = yield* HttpClientRequest.post(`${origin}${PAIR_PATH}`).pipe(
           HttpClientRequest.setHeaders("origin" in row ? { origin: row.origin } : {}),
           HttpClientRequest.bodyJsonUnsafe({ token: grant.token }),
           HttpClient.execute,
@@ -332,9 +545,329 @@ describe("transport guards", () => {
         if (row.status === 403) {
           assert.isUndefined(cookie);
         } else {
+          // naming-allow: the session token format
+          assert.match(cookie ?? "", /^toolspell_session_test=tspell_sess_[\w-]+\.[\w-]+;/);
           assert.match(cookie ?? "", /;\s*HttpOnly/i);
           assert.match(cookie ?? "", /;\s*SameSite=Strict/i);
+          assert.match(cookie ?? "", /;\s*Path=\/(;|$)/i);
+          assert.strictEqual(response.headers["cache-control"], "no-store");
+          // The cookie ends with its session.
+          const { expiresAt } = (yield* response.json) as { readonly expiresAt: number };
+          const expires = DateTime.toDateUtc(DateTime.makeUnsafe(expiresAt)).toUTCString();
+          assert.include(cookie, `Expires=${expires}`);
         }
+      }),
+    );
+
+    it.effect.each([
+      { name: "no credential", credential: "none", method: undefined },
+      { name: "an unknown cookie", credential: "forged-cookie", method: undefined },
+      { name: "a paired cookie", credential: "cookie", method: "browser-session-cookie" },
+      // Cookies span ports: a page on another one must not ride the session.
+      {
+        name: "a cookie from another localhost port",
+        credential: "foreign-cookie",
+        method: undefined,
+      },
+      { name: "a bearer token", credential: "bearer", method: "bearer-access-token" },
+      {
+        name: "a bearer token from another origin",
+        credential: "foreign-bearer",
+        method: "bearer-access-token",
+      },
+      { name: "a revoked bearer token", credential: "revoked-bearer", method: undefined },
+      // Until DPoP lands, a proof-bound request never falls back to bearer.
+      { name: "DPoP authorization", credential: "dpop", method: undefined },
+    ] as const)("the session check with $name answers with $method", (row) =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const session = yield* pairSession(STANDARD_AUTH_SCOPES);
+        const bearer = yield* bearerSession(STANDARD_AUTH_SCOPES);
+        if (row.credential === "revoked-bearer") yield* auth.revokeSession(bearer.id);
+        const foreign = { origin: "http://localhost:1" };
+        const headers = {
+          none: {},
+          "forged-cookie": { cookie: "toolspell_session_test=forged" },
+          cookie: { cookie: session.cookie },
+          "foreign-cookie": { cookie: session.cookie, ...foreign },
+          bearer: { authorization: bearer.authorization },
+          "foreign-bearer": { authorization: bearer.authorization, ...foreign },
+          "revoked-bearer": { authorization: bearer.authorization },
+          dpop: { authorization: bearer.authorization.replace("Bearer", "DPoP") },
+        }[row.credential];
+        const response = yield* send("GET", AUTH_SESSION_PATH, headers);
+        assert.strictEqual(response.status, 200);
+        // Either way it tells the client how this server admits clients.
+        const auth_ = {
+          policy: "loopback-browser",
+          bootstrapMethods: ["one-time-token"],
+          sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+        };
+        assert.deepStrictEqual(
+          yield* response.json,
+          row.method === undefined
+            ? { authenticated: false, scopes: [], auth: auth_ }
+            : {
+                authenticated: true,
+                scopes: STANDARD_AUTH_SCOPES,
+                auth: auth_,
+                sessionMethod: row.method,
+                expiresAt:
+                  row.method === "browser-session-cookie" ? session.expiresAt : bearer.expiresAt,
+              },
+        );
+      }),
+    );
+
+    it.effect.each([
+      { name: "a bearer token", credential: "bearer", status: 200 },
+      {
+        name: "a bearer token, for the RPC socket",
+        credential: "bearer",
+        use: "/rpc",
+        status: 200,
+      },
+      { name: "a bearer token from another origin", credential: "foreign-bearer", status: 200 },
+      { name: "this server's page's cookie", credential: "cookie", status: 200 },
+      { name: "a cookie from another localhost port", credential: "foreign-cookie", status: 401 },
+      { name: "no credential", credential: "none", status: 401 },
+      { name: "a revoked bearer token", credential: "revoked-bearer", status: 401 },
+      { name: "a route other than the socket's", credential: "bearer", use: "/media", status: 400 },
+    ] as const)("the ticket route with $name answers $status", (row) =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const session = yield* pairSession(STANDARD_AUTH_SCOPES);
+        const bearer = yield* bearerSession(STANDARD_AUTH_SCOPES);
+        if (row.credential === "revoked-bearer") yield* auth.revokeSession(bearer.id);
+        const origin = yield* serverOrigin;
+        const headers = {
+          none: {},
+          cookie: { cookie: session.cookie, origin },
+          "foreign-cookie": { cookie: session.cookie, origin: "http://localhost:1" },
+          bearer: { authorization: bearer.authorization },
+          "foreign-bearer": { authorization: bearer.authorization, origin: "https://remote.test" },
+          "revoked-bearer": { authorization: bearer.authorization },
+        }[row.credential];
+        const response = yield* send(
+          "POST",
+          `${TICKET_PATH}${"use" in row ? row.use : ""}`,
+          headers,
+        );
+        assert.strictEqual(response.status, row.status);
+        if (row.status !== 200) return;
+        assert.strictEqual(response.headers["cache-control"], "no-store");
+        const { ticket } = (yield* response.json) as { readonly ticket: string };
+        // Every ticket names its route, the bare route's included.
+        const [payload = ""] = ticket.split(".");
+        assert.deepInclude(JSON.parse(Result.getOrThrow(Base64Url.decodeString(payload))), {
+          kind: "websocket",
+          aud: "rpc",
+        });
+        assert.strictEqual(yield* upgradeStatus(origin, socketQuery(ticket), {}), 101);
+        assert.strictEqual(yield* upgradeStatus(origin, socketQuery(ticket), {}), 401);
+      }),
+    );
+
+    it.effect("the token route trades a pairing link for a bearer token, never a cookie", () =>
+      Effect.gen(function* () {
+        const grant = yield* createGrant(STANDARD_AUTH_SCOPES);
+        // A remote environment's client calls it from an origin of its own.
+        const response = yield* exchangeToken(grant.token, {
+          headers: { origin: "https://remote.test" },
+        });
+        assert.strictEqual(response.status, 200);
+        assert.isUndefined(response.headers["set-cookie"]);
+        assert.strictEqual(response.headers["cache-control"], "no-store");
+        const result = (yield* response.json) as AuthAccessTokenResult;
+        assert.deepInclude(result, { token_type: "Bearer", scope: "read operate" });
+        const status = yield* send("GET", AUTH_SESSION_PATH, {
+          authorization: `Bearer ${result.access_token}`,
+        }).pipe(Effect.flatMap((checked) => checked.json));
+        assert.deepInclude(status, { authenticated: true, sessionMethod: "bearer-access-token" });
+
+        const reused = yield* exchangeToken(grant.token);
+        assert.strictEqual(reused.status, 401);
+        assert.deepInclude(yield* reused.json, {
+          message: "This pairing link is invalid, expired or already used.",
+        });
+        const fresh = yield* createGrant(STANDARD_AUTH_SCOPES);
+        const unknownScope = yield* exchangeToken(fresh.token, { scope: "root" });
+        assert.strictEqual(unknownScope.status, 400);
+        assert.isUndefined(unknownScope.headers["set-cookie"]);
+      }),
+    );
+  });
+});
+
+describe("desktop sessions", () => {
+  const layerDesktop = loopbackWith({
+    mode: "desktop",
+    bootstrapToken: Option.some(Redacted.make("launcher-token")),
+  });
+  it.layer(layerDesktop, { excludeTestServices: true })((it) => {
+    it.effect("a new sign-in ends the app's previous one and closes its socket", () =>
+      Effect.gen(function* () {
+        const signIn = exchangeToken("launcher-token").pipe(
+          Effect.flatMap((response) => response.json),
+          Effect.map((result) => `Bearer ${(result as AuthAccessTokenResult).access_token}`),
+        );
+        const first = yield* signIn;
+        const { closed } = yield* openSocket({ headers: { authorization: first } });
+        const second = yield* signIn;
+        yield* closed;
+        assert.strictEqual(
+          (yield* send("POST", TICKET_PATH, { authorization: first })).status,
+          401,
+        );
+        assert.strictEqual(
+          (yield* send("POST", TICKET_PATH, { authorization: second })).status,
+          200,
+        );
+      }).pipe(Effect.scoped),
+    );
+  });
+});
+
+const corsOf = (response: { readonly headers: Readonly<Record<string, string | undefined>> }) => ({
+  allowOrigin: response.headers["access-control-allow-origin"],
+  allowCredentials: response.headers["access-control-allow-credentials"],
+  varyOrigin: /(^|,)\s*origin\s*(,|$)/i.test(response.headers.vary ?? ""),
+});
+
+const preflight = (origin: string | undefined) =>
+  send("OPTIONS", TOKEN_PATH, {
+    ...(origin === undefined ? {} : { origin }),
+    "access-control-request-method": "POST",
+    "access-control-request-headers": "authorization, content-type, dpop",
+  });
+
+describe("cross-origin requests", () => {
+  // An installed server, or one serving its own client: there is no dev web origin.
+  it.layer(layerLoopback, { excludeTestServices: true })((it) => {
+    it.effect("any origin reads the API, never with credentials", () =>
+      Effect.gen(function* () {
+        const response = yield* preflight("https://remote.test");
+        assert.strictEqual(response.status, 204);
+        assert.deepStrictEqual(corsOf(response), {
+          allowOrigin: "*",
+          allowCredentials: undefined,
+          varyOrigin: false,
+        });
+        assert.strictEqual(response.headers["access-control-allow-methods"], "GET, POST, OPTIONS");
+        assert.sameMembers((response.headers["access-control-allow-headers"] ?? "").split(","), [
+          "authorization",
+          "b3",
+          "traceparent",
+          "content-type",
+          "dpop",
+        ]);
+        assert.strictEqual(response.headers["access-control-max-age"], "600");
+
+        // A browser shows a wildcard answer to no credentialed request, and the cookie of a page
+        // on another port authenticates nothing anyway.
+        const session = yield* pairSession(STANDARD_AUTH_SCOPES);
+        const read = yield* send("GET", AUTH_SESSION_PATH, {
+          cookie: session.cookie,
+          origin: "http://localhost:1",
+        });
+        assert.deepStrictEqual(corsOf(read), {
+          allowOrigin: "*",
+          allowCredentials: undefined,
+          varyOrigin: false,
+        });
+        assert.deepInclude(yield* read.json, { authenticated: false });
+      }),
+    );
+  });
+
+  const DEV_WEB_ORIGIN = "http://localhost:5733";
+  const layerDev = loopbackWith({
+    webOrigin: DEV_WEB_ORIGIN,
+    devWebOrigin: Option.some(DEV_WEB_ORIGIN),
+    devAllowedOrigins: ["http://studio.test:5733"],
+  });
+  it.layer(layerDev, { excludeTestServices: true })((it) => {
+    it.effect.each([
+      { name: "the dev web origin", origin: DEV_WEB_ORIGIN, allowed: DEV_WEB_ORIGIN },
+      { name: "the desktop window", origin: "toolspell-dev://app", allowed: "toolspell-dev://app" },
+      {
+        name: "a configured extra origin",
+        origin: "http://studio.test:5733",
+        allowed: "http://studio.test:5733",
+      },
+      // Like an installed server's answer to anyone: readable, never with credentials.
+      { name: "another localhost port", origin: "http://localhost:1", allowed: "*" },
+    ])("in dev, a preflight from $name is allowed for $allowed", ({ origin, allowed }) =>
+      Effect.gen(function* () {
+        const response = yield* preflight(origin);
+        assert.strictEqual(response.status, 204);
+        assert.deepStrictEqual(corsOf(response), {
+          allowOrigin: allowed,
+          allowCredentials: allowed === "*" ? undefined : "true",
+          varyOrigin: true,
+        });
+      }),
+    );
+
+    it.effect("in dev, a request without an origin still gets the wildcard, varied by origin", () =>
+      Effect.gen(function* () {
+        for (const response of [
+          yield* preflight(undefined),
+          yield* send("GET", AUTH_SESSION_PATH, {}),
+        ]) {
+          assert.deepStrictEqual(corsOf(response), {
+            allowOrigin: "*",
+            allowCredentials: undefined,
+            varyOrigin: true,
+          });
+        }
+      }),
+    );
+
+    it.effect("in dev, a page on another localhost port cannot read a cookie session", () =>
+      Effect.gen(function* () {
+        const session = yield* pairSession(STANDARD_AUTH_SCOPES);
+        const read = yield* send("GET", AUTH_SESSION_PATH, {
+          cookie: session.cookie,
+          origin: "http://localhost:1",
+        });
+        assert.deepStrictEqual(corsOf(read), {
+          allowOrigin: "*",
+          allowCredentials: undefined,
+          varyOrigin: true,
+        });
+        assert.deepInclude(yield* read.json, { authenticated: false });
+        // The dev web origin reads the same session.
+        const own = yield* send("GET", AUTH_SESSION_PATH, {
+          cookie: session.cookie,
+          origin: DEV_WEB_ORIGIN,
+        });
+        assert.strictEqual(corsOf(own).allowOrigin, DEV_WEB_ORIGIN);
+        assert.deepInclude(yield* own.json, { authenticated: true });
+      }),
+    );
+  });
+});
+
+describe("request traces", () => {
+  // Read once the test ran: a server span records its URL when the request ends.
+  const urls: Array<() => ReadonlyArray<unknown>> = [];
+  const tracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      urls.push(() => [span.attributes.get("url.full"), span.attributes.get("url.query")]);
+      return span;
+    },
+  });
+  const layerTraced = loopbackWith().pipe(Layer.provide(Layer.succeed(Tracer.Tracer)(tracer)));
+  it.layer(layerTraced, { excludeTestServices: true })((it) => {
+    it.effect("never record a socket ticket", () =>
+      Effect.gen(function* () {
+        const origin = yield* serverOrigin;
+        assert.strictEqual(yield* upgradeStatus(origin, socketQuery("secret-ticket"), {}), 401);
+        const recorded = urls.flatMap((read) => read()).join("\n");
+        assert.include(recorded, `${WS_TICKET_QUERY_PARAM}=`);
+        assert.notInclude(recorded, "secret-ticket");
       }),
     );
   });
@@ -343,11 +876,52 @@ describe("transport guards", () => {
 describe("socket keepalive", () => {
   // This server runs on the test clock, so a test moves its keepalive timer forward.
   it.layer(layerLoopback)((it) => {
+    it.effect("a session's open socket closes when the session expires", () =>
+      Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const config = yield* ServerConfig.ServerConfig;
+        const ttl = Duration.minutes(1);
+        const { token } = yield* sessions.issue({
+          subject: EnvironmentAuth.AUTH_SUBJECTS.pairingLink,
+          method: "browser-session-cookie",
+          scopes: STANDARD_AUTH_SCOPES,
+          label: "test",
+          ttl,
+        });
+        const { closed } = yield* openSocket({
+          headers: { cookie: `${config.sessionCookieName}=${Redacted.value(token)}` },
+        });
+        yield* TestClock.adjust(ttl);
+        yield* closed;
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("a bearer token, and the tickets it minted, stop working when it expires", () =>
+      Effect.gen(function* () {
+        const ttl = Duration.minutes(1);
+        const bearer = yield* bearerSession(STANDARD_AUTH_SCOPES, ttl);
+        const ticket = yield* mintTicket({ authorization: bearer.authorization });
+        yield* TestClock.adjust(ttl);
+        const minted = yield* send("POST", TICKET_PATH, { authorization: bearer.authorization });
+        assert.strictEqual(minted.status, 401);
+        assert.strictEqual(yield* upgradeStatus(yield* serverOrigin, socketQuery(ticket), {}), 401);
+      }),
+    );
+
+    it.effect("a ticket expires after five minutes", () =>
+      Effect.gen(function* () {
+        const bearer = yield* bearerSession(STANDARD_AUTH_SCOPES);
+        const ticket = yield* mintTicket({ authorization: bearer.authorization });
+        yield* TestClock.adjust(SessionStore.DEFAULT_WEBSOCKET_TICKET_TTL);
+        assert.strictEqual(yield* upgradeStatus(yield* serverOrigin, socketQuery(ticket), {}), 401);
+      }),
+    );
+
     it.effect("a silent client still gets a frame each interval, so a proxy keeps it open", () =>
       Effect.gen(function* () {
-        const { socket, closed } = yield* openSocket(
-          (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie,
-        );
+        const { socket, closed } = yield* openSocket({
+          headers: { cookie: (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie },
+        });
         const frames: Array<unknown> = [];
         socket.addEventListener("message", (event) => frames.push(JSON.parse(String(event.data))));
         yield* TestClock.adjust(KEEPALIVE_INTERVAL);
@@ -367,7 +941,7 @@ describe("ready signal", () => {
       const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
       const announced = yield* Deferred.make<{ origin: string; pairStatus: number }>();
       const announce = (origin: string) =>
-        HttpClientRequest.post(`${origin}${AUTH_HTTP_PATHS.pair}`).pipe(
+        HttpClientRequest.post(`${origin}${PAIR_PATH}`).pipe(
           HttpClientRequest.bodyJsonUnsafe({ token: "launcher-token" }),
           client.execute,
           Effect.orDie,

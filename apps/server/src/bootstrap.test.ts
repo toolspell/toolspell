@@ -39,8 +39,9 @@ const validLineOfLength = (length: number) => {
 describe("readDesktopBootstrap", () => {
   it.effect("decodes the first line and ignores what follows it", () =>
     Effect.gen(function* () {
-      const fd = openWith(`${JSON.stringify(bootstrap)}\nlater`);
-      assert.deepStrictEqual(yield* readDesktopBootstrap(fd), bootstrap);
+      const sent = { ...bootstrap, bootstrapSecret: "a".repeat(64) };
+      const fd = openWith(`${JSON.stringify(sent)}\nlater`);
+      assert.deepStrictEqual(yield* readDesktopBootstrap(fd), sent);
     }),
   );
 
@@ -59,6 +60,12 @@ describe("readDesktopBootstrap", () => {
     {
       name: "no token",
       contents: `${JSON.stringify({ ...bootstrap, bootstrapToken: undefined })}\n`,
+      tag: "BootstrapDecodeError",
+    },
+    {
+      // Too short to be the 32 random bytes the desktop app sends; tokens from it would be guessable.
+      name: "a short secret",
+      contents: `${JSON.stringify({ ...bootstrap, bootstrapSecret: "a".repeat(63) })}\n`,
       tag: "BootstrapDecodeError",
     },
     {

@@ -1,11 +1,16 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/backend/DesktopBackendManager.test.ts.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { SERVER_EXIT_CODE_HOME_IN_USE } from "@toolspell/contracts/desktop";
 import { DesktopBackendBootstrap } from "@toolspell/contracts/desktopBootstrap";
+import {
+  DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
+  isValidDesktopBootstrapToken,
+} from "@toolspell/shared/desktopBootstrapToken";
 import * as HostProcess from "@toolspell/shared/HostProcess";
 import * as Cause from "effect/Cause";
-import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -131,7 +136,7 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
 
 interface Recorded {
   readonly spawned: Queue.Queue<FakeServer>;
-  readonly ready: Queue.Queue<Redacted.Redacted<string>>;
+  readonly ready: Queue.Queue<void>;
   readonly exits: Queue.Queue<void>;
   readonly fatal: Deferred.Deferred<DesktopBackendManager.DesktopBackendFatalError>;
   readonly failures: Queue.Queue<DesktopBackendManager.BackendStartupFailure>;
@@ -152,7 +157,7 @@ const withManager = <A, E>(
   Effect.gen(function* () {
     const recorded: Recorded = {
       spawned: yield* Queue.unbounded<FakeServer>(),
-      ready: yield* Queue.unbounded<Redacted.Redacted<string>>(),
+      ready: yield* Queue.unbounded<void>(),
       exits: yield* Queue.unbounded<void>(),
       fatal: yield* Deferred.make<DesktopBackendManager.DesktopBackendFatalError>(),
       failures: yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>(),
@@ -173,7 +178,8 @@ const withManager = <A, E>(
               Effect.sync(() => recorded.output.push(`${stream}: ${decoder.decode(chunk)}`)),
             tail: Effect.succeed("listen EADDRINUSE"),
           }),
-          SecureRandom.layerWebCrypto,
+          // Node's synchronous crypto keeps each run's start on the test clock.
+          NodeCrypto.layer,
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     );
@@ -181,10 +187,9 @@ const withManager = <A, E>(
       const manager = yield* DesktopBackendManager.DesktopBackendManager;
       yield* manager.start({
         port: PORT,
-        onReady: (token) =>
-          Queue.offer(recorded.ready, token).pipe(
-            Effect.andThen(options.readyHangs ? Effect.never : Effect.void),
-          ),
+        onReady: Queue.offer(recorded.ready, undefined).pipe(
+          Effect.andThen(options.readyHangs ? Effect.never : Effect.void),
+        ),
         onExit: Queue.offer(recorded.exits, undefined).pipe(Effect.asVoid),
         onFatal: (error) => Deferred.succeed(recorded.fatal, error).pipe(Effect.asVoid),
         onStartupFailure: (failure) => Queue.offer(recorded.failures, failure).pipe(Effect.asVoid),
@@ -208,24 +213,26 @@ const noSpawnAfter = (recorded: Recorded, duration: Duration.Input) =>
   });
 
 describe("DesktopBackendManager", () => {
-  it.effect("hands over the bootstrap on fd 3 and reports ready with the run's token", () =>
+  it.effect("hands over the bootstrap on fd 3 and reports ready", () =>
     withManager((recorded, manager) =>
       Effect.gen(function* () {
         const server = yield* Queue.take(recorded.spawned);
         const bootstrap = yield* decodeBootstrap(server.bootstrap.trim());
         assert.deepStrictEqual(
-          { ...bootstrap, bootstrapToken: "" },
+          { ...bootstrap, bootstrapToken: "", bootstrapSecret: "" },
           {
             mode: "desktop",
             port: PORT,
             host: "127.0.0.1",
             home: "/data/toolspell",
             bootstrapToken: "",
+            bootstrapSecret: "",
             readyFd: 4,
             exitWithStdin: true,
           },
         );
         assert.match(bootstrap.bootstrapToken, /^tspell_pair_[0-9a-f]{64}$/); // naming-allow: the secret token prefix in docs/internals/naming.md
+        assert.match(bootstrap.bootstrapSecret ?? "", /^[0-9a-f]{64}$/);
         assert.strictEqual(server.command.command, "/electron");
         assert.deepStrictEqual(server.command.args, [
           "/toolspell/apps/server/src/bin.ts",
@@ -245,8 +252,7 @@ describe("DesktopBackendManager", () => {
 
         yield* server.signal(`{"origin":"${ORIGIN}"`);
         yield* server.signal("}\nlater");
-        const token = yield* Queue.take(recorded.ready);
-        assert.strictEqual(Redacted.value(token), bootstrap.bootstrapToken);
+        yield* Queue.take(recorded.ready);
         assert.deepStrictEqual(recorded.output, ["stdout: listening\n"]);
 
         yield* manager.stop;
@@ -254,6 +260,33 @@ describe("DesktopBackendManager", () => {
         assert.isFalse(yield* Deferred.isDone(server.killedWith));
         assert.strictEqual(yield* Queue.size(recorded.exits), 1);
         assert.strictEqual(yield* Queue.size(recorded.spawned), 0);
+      }),
+    ),
+  );
+
+  it.effect("derives the token it signs in with from the launch's secret, for the time now", () =>
+    withManager((recorded, manager) =>
+      Effect.gen(function* () {
+        const server = yield* Queue.take(recorded.spawned);
+        const { bootstrapSecret = "", bootstrapToken } = yield* decodeBootstrap(
+          server.bootstrap.trim(),
+        );
+        const accepts = (token: string) =>
+          Effect.flatMap(Clock.currentTimeMillis, (now) =>
+            isValidDesktopBootstrapToken(bootstrapSecret, token, now),
+          ).pipe(Effect.provide(NodeCrypto.layer));
+        assert.strictEqual(Redacted.value(yield* manager.currentBootstrapToken), bootstrapToken);
+        assert.isTrue(yield* accepts(bootstrapToken));
+
+        // A window later the launch token still works, and the current one is new.
+        yield* TestClock.adjust(Duration.millis(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS));
+        const later = Redacted.value(yield* manager.currentBootstrapToken);
+        assert.notStrictEqual(later, bootstrapToken);
+        assert.isTrue(yield* accepts(later));
+        // Two windows later only the current one does.
+        yield* TestClock.adjust(Duration.millis(DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS));
+        assert.isFalse(yield* accepts(bootstrapToken));
+        assert.isTrue(yield* accepts(Redacted.value(yield* manager.currentBootstrapToken)));
       }),
     ),
   );
@@ -369,7 +402,11 @@ describe("DesktopBackendManager", () => {
         yield* Queue.take(recorded.exits);
         yield* TestClock.adjust(Duration.millis(500));
         const second = yield* Queue.take(recorded.spawned);
-        assert.notStrictEqual(second.bootstrap, first.bootstrap);
+        // The launch's secret stays, so the tokens the app derived from it keep working.
+        assert.strictEqual(
+          (yield* decodeBootstrap(second.bootstrap.trim())).bootstrapSecret,
+          (yield* decodeBootstrap(first.bootstrap.trim())).bootstrapSecret,
+        );
         assert.strictEqual(yield* Queue.size(recorded.exits), 0);
       }),
     ),

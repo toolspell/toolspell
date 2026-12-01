@@ -27,40 +27,63 @@ boundary.
 
 ## Principals
 
-| Principal                               | How it gets in                                            | What it may do                                                                          |
-| --------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Anyone who reaches the port             | Network                                                   | Load the web client, read `/health`, check its own session, pair with a one-time token. |
-| Admin client                            | Startup link, `toolspell pair --admin`, desktop bootstrap | Everything, including pairing devices and revoking sessions.                            |
-| Read and operate client                 | A link from Settings, `toolspell pair`                    | Only the RPCs its scopes allow. Can never widen its own grant.                          |
-| The server's OS user                    | Local shell                                               | Everything; it owns the data directory.                                                 |
-| Rendered content (job input and output) | Shown by clients                                          | Untrusted text. It must never run script in the app's origin or reach Electron IPC.     |
+| Principal                               | How it gets in                                            | What it may do                                                                                                         |
+| --------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Anyone who reaches the port             | Network                                                   | Load the web client, read `/health` and the environment descriptor, check its own session, pair with a one-time token. |
+| Admin client                            | Startup link, `toolspell pair --admin`, desktop bootstrap | Everything, including pairing devices and revoking sessions.                                                           |
+| Read and operate client                 | A link from Settings, `toolspell pair`                    | Only the RPCs its scopes allow. Can never widen its own grant.                                                         |
+| The server's OS user                    | Local shell                                               | Everything; it owns the data directory and the signing key, so `toolspell auth` needs no credential.                   |
+| Rendered content (job input and output) | Shown by clients                                          | Untrusted text. It must never run script in the app's origin or reach Electron IPC.                                    |
 
 ## A real finding crosses one of these
 
 1. An unauthenticated request reaches anything beyond the web client's static files, `/health`, the
-   session check, and pairing.
+   environment descriptor, the session check, and pairing (the pair and token routes).
 2. A session calls an RPC its scopes do not allow, ends another session without `admin`, or a
    device grants more than it holds.
-3. A pairing token works twice, after expiry, or is recoverable from stored data.
-4. A session keeps working after revocation, including an already open socket.
+3. A pairing token works twice, after expiry, or is recoverable from stored data. A session token
+   or WebSocket ticket is forged, or signs in with a copy of the database but not the home's
+   secrets directory. A desktop bootstrap token works outside its time windows or without the
+   launch's secret.
+4. A session keeps working after revocation or expiry, including an already open socket.
 5. A credential leaks into logs, URLs sent to the server, process listings, or child environments.
 6. Rendered content runs script in the app's origin or reaches the desktop preload bridge.
 7. The desktop window navigates to, or loads, an origin other than its server.
-8. A page from another origin, including another port on the same host, opens the socket or pairs.
+8. A page from another origin, including another port on the same host, opens the socket, pairs,
+   reads a response with credentials, or is authenticated by the session cookie.
 
 ## Intended
 
-- Whoever can run commands as the server's OS user owns the server; `toolspell pair` needs no
-  credential.
+- Whoever can run commands as the server's OS user owns the server; `toolspell pair` and
+  `toolspell auth` need no credential.
 - The server binds to loopback by default. Exposing it with `--host` is the user's choice; use a
   trusted network such as a tailnet.
-- The session cookie lasts 400 days. Revocation, not expiry, ends a lost device's access.
+- A session lasts 30 days and does not renew itself. Revocation ends a lost device's access sooner.
+- The desktop app's bootstrap token works repeatedly while its app runs: it is derived from a secret
+  the app keeps in memory for one launch, and works for at most a day and a half.
+- A WebSocket ticket travels in the socket URL. It opens one socket of its session, once, within
+  five minutes, and request traces redact it.
+- Any origin may read the HTTP API without credentials, so bearer clients on other origins work.
+  Credentialed answers go only to the development origins.
 
 ## Where enforcement lives
 
-- Pairing and sessions: [`AuthStore.ts`](apps/server/src/auth/AuthStore.ts), [`http.ts`](apps/server/src/http.ts)
+- Pairing and sessions: [`EnvironmentAuth.ts`](apps/server/src/auth/EnvironmentAuth.ts) (cookie
+  and bearer credentials, the token exchange),
+  [`PairingGrantStore.ts`](apps/server/src/auth/PairingGrantStore.ts),
+  [`desktopBootstrapToken.ts`](packages/shared/src/desktopBootstrapToken.ts) (the desktop app's
+  derived tokens),
+  [`SessionStore.ts`](apps/server/src/auth/SessionStore.ts) (signed tokens and tickets, expiry,
+  revocation), [`ServerSecretStore.ts`](apps/server/src/auth/ServerSecretStore.ts) (the signing
+  key), [`origin.ts`](apps/server/src/auth/origin.ts) (trusted browser origins),
+  [`auth/http.ts`](apps/server/src/auth/http.ts),
+  [`environmentHttp.ts`](packages/contracts/src/environmentHttp.ts) (which routes check the origin
+  or need a session)
+- Access from the server's machine: [`cli/auth.ts`](apps/server/src/cli/auth.ts)
 - Per-call scopes: [`RpcAuthorization.ts`](apps/server/src/auth/RpcAuthorization.ts), [`rpc.ts`](packages/contracts/src/rpc.ts)
 - Socket admission and revocation: [`ws.ts`](apps/server/src/ws.ts)
+- Cross-origin reads and trace redaction: [`http.ts`](apps/server/src/http.ts),
+  [`server.ts`](apps/server/src/server.ts)
 - Desktop window isolation: [`DesktopWindow.ts`](apps/desktop/src/window/DesktopWindow.ts)
   (sandbox, navigation and redirects), [`ElectronSession.ts`](apps/desktop/src/electron/ElectronSession.ts)
   (web permission requests denied), [`DesktopIpc.ts`](apps/desktop/src/ipc/DesktopIpc.ts) (sender

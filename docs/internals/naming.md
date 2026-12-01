@@ -30,8 +30,8 @@ load personal shell aliases.
 ## The short form `tspell`
 
 - The prefix of secret tokens: `tspell_<type>_…`, so secret scanners and people recognize a leaked
-  token and its kind. In use: `tspell_pair_` for pairing grants (the desktop bootstrap token
-  included) and `tspell_sess_` for sessions, both formatted by
+  token and its kind. In use: `tspell_pair_` for pairing grants (the desktop app's derived
+  bootstrap tokens included) and `tspell_sess_` for session tokens, both from
   [`secretToken.ts`](../../packages/shared/src/secretToken.ts).
 - Allowed by deliberate choice where `toolspell` does not fit: service users and process names
   with length limits, short links and slugs, non-secret ID prefixes, a personal shell alias.

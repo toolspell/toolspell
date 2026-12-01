@@ -67,7 +67,10 @@ export class DesktopWindow extends Context.Service<
     /** Shows the window, or opens a new one; in the background it is never shown. */
     readonly activate: Effect.Effect<void, ElectronWindow.ElectronWindowCreateError>;
     /** A restarted server keeps the window: its session cookie stays valid and the client reconnects. */
-    readonly handleBackendReady: (token: Redacted.Redacted<string>) => Effect.Effect<void>;
+    /** A run is ready; the window pairs with the token `bootstrapToken` derives at that time. */
+    readonly handleBackendReady: (
+      bootstrapToken: Effect.Effect<Redacted.Redacted<string>>,
+    ) => Effect.Effect<void>;
     readonly handleBackendNotReady: Effect.Effect<void>;
     /** Opens an http(s) link in the system browser, which in the background would come to the front. */
     readonly openExternal: (
@@ -198,7 +201,10 @@ const make = Effect.gen(function* () {
     );
 
   /** Pair only when this profile has no live session, so restarts do not pile up sessions. */
-  const entryPath = Effect.fn("DesktopWindow.entryPath")(function* (origin: string, token: string) {
+  const entryPath = Effect.fn("DesktopWindow.entryPath")(function* (
+    origin: string,
+    bootstrapToken: Effect.Effect<Redacted.Redacted<string>>,
+  ) {
     const response = yield* electronSession.fetch(`${origin}${AUTH_SESSION_PATH}`, {
       credentials: "include",
       redirect: "error",
@@ -211,7 +217,9 @@ const make = Effect.gen(function* () {
       decodeSessionStatus(body),
       (status) => status.authenticated === true,
     );
-    return authenticated ? "/" : `/pair#token=${token}`;
+    if (authenticated) return "/";
+    // Derived now: the token the run started with may be from an earlier time window.
+    return `/pair#token=${Redacted.value(yield* bootstrapToken)}`;
   });
 
   /** Loads the app, or the startup page while the server is not ready. */
@@ -220,7 +228,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(target)) return;
     const window = target.value;
     const origins = yield* Ref.get(state.origins);
-    const token = yield* Ref.get(state.pairingToken);
+    const token = yield* Ref.get(state.bootstrapToken);
     if (Option.isNone(origins) || Option.isNone(token)) {
       return showStartupPage(window);
     }
@@ -229,9 +237,9 @@ const make = Effect.gen(function* () {
       if (web !== server) {
         yield* proveDevWeb(web, environment.devWebSecret).pipe(Effect.provide(devWebProof));
       }
-      // The run that issued the token may have exited while Vite was proving itself.
-      if (Option.getOrUndefined(yield* Ref.get(state.pairingToken)) !== token.value) return;
-      const url = `${web}${yield* entryPath(web, Redacted.value(token.value))}`;
+      // The run that was ready may have exited while Vite was proving itself.
+      if (Option.isNone(yield* Ref.get(state.bootstrapToken))) return;
+      const url = `${web}${yield* entryPath(web, token.value)}`;
       // did-fail-load reports a failed load with the retry page.
       if (!window.isDestroyed()) yield* Effect.promise(() => window.loadURL(url).catch(() => {}));
     }).pipe(
@@ -502,7 +510,7 @@ const make = Effect.gen(function* () {
     yield* electronWindow.setMain(window);
     window.on("closed", () => run(electronWindow.clearMain(window)));
     // Proving dev Vite can take minutes; activation must not wait behind it.
-    if (Option.isSome(yield* Ref.get(state.pairingToken))) run(loadApp);
+    if (Option.isSome(yield* Ref.get(state.bootstrapToken))) run(loadApp);
   }).pipe(Effect.withSpan("DesktopWindow.createMain"));
 
   const showOrCreateMain = Effect.gen(function* () {
@@ -521,12 +529,12 @@ const make = Effect.gen(function* () {
     activate: Effect.gen(function* () {
       if (yield* Ref.get(opened)) yield* showOrCreateMain;
     }).pipe(Effect.withSpan("DesktopWindow.activate")),
-    handleBackendReady: Effect.fn("DesktopWindow.handleBackendReady")(function* (token) {
-      yield* Ref.set(state.pairingToken, Option.some(token));
+    handleBackendReady: Effect.fn("DesktopWindow.handleBackendReady")(function* (bootstrapToken) {
+      yield* Ref.set(state.bootstrapToken, Option.some(bootstrapToken));
       const main = yield* electronWindow.main;
       if (Option.isSome(main) && !isAppUrl(main.value.webContents.getURL())) yield* loadApp;
     }),
-    handleBackendNotReady: Ref.set(state.pairingToken, Option.none()).pipe(
+    handleBackendNotReady: Ref.set(state.bootstrapToken, Option.none()).pipe(
       Effect.withSpan("DesktopWindow.handleBackendNotReady"),
     ),
     openExternal,

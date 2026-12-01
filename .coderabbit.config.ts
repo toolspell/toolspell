@@ -7,28 +7,30 @@ const isGated = ({ pr }: CodeRabbitContext) => !UNGATED_AUTHORS.has(pr?.authorAs
 // The enforcement points SECURITY.md lists under "Where enforcement lives"; change both together.
 const AUTH_PATHS = [
   "apps/server/src/auth/**",
-  "apps/server/src/{http,ws}.ts",
-  "packages/contracts/src/{auth,rpc,desktopIpc}.ts",
+  "apps/server/src/{http,ws,server}.ts",
+  "apps/server/src/cli/auth.ts",
+  "packages/contracts/src/{auth,rpc,environmentHttp,desktopIpc}.ts",
+  "packages/shared/src/desktopBootstrapToken.ts",
   "apps/desktop/src/preload.ts",
-  "apps/desktop/src/ipc/**",
   "apps/desktop/src/app/DesktopApp.ts",
   "apps/desktop/src/backend/readiness.ts",
   "apps/desktop/src/electron/ElectronSession.ts",
+  "apps/desktop/src/ipc/**",
   "apps/desktop/src/window/DesktopWindow.ts",
 ];
 const AUTH_DOCS = ["SECURITY.md", "docs/internals/environment-auth.md"];
 
 // A summary of SECURITY.md; change both together.
 const SECURITY_RISK = `Rate security risk by the trust model in SECURITY.md. A change is risky when it could let a finding cross one of its boundaries:
-1. An unauthenticated request reaches more than the web client's static files, /health, the session check, and pairing.
+1. An unauthenticated request reaches more than the web client's static files, /health, the environment descriptor, the session check, and pairing (the pair and token routes).
 2. A session calls an RPC its scopes do not allow, ends another session without admin, or a device grants more than it holds.
-3. A pairing token works twice, after expiry, or is recoverable from stored data.
-4. A session keeps working after revocation, including an open socket.
+3. A pairing token works twice, after expiry, or is recoverable from stored data. A session token or WebSocket ticket is forged, or signs in with a copy of the database but not the home's secrets directory. A desktop bootstrap token works outside its time windows or without the launch's secret.
+4. A session keeps working after revocation or expiry, including an open socket.
 5. A credential leaks into logs, URLs sent to the server, process listings, or child environments.
 6. Rendered content runs script in the app's origin or reaches the desktop preload bridge.
 7. The desktop window navigates to or loads an origin other than its server.
-8. A page from another origin, including another port on the same host, opens the socket or pairs.
-Intended, not a risk: the server's OS user owns the server and toolspell pair needs no credential; binding beyond loopback with --host is the user's choice; sessions last 400 days and revocation ends them; runners run with the server user's privileges.`;
+8. A page from another origin, including another port on the same host, opens the socket, pairs, reads a response with credentials, or is authenticated by the session cookie.
+Intended, not a risk: the server's OS user owns the server, so toolspell pair and toolspell auth need no credential; binding beyond loopback with --host is the user's choice; sessions last 30 days without renewing, and revocation ends them sooner; the desktop app's derived bootstrap token works repeatedly for at most a day and a half; a WebSocket ticket travels in the socket URL, works once within five minutes, and traces redact it; any origin reads the HTTP API without credentials; runners run with the server user's privileges.`;
 
 const MERGE_RISK = `Rate merge risk higher when a change touches the constraints in docs/internals/overview.md:
 - A stored event, outbox effect, or projection record gains a required field, or changes without a migration that rewrites its rows, once the first release has shipped; an event type is repurposed instead of added.

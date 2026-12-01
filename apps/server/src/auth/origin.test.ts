@@ -2,13 +2,16 @@ import { assert, describe, it } from "@effect/vitest";
 
 import { isAllowedOrigin } from "./origin.ts";
 
-const webOrigin = "http://localhost:28100";
+const trusted = {
+  webOrigin: "http://localhost:28100",
+  devAllowedOrigins: ["http://studio.tailnet.test:28100"],
+};
 
 describe("isAllowedOrigin", () => {
   it.each([
     {
       name: "the configured web origin",
-      origin: webOrigin,
+      origin: trusted.webOrigin,
       host: "127.0.0.1:24100",
       allowed: true,
     },
@@ -24,6 +27,25 @@ describe("isAllowedOrigin", () => {
       host: "127.0.0.1:3883",
       allowed: true,
     },
+    { name: "the desktop app", origin: "toolspell://app", host: "127.0.0.1:3883", allowed: true },
+    {
+      name: "the desktop app's dev build",
+      origin: "toolspell-dev://app",
+      host: "127.0.0.1:3883",
+      allowed: true,
+    },
+    {
+      name: "a configured extra dev origin",
+      origin: "http://studio.tailnet.test:28100",
+      host: "127.0.0.1:3883",
+      allowed: true,
+    },
+    {
+      name: "a custom scheme naming this server's host",
+      origin: "other-app://127.0.0.1:3883",
+      host: "127.0.0.1:3883",
+      allowed: false,
+    },
     {
       name: "another port on the same host",
       origin: "http://127.0.0.1:8080",
@@ -38,6 +60,6 @@ describe("isAllowedOrigin", () => {
     },
     { name: "a malformed Origin", origin: "null", host: "127.0.0.1:3883", allowed: false },
   ])("$name", ({ origin, host, allowed }) => {
-    assert.strictEqual(isAllowedOrigin({ origin, host, webOrigin }), allowed);
+    assert.strictEqual(isAllowedOrigin({ origin, host }, trusted), allowed);
   });
 });

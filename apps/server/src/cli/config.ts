@@ -1,0 +1,36 @@
+import { settings } from "@toolspell/shared/config";
+import { resolveHomeDir } from "@toolspell/shared/runtimeState";
+import * as Option from "effect/Option";
+import { Flag } from "effect/cli";
+
+import packageJson from "../../package.json" with { type: "json" };
+import * as ServerConfig from "../config.ts";
+
+export const homeDirFlag = Flag.String("home-dir").pipe(
+  Flag.withDescription(
+    "Data directory (default ~/.toolspell, or the checkout's .toolspell when run from source). Runtime state lives in its userdata.",
+  ),
+  Flag.withFallbackConfig(settings.TOOLSPELL_HOME),
+  Flag.optional,
+);
+
+export const serverHomeDir = (flag: Option.Option<string>) =>
+  resolveHomeDir(Option.getOrUndefined(flag), ServerConfig.serverHomeHost);
+
+/**
+ * The config of a CLI command that works on a home's storage, beside its running server or
+ * instead of one. Only the home matters; the running server's record has its origins.
+ */
+export const layerCommandConfig = (homeDir: Option.Option<string>) =>
+  ServerConfig.layer({
+    version: packageJson.version,
+    mode: "web",
+    homeDir: serverHomeDir(homeDir),
+    host: "127.0.0.1",
+    port: 0,
+    webOrigin: Option.none(),
+    staticDir: Option.none(),
+    devAllowedOrigins: [],
+    bootstrapToken: Option.none(),
+    bootstrapSecret: Option.none(),
+  });

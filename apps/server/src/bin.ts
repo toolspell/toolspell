@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ALL_AUTH_SCOPES, STANDARD_AUTH_SCOPES } from "@toolspell/contracts";
 import { settings } from "@toolspell/shared/config";
 import * as HostProcess from "@toolspell/shared/HostProcess";
-import { resolveHomeDir } from "@toolspell/shared/runtimeState";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
@@ -16,8 +15,10 @@ import * as Redacted from "effect/Redacted";
 import { Command, Flag } from "effect/cli";
 
 import packageJson from "../package.json" with { type: "json" };
-import { AuthStore } from "./auth/AuthStore.ts";
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { announceReady, readDesktopBootstrap } from "./bootstrap.ts";
+import { authCommand } from "./cli/auth.ts";
+import { homeDirFlag, layerCommandConfig, serverHomeDir } from "./cli/config.ts";
 import * as ServerConfig from "./config.ts";
 import { endWithLauncher } from "./lifeline.ts";
 import * as RuntimeState from "./persistence/RuntimeState.ts";
@@ -26,13 +27,6 @@ import * as Server from "./server.ts";
 
 const DEFAULT_PORT = 3883;
 
-const homeDirFlag = Flag.String("home-dir").pipe(
-  Flag.withDescription(
-    "Data directory (default ~/.toolspell, or the checkout's .toolspell when run from source). Runtime state lives in its userdata.",
-  ),
-  Flag.withFallbackConfig(settings.TOOLSPELL_HOME),
-  Flag.optional,
-);
 const webOriginFlag = Flag.String("web-origin").pipe(
   Flag.withDescription("Origin the browser opens, for printed links. Defaults to this server."),
   Flag.withFallbackConfig(settings.TOOLSPELL_WEB_URL.pipe(Config.map((url) => url.origin))),
@@ -49,6 +43,15 @@ const hostFlag = Flag.String("host").pipe(
   ),
   Flag.withFallbackConfig(settings.TOOLSPELL_HOST),
   Flag.withDefault("127.0.0.1"),
+);
+const devAllowedOrigins = settings.TOOLSPELL_DEV_ALLOWED_ORIGINS.pipe(
+  Config.withDefault(""),
+  Config.map((value) =>
+    value
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter((origin) => origin.length > 0),
+  ),
 );
 const bootstrapFdFlag = Flag.Int("bootstrap-fd").pipe(
   Flag.withDescription(
@@ -67,9 +70,6 @@ const bundledClientDir = Effect.gen(function* () {
     : Option.none<string>();
 });
 
-const serverHomeDir = (flag: Option.Option<string>) =>
-  resolveHomeDir(Option.getOrUndefined(flag), ServerConfig.serverHomeHost);
-
 const pairCommand = Command.make(
   "pair",
   {
@@ -84,24 +84,14 @@ const pairCommand = Command.make(
       // Before storage opens, so pair never creates or migrates a home no server uses.
       const server = yield* RuntimeState.findRunning();
       const grant = yield* Effect.gen(function* () {
-        const auth = yield* AuthStore;
-        return yield* auth.createPairingGrant(flags.admin ? ALL_AUTH_SCOPES : STANDARD_AUTH_SCOPES);
-      }).pipe(Effect.provide(Server.layerAuth));
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        return yield* auth.createPairingGrant({
+          scopes: flags.admin ? ALL_AUTH_SCOPES : STANDARD_AUTH_SCOPES,
+          subject: EnvironmentAuth.AUTH_SUBJECTS.pairingLink,
+        });
+      }).pipe(Effect.provide(Server.layerAuthBesideServer));
       yield* Console.log(`pairingUrl: ${server.webOrigin}/pair#token=${grant.token}`);
-    }).pipe(
-      Effect.provide(
-        ServerConfig.layer({
-          version: packageJson.version,
-          homeDir: serverHomeDir(flags.homeDir),
-          // Only the home matters here; the running server's file has its origins.
-          host: "127.0.0.1",
-          port: 0,
-          webOrigin: Option.none(),
-          staticDir: Option.none(),
-          bootstrapToken: Option.none(),
-        }),
-      ),
-    ),
+    }).pipe(Effect.provide(layerCommandConfig(flags.homeDir))),
 ).pipe(
   Command.withDescription(
     "Print a one-time link that pairs another browser or device with the running server.",
@@ -127,6 +117,7 @@ const serverCommand = Command.make(
       const launched = Option.getOrUndefined(bootstrap);
       const config = ServerConfig.layer({
         version: packageJson.version,
+        mode: launched?.mode ?? "web",
         homeDir: serverHomeDir(
           launched?.home === undefined ? flags.homeDir : Option.some(launched.home),
         ),
@@ -134,8 +125,12 @@ const serverCommand = Command.make(
         port: launched?.port ?? flags.port,
         webOrigin: flags.webOrigin,
         staticDir: yield* bundledClientDir,
+        devAllowedOrigins: yield* devAllowedOrigins,
         bootstrapToken: Option.map(bootstrap, ({ bootstrapToken }) =>
           Redacted.make(bootstrapToken),
+        ),
+        bootstrapSecret: Option.flatMap(bootstrap, ({ bootstrapSecret }) =>
+          Option.map(Option.fromUndefinedOr(bootstrapSecret), Redacted.make),
         ),
       });
       // A child that inherited it would run an Electron app as plain Node.
@@ -151,7 +146,7 @@ const serverCommand = Command.make(
     }),
 ).pipe(
   Command.withDescription("Run the Toolspell server."),
-  Command.withSubcommands([pairCommand]),
+  Command.withSubcommands([pairCommand, authCommand]),
 );
 
 // Logs go to stdout and stderr, which may be a closed launcher pipe or a full disk. Node raises a

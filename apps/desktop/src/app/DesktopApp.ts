@@ -212,17 +212,14 @@ const session = Effect.gen(function* () {
     // not hand it the session cookie.
     yield* electronSession.cancelRequestsWhile(
       [`${web}/*`, `${web.replace(/^http/, "ws")}/*`],
-      () => Option.isNone(Ref.getUnsafe(state.pairingToken)),
+      () => Option.isNone(Ref.getUnsafe(state.bootstrapToken)),
     );
     yield* backend.start({
       port,
       // Only once the main window loads the app, so the recovery window never closes into nothing.
-      onReady: (token) =>
-        desktopWindow
-          .handleBackendReady(token)
-          .pipe(
-            Effect.andThen(SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" })),
-          ),
+      onReady: desktopWindow
+        .handleBackendReady(backend.currentBootstrapToken)
+        .pipe(Effect.andThen(SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" }))),
       onExit: desktopWindow.handleBackendNotReady,
       onFatal: (error) => onBackendFatal(error).pipe(Effect.provide(context)),
       onStartupFailure: (failure) =>
