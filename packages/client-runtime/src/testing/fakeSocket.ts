@@ -80,11 +80,13 @@ export class FakeWebSocket implements Socket.WebSocketLike {
 /**
  * Accepts a fake socket and serves it with `serve`, an RPC server on the socket's protocol, through
  * the same JSON framing a real socket carries. Closing `scope` closes the socket from the server.
+ * `outbound` may rewrite each frame on its way to the client.
  */
 export const serveRpcSocket = Effect.fnUntraced(function* (
   socket: FakeWebSocket,
   serve: (protocol: RpcServer.Protocol["Service"]) => Effect.Effect<never>,
   scope: Scope.Closeable,
+  outbound: (frame: string | Uint8Array) => string | Uint8Array = (frame) => frame,
 ) {
   const context = yield* Effect.context<never>();
   const inbound = yield* Queue.unbounded<string | Uint8Array, Socket.SocketError>();
@@ -93,7 +95,7 @@ export const serveRpcSocket = Effect.fnUntraced(function* (
   const write = (chunk: string | Uint8Array | Socket.CloseEvent) =>
     Effect.sync(() => {
       if (Socket.isCloseEvent(chunk)) socket.closeFromServer(chunk.code);
-      else socket.receive(chunk);
+      else socket.receive(outbound(chunk));
     });
   const serverSocket = Socket.make({
     reader: Effect.succeed({

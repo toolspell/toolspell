@@ -105,6 +105,17 @@ describe("presentConnection", () => {
     assert.strictEqual(revoked.access.status, "unpaired");
   });
 
+  it("leaves the app after a sign-out until a newer session answers", () => {
+    const connected = presentConnection(connecting, state("connected"), prepared(["read"]));
+    const signedOut = presentConnection(connected, state("connected"), prepared(["read"]), 1);
+    assert.strictEqual(signedOut.access.status, "connecting");
+    const lost = presentConnection(signedOut, state("backoff"), Option.none(), 1);
+    assert.strictEqual(lost.access.status, "connecting");
+    const next = { ...state("connected"), generation: 2 };
+    const back = presentConnection(lost, next, prepared(["read"]), 1);
+    assert.strictEqual(back.access.status, "paired");
+  });
+
   it.each([
     ["unpaired", new ConnectionUnpairedError({ environmentId, pairable: true })],
     ["incompatible", new ConnectionIncompatibleError({ environmentId, serverProtocolVersion: 2 })],

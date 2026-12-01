@@ -207,6 +207,75 @@ describe("live views over the wire", () => {
       assert.strictEqual(environment.record.commands.length, 1);
     }),
   );
+
+  it.effect("a pairing link grants only the scopes it was created with", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.connectionAtom);
+      yield* client.connection("connected");
+
+      client.registry.set(client.atoms.createPairingGrantAtom, ["read"]);
+      const grant = yield* AtomRegistry.getResult(
+        client.registry,
+        client.atoms.createPairingGrantAtom,
+        { suspendOnWaiting: true },
+      );
+      client.registry.set(client.atoms.pairAtom, grant.token);
+      const session = yield* AtomRegistry.getResult(client.registry, client.atoms.pairAtom, {
+        suspendOnWaiting: true,
+      });
+      assert.deepStrictEqual(session.scopes, ["read"]);
+    }),
+  );
+
+  it.effect("a command fails at once while the server has not answered who it is", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      environment.goOffline();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.accessAtom);
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === "unreachable");
+
+      client.registry.set(client.atoms.dispatchAtom, {
+        type: "workspace.rename",
+        commandId: CommandId.make("command-offline"),
+        workspaceId: DOCS_WORKSPACE_ID,
+        name: "Documentation",
+      });
+      const error = yield* AtomRegistry.getResult(client.registry, client.atoms.dispatchAtom, {
+        suspendOnWaiting: true,
+      }).pipe(Effect.flip);
+      assert.strictEqual(error._tag, "EnvironmentRpcUnavailableError");
+
+      // Reconnecting never replays it.
+      environment.comeBack();
+      yield* TestClock.adjust("5 seconds");
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === "paired");
+      assert.deepStrictEqual(environment.record.commands, []);
+    }),
+  );
+
+  it.effect.each([
+    { server: "answers", offline: false, status: "unpaired" },
+    { server: "cannot be reached afterwards", offline: true, status: "unreachable" },
+  ] as const)("a sign-out leaves the app when the server $server", ({ offline, status }) =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      yield* client.mount(client.atoms.workspacesAtom);
+      yield* client.mount(client.atoms.accessAtom);
+      yield* client.view(client.atoms.workspacesAtom, (view) => view.workspaces.length > 0);
+
+      client.registry.set(client.atoms.signOutAtom, undefined);
+      yield* AtomRegistry.getResult(client.registry, client.atoms.signOutAtom, {
+        suspendOnWaiting: true,
+      });
+      if (offline) environment.goOffline();
+      yield* TestClock.adjust("1 second");
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === status);
+    }),
+  );
 });
 
 describe("bearer credentials over the wire", () => {
@@ -291,6 +360,20 @@ describe("finding the environment over the wire", () => {
       yield* TestClock.adjust("5 seconds");
       yield* client.until(client.atoms.accessAtom, paired);
     }),
+  );
+
+  it.effect.each(["value", "frame"] as const)(
+    "asks for an update instead of retrying when the server's %s cannot be decoded",
+    (unreadableReplies) =>
+      Effect.gen(function* () {
+        const environment = makeFakeEnvironment({ unreadableReplies });
+        const client = yield* connect(environment);
+        yield* client.mount(client.atoms.accessAtom);
+        yield* client.until(client.atoms.accessAtom, (access) => access.status === "incompatible");
+
+        yield* TestClock.adjust("5 minutes");
+        assert.strictEqual(environment.record.socketUrls.length, 1);
+      }),
   );
 
   it.effect("starts views over from a snapshot when another environment answers", () =>

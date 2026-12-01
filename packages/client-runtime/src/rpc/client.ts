@@ -10,9 +10,10 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcProtocolClient } from "./protocol.ts";
 
+/** No live session; `environmentId` is absent while the primary environment has not answered. */
 export class EnvironmentRpcUnavailableError extends Schema.TaggedError<EnvironmentRpcUnavailableError>()(
   "EnvironmentRpcUnavailableError",
-  { environmentId: EnvironmentId },
+  { environmentId: Schema.optional(EnvironmentId) },
 ) {
   override get message() {
     return "The Toolspell server is not connected. Try again once it is back.";

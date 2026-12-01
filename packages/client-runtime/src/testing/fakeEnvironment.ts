@@ -159,6 +159,11 @@ export interface FakeEnvironmentOptions {
   readonly protocolVersion?: number;
   /** Replaces the default workspaces and jobs. */
   readonly seed?: ReadonlyArray<DomainEvent>;
+  /**
+   * Answers on the client's protocol in a way it cannot decode, as a newer server whose replies
+   * changed shape: a `value` that does not match its schema, or a `frame` that is no JSON.
+   */
+  readonly unreadableReplies?: "value" | "frame";
 }
 
 export type FakeEnvironment = ReturnType<typeof makeFakeEnvironment>;
@@ -174,7 +179,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   const protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
 
   const sessions: Array<FakeSession> = [];
-  const pairingTokens = new Set<string>();
+  const pairingTokens = new Map<string, ReadonlyArray<AuthScope>>();
   const tickets = new Map<string, { readonly session: FakeSession; spent: boolean }>();
   const connections = new Set<FakeConnection>();
   const listeners = new Set<(envelope: EventEnvelope) => void>();
@@ -218,7 +223,10 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   };
   for (const event of options.seed ?? defaultSeed) emit(event);
 
-  const openSession = (method: ServerAuthSessionMethod, scopes = ALL_AUTH_SCOPES) => {
+  const openSession = (
+    method: ServerAuthSessionMethod,
+    scopes: ReadonlyArray<AuthScope> = ALL_AUTH_SCOPES,
+  ) => {
     const session: FakeSession = {
       id: AuthSessionId.make(nextId("session")),
       token: nextId("token"),
@@ -311,14 +319,15 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
       HttpApiBuilder.group(EnvironmentHttpApi, "auth", (handlers) =>
         handlers
           .handle("pair", ({ payload }) => {
-            if (!pairingTokens.delete(payload.token)) {
+            const scopes = pairingTokens.get(payload.token);
+            if (scopes === undefined || !pairingTokens.delete(payload.token)) {
               return Effect.fail(
                 new EnvironmentHttpUnauthorizedError({
                   message: "This pairing link is invalid, expired or already used.",
                 }),
               );
             }
-            const session = openSession("browser-session-cookie");
+            const session = openSession("browser-session-cookie", scopes);
             browserCookie = session.token;
             return Effect.succeed(sessionStatus(session));
           })
@@ -326,12 +335,13 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
             authorization().pipe(Effect.map((header) => sessionStatus(sessionOf(header)))),
           )
           .handle("token", ({ payload }) => {
-            if (!pairingTokens.delete(payload.subject_token)) {
+            const scopes = pairingTokens.get(payload.subject_token);
+            if (scopes === undefined || !pairingTokens.delete(payload.subject_token)) {
               return Effect.fail(
                 new EnvironmentHttpUnauthorizedError({ message: "Unknown bootstrap credential." }),
               );
             }
-            const session = openSession("bearer-access-token");
+            const session = openSession("bearer-access-token", scopes);
             return Effect.succeed({
               access_token: session.token,
               issued_token_type: AuthAccessTokenType,
@@ -503,7 +513,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
         "auth.createPairingGrant": ({ scopes }) =>
           Effect.sync(() => {
             const token = nextId("pairing");
-            pairingTokens.add(token);
+            pairingTokens.set(token, scopes);
             return { token, scopes, expiresAt: SEEDED_AT + 600_000 };
           }),
         "auth.listSessions": () =>
@@ -537,6 +547,15 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
       }),
     );
 
+  const outbound = (frame: string | Uint8Array) => {
+    if (options.unreadableReplies === undefined || typeof frame !== "string") return frame;
+    const message = JSON.parse(frame);
+    if (message._tag !== "Exit" || message.exit._tag !== "Success") return frame;
+    return options.unreadableReplies === "frame"
+      ? "{not json"
+      : JSON.stringify({ ...message, exit: { ...message.exit, value: { unreadable: true } } });
+  };
+
   const accept = Effect.fnUntraced(function* (socket: FakeWebSocket, layerScope: Scope.Scope) {
     record.socketUrls.push(socket.url);
     const url = new URL(socket.url);
@@ -567,6 +586,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
           Effect.provide(rpcHandlers(session)),
         ),
       scope,
+      outbound,
     );
   });
 
@@ -617,7 +637,8 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     /** Answers again after `goOffline`, as a server that came back up. */
     comeBack: () => void (reachable = true),
     /**
-     * Leaves HTTP requests unanswered until `answerRequests`; resolves once the first one hangs.
+     * Leaves HTTP requests unanswered, as a hung server, until the client aborts them. Requests
+     * after `answerRequests` get answers. Resolves once the first one hangs.
      */
     stallRequests: () =>
       new Promise<void>((resolve) => {

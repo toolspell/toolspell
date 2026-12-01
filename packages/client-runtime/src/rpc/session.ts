@@ -4,23 +4,32 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
-import { ConnectionTransientError, type PreparedConnection } from "../connection/model.ts";
+import {
+  ConnectionIncompatibleError,
+  ConnectionTransientError,
+  type PreparedConnection,
+} from "../connection/model.ts";
+import { isProtocolDefect } from "../errors/transport.ts";
 import { makeRpcProtocolClient, PING_TIMEOUT, type RpcProtocolClient } from "./protocol.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
+
+/** An answer this client cannot decode is incompatible: every reconnect would get the same. */
+type SessionProbeError = ConnectionTransientError | ConnectionIncompatibleError;
 
 /** One socket. It never reopens: the supervisor replaces the whole session instead. */
 export interface RpcSession {
   readonly client: RpcProtocolClient;
   /** Succeeds once the server answered a request on this socket. */
-  readonly ready: Effect.Effect<void, ConnectionTransientError>;
+  readonly ready: Effect.Effect<void, SessionProbeError>;
   /** Asks the server for a fresh answer, to tell a live socket from one that died unseen. */
-  readonly probe: Effect.Effect<void, ConnectionTransientError>;
+  readonly probe: Effect.Effect<void, SessionProbeError>;
   /** Fails when the socket closes. */
   readonly closed: Effect.Effect<never, ConnectionTransientError>;
 }
@@ -82,10 +91,18 @@ const make = Effect.gen(function* () {
     );
     const protocol = yield* Layer.build(layerProtocol);
     const client = yield* makeRpcProtocolClient.pipe(Effect.provide(protocol));
+    const unreadable = () => new ConnectionIncompatibleError({ environmentId });
+    // A frame that does not parse fails the call; a reply whose value does not match its schema
+    // dies with the decode error.
     const probe = client("server.getInfo", undefined).pipe(
       Effect.asVoid,
-      Effect.mapError(
-        (cause) => new ConnectionTransientError({ environmentId, reason: "transport", cause }),
+      Effect.mapError((cause) =>
+        isProtocolDefect(cause)
+          ? unreadable()
+          : new ConnectionTransientError({ environmentId, reason: "transport", cause }),
+      ),
+      Effect.catchDefect((defect) =>
+        Schema.isSchemaError(defect) ? Effect.fail(unreadable()) : Effect.die(defect),
       ),
     );
     return {

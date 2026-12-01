@@ -48,13 +48,18 @@ export class ConnectionUnpairedError extends Schema.TaggedError<ConnectionUnpair
   }
 }
 
-/** The server speaks another protocol version; the client needs an update. */
+/**
+ * The server speaks another protocol version, or answered on this one in a shape this client
+ * cannot decode (`serverProtocolVersion` absent); the client needs an update.
+ */
 export class ConnectionIncompatibleError extends Schema.TaggedError<ConnectionIncompatibleError>()(
   "ConnectionIncompatibleError",
-  { environmentId: EnvironmentId, serverProtocolVersion: Schema.Int },
+  { environmentId: EnvironmentId, serverProtocolVersion: Schema.optional(Schema.Int) },
 ) {
   override get message() {
-    return `The Toolspell server speaks protocol ${this.serverProtocolVersion}.`;
+    return this.serverProtocolVersion === undefined
+      ? "The Toolspell server sent an answer this client cannot read."
+      : `The Toolspell server speaks protocol ${this.serverProtocolVersion}.`;
   }
 }
 

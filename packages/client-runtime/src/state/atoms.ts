@@ -9,6 +9,7 @@ import {
   type RpcMethod,
   type WorkspaceId,
 } from "@toolspell/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
@@ -25,7 +26,7 @@ import type { PreparedConnection, SupervisorConnectionState } from "../connectio
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
-import { currentClient, followSessions } from "../rpc/client.ts";
+import { currentClient, EnvironmentRpcUnavailableError, followSessions } from "../rpc/client.ts";
 import { makeEnvironmentHttpApiClient } from "../rpc/http.ts";
 import type { RpcProtocolClient } from "../rpc/protocol.ts";
 import { resubscribeOnTransportFailure } from "./resubscribe.ts";
@@ -62,12 +63,24 @@ const UNREACHABLE: ConnectionView = { access: { status: "unreachable" }, connect
 const sameScopes = (a: ReadonlyArray<AuthScope>, b: ReadonlyArray<AuthScope>) =>
   a.length === b.length && a.every((scope, index) => scope === b[index]);
 
-/** What the UI shows for a supervisor state. Unchanged answers keep their identity. */
+/**
+ * What the UI shows for a supervisor state. Unchanged answers keep their identity. After a
+ * sign-out, nothing up to `signedOutGeneration` counts as paired: the app leaves at once, even
+ * when the server cannot be reached to say so, and the next session decides.
+ */
 export const presentConnection = (
   previous: ConnectionView,
   state: SupervisorConnectionState,
   prepared: Option.Option<PreparedConnection>,
+  signedOutGeneration?: number,
 ): ConnectionView => {
+  if (signedOutGeneration !== undefined && state.generation <= signedOutGeneration) {
+    return presentConnection(
+      previous.access.status === "paired" ? CONNECTING : previous,
+      state.phase === "connected" ? { ...state, phase: "connecting", lastFailure: null } : state,
+      prepared,
+    );
+  }
   const paired = previous.access.status === "paired" ? previous.access : undefined;
   switch (state.phase) {
     case "connected": {
@@ -113,7 +126,7 @@ export const presentConnection = (
       ) {
         return previous;
       }
-      return state.phase === "connecting" && state.lastFailure === null ? CONNECTING : UNREACHABLE;
+      return state.lastFailure === null ? CONNECTING : UNREACHABLE;
   }
 };
 
@@ -203,7 +216,13 @@ export const makeToolspellAtoms = <ER>(
     )
     .pipe(Atom.keepAlive);
 
-  const supervisorViews = (initial: ConnectionView) =>
+  /** The supervisor whose session this client signed out of, and that session's generation. */
+  const signedOutAtom = Atom.make<{
+    readonly supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+    readonly generation: number;
+  } | null>(null).pipe(Atom.keepAlive);
+
+  const supervisorViews = (initial: ConnectionView, signedOut: Atom.Type<typeof signedOutAtom>) =>
     EnvironmentSupervisor.EnvironmentSupervisor.pipe(
       Effect.map((supervisor) =>
         SubscriptionRef.changes(supervisor.state).pipe(
@@ -215,7 +234,12 @@ export const makeToolspellAtoms = <ER>(
           Stream.mapAccum(
             () => initial,
             (previous, [state, prepared]) => {
-              const next = presentConnection(previous, state, prepared);
+              const next = presentConnection(
+                previous,
+                state,
+                prepared,
+                signedOut?.supervisor === supervisor ? signedOut.generation : undefined,
+              );
               return [next, [next]] as const;
             },
           ),
@@ -225,8 +249,9 @@ export const makeToolspellAtoms = <ER>(
     );
 
   const connectionViewAtom = runtime
-    .atom((get) =>
-      Stream.unwrap(
+    .atom((get) => {
+      const signedOut = get(signedOutAtom);
+      return Stream.unwrap(
         Effect.gen(function* () {
           const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
           const environmentId = yield* get.result(primaryAtom);
@@ -235,10 +260,10 @@ export const makeToolspellAtoms = <ER>(
             Option.flatMap(AsyncResult.value),
             Option.getOrElse(() => CONNECTING),
           );
-          return registry.runStream(environmentId, supervisorViews(previous));
+          return registry.runStream(environmentId, supervisorViews(previous, signedOut));
         }),
-      ).pipe(Stream.orElseSucceed(() => UNREACHABLE)),
-    )
+      ).pipe(Stream.orElseSucceed(() => UNREACHABLE));
+    })
     .pipe(Atom.keepAlive);
 
   const currentViewAtom = Atom.make((get) =>
@@ -270,15 +295,18 @@ export const makeToolspellAtoms = <ER>(
     }),
   );
 
-  // `primary` is `get.result(primaryAtom)`, so a call waits for the registration. Untraced: each
-  // caller's own span covers it.
-  const inPrimary = Effect.fnUntraced(function* <A, E, PE>(
-    primary: Effect.Effect<EnvironmentId, PE>,
-    request: (client: RpcProtocolClient) => Effect.Effect<A, E>,
+  // A call never waits for the primary environment, as it never waits for a session: it fails at
+  // once and the caller retries. Untraced: each caller's own span covers it.
+  const inPrimary = Effect.fnUntraced(function* <A, E>(
+    get: Atom.FnContext,
+    request: (
+      client: RpcProtocolClient,
+    ) => Effect.Effect<A, E, EnvironmentSupervisor.EnvironmentSupervisor>,
   ) {
+    const primary = get(primaryAtom);
+    if (!AsyncResult.isSuccess(primary)) return yield* new EnvironmentRpcUnavailableError({});
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    const environmentId = yield* primary;
-    return yield* registry.run(environmentId, Effect.flatMap(currentClient(), request));
+    return yield* registry.run(primary.value, Effect.flatMap(currentClient(), request));
   });
 
   const followPrimary = <A, E, PE>(
@@ -346,9 +374,7 @@ export const makeToolspellAtoms = <ER>(
 
   const dispatchAtom = runtime.fn(
     Effect.fn("Toolspell.dispatch")(function* (command: ClientCommand, get: Atom.FnContext) {
-      return yield* inPrimary(get.result(primaryAtom), (client) =>
-        client("commands.dispatch", command),
-      );
+      return yield* inPrimary(get, (client) => client("commands.dispatch", command));
     }),
   );
 
@@ -357,17 +383,13 @@ export const makeToolspellAtoms = <ER>(
       scopes: ReadonlyArray<AuthScope>,
       get: Atom.FnContext,
     ) {
-      return yield* inPrimary(get.result(primaryAtom), (client) =>
-        client("auth.createPairingGrant", { scopes }),
-      );
+      return yield* inPrimary(get, (client) => client("auth.createPairingGrant", { scopes }));
     }),
   );
 
   const revokeSessionAtom = runtime.fn(
     Effect.fn("Toolspell.revokeSession")(function* (sessionId: AuthSessionId, get: Atom.FnContext) {
-      yield* inPrimary(get.result(primaryAtom), (client) =>
-        client("auth.revokeSession", { sessionId }),
-      );
+      yield* inPrimary(get, (client) => client("auth.revokeSession", { sessionId }));
       const registry = yield* AtomRegistry.AtomRegistry;
       registry.refresh(sessionsAtom);
     }),
@@ -376,7 +398,17 @@ export const makeToolspellAtoms = <ER>(
   /** Ends this client's own session. The server closes its socket, and the pairing screen follows. */
   const signOutAtom = runtime.fn(
     Effect.fn("Toolspell.signOut")(function* (_: void, get: Atom.FnContext) {
-      yield* inPrimary(get.result(primaryAtom), (client) => client("auth.signOut", undefined));
+      yield* inPrimary(get, (client) =>
+        Effect.gen(function* () {
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          const { generation } = yield* SubscriptionRef.get(supervisor.state);
+          // The server ends the session and then its socket, which can drop the answer.
+          yield* client("auth.signOut", undefined).pipe(
+            Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.void),
+          );
+          get.set(signedOutAtom, { supervisor, generation });
+        }),
+      );
     }),
   );
 

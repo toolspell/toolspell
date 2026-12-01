@@ -35,7 +35,13 @@ function RootScreen() {
   const retry = useAtomSet(atoms.retryAtom);
   const pairError = useAtomValue(pairingErrorAtom);
 
-  if (access.status === "connecting") return <Centered>Connecting…</Centered>;
+  if (access.status === "connecting") {
+    return (
+      <Centered>
+        <ConnectingStatus />
+      </Centered>
+    );
+  }
   if (access.status === "unreachable") {
     return (
       <Centered>
@@ -86,6 +92,13 @@ function RootScreen() {
     );
   }
   return <AppShell />;
+}
+
+// Connecting is usually fast, so its text waits and never flashes.
+function ConnectingStatus() {
+  const visible = useDelayedStatus(true);
+  if (!visible) return null;
+  return <p role="status">Connecting…</p>;
 }
 
 function AppShell() {
