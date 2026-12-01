@@ -3,7 +3,7 @@
     "plugins": [
       {
         "name": "@effect/language-service",
-        "namespaceImportPackages": ["@effect/platform-node", "@effect/sql-sqlite-node", "effect"],
+        "namespaceImportPackages": ["@effect/platform-node", "effect"],
         "effectFn": ["span", "inferred-span", "suggested-span"],
         "diagnosticSeverity": {
           "abortControllerInEffect": "error",

@@ -9,6 +9,7 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+  CLIENT_TRACES_PATH,
   EnvironmentDescriptor,
   PROTOCOL_QUERY_PARAM,
   PROTOCOL_VERSION,
@@ -27,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -43,6 +45,8 @@ import {
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
+import * as OtlpSerialization from "effect/observability/OtlpSerialization";
+import type { ClientSpanRecord } from "@toolspell/shared/observability";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -52,7 +56,8 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as ServerConfig from "./config.ts";
-import { MAX_REQUEST_BYTES, routes, staticRoutes } from "./http.ts";
+import { CLIENT_TRACES_MAX_BYTES, MAX_REQUEST_BYTES, routes, staticRoutes } from "./http.ts";
+import * as ClientTraces from "./observability/ClientTraces.ts";
 import * as FakeRunner from "./runners/FakeRunner.ts";
 import { layerHttpServer, layerServing } from "./server.ts";
 import { layerServicesTest } from "./testkit.ts";
@@ -891,9 +896,11 @@ describe("cross-origin requests", () => {
 describe("request traces", () => {
   // Read once the test ran: a server span records its URL when the request ends.
   const urls: Array<() => ReadonlyArray<unknown>> = [];
+  const spans: Array<Tracer.NativeSpan> = [];
   const tracer = Tracer.make({
     span: (options) => {
       const span = new Tracer.NativeSpan(options);
+      spans.push(span);
       urls.push(() => [span.attributes.get("url.full"), span.attributes.get("url.query")]);
       return span;
     },
@@ -908,6 +915,40 @@ describe("request traces", () => {
         assert.include(recorded, `${WS_TICKET_QUERY_PARAM}=`);
         assert.notInclude(recorded, "secret-ticket");
       }),
+    );
+
+    it.effect("leave health checks and the client's files untraced", () =>
+      Effect.gen(function* () {
+        const serverSpans = () => spans.filter((span) => span.kind === "server").length;
+        for (const path of ["/health", "/favicon.svg", "/assets/index-Bx3_k9-Q.js"]) {
+          const before = serverSpans();
+          yield* send("GET", path, {});
+          assert.strictEqual(serverSpans(), before, path);
+        }
+        const before = serverSpans();
+        yield* send("GET", "/.well-known/toolspell/environment", {});
+        assert.strictEqual(serverSpans(), before + 1);
+      }),
+    );
+
+    // The socket's span lasts as long as the connection; a trace per call stays small.
+    it.effect("an RPC call is its own trace, linked to its socket's", () =>
+      Effect.gen(function* () {
+        const client = yield* rpcClient({
+          headers: { cookie: (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie },
+        });
+        yield* client("server.getInfo", undefined);
+        const call = spans.find((span) => span.name === "ws.rpc.server.getInfo");
+        assert.isDefined(call);
+        assert.isTrue(Option.isNone(call!.parent));
+        const [link] = call!.links;
+        assert.isDefined(link);
+        assert.notStrictEqual(link!.span.traceId, call!.traceId);
+        // The socket's request span, still open while the socket is.
+        const socketSpan = link!.span as Tracer.NativeSpan;
+        assert.strictEqual(socketSpan.kind, "server");
+        assert.strictEqual(socketSpan.status._tag, "Started");
+      }).pipe(Effect.scoped),
     );
   });
 });
@@ -961,14 +1002,18 @@ describe("socket keepalive", () => {
         const { socket, closed } = yield* openSocket({
           headers: { cookie: (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie },
         });
-        const frames: Array<unknown> = [];
-        socket.addEventListener("message", (event) => frames.push(JSON.parse(String(event.data))));
+        const frames = yield* Queue.unbounded<unknown>();
+        socket.addEventListener("message", (event) =>
+          Queue.offerUnsafe(frames, JSON.parse(String(event.data))),
+        );
+        // Compressed frames arrive asynchronously, so each interval waits for its own frame.
         yield* TestClock.adjust(KEEPALIVE_INTERVAL);
+        assert.deepStrictEqual(yield* Queue.take(frames), { _tag: "Pong" });
         yield* TestClock.adjust(KEEPALIVE_INTERVAL);
-        // Frames the server sent before the close handshake arrive before the close.
+        assert.deepStrictEqual(yield* Queue.take(frames), { _tag: "Pong" });
         socket.close();
         yield* closed;
-        assert.deepStrictEqual(frames, [{ _tag: "Pong" }, { _tag: "Pong" }]);
+        assert.strictEqual(yield* Queue.size(frames), 0);
       }).pipe(Effect.scoped),
     );
   });
@@ -1001,4 +1046,93 @@ describe("ready signal", () => {
       assert.strictEqual(origin, yield* serverOrigin.pipe(Effect.provide(context)));
     }).pipe(Effect.scoped),
   );
+});
+
+describe("client spans", () => {
+  const recorded: Array<ClientSpanRecord> = [];
+  const layerCollecting = loopbackWith().pipe(
+    Layer.provide(
+      Layer.effect(
+        ClientTraces.ClientTraces,
+        ClientTraces.make((records) => recorded.push(...records), Option.none()),
+      ).pipe(Layer.provide(Layer.mergeAll(FetchHttpClient.layer, OtlpSerialization.layerJson))),
+    ),
+  );
+  const exportRequest = (name: string, padding = 0) =>
+    JSON.stringify({
+      resourceSpans: [
+        {
+          resource: { attributes: [] },
+          scopeSpans: [
+            {
+              scope: { name: "effect" },
+              spans: [
+                {
+                  traceId: "a".repeat(32),
+                  spanId: "b".repeat(16),
+                  name,
+                  kind: 1,
+                  startTimeUnixNano: "1000000",
+                  endTimeUnixNano: "2000000",
+                  attributes: [{ key: "padding", value: { stringValue: " ".repeat(padding) } }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  const post = (body: string, headers: Record<string, string>) =>
+    Effect.flatMap(serverOrigin, (origin) =>
+      HttpClientRequest.post(`${origin}${CLIENT_TRACES_PATH}`).pipe(
+        HttpClientRequest.setHeaders(headers),
+        HttpClientRequest.bodyText(body, "application/json"),
+        HttpClient.execute,
+      ),
+    );
+
+  it.layer(layerCollecting, { excludeTestServices: true })((it) => {
+    it.effect("takes an operating session's spans, past the usual body cap", () =>
+      Effect.gen(function* () {
+        const { authorization } = yield* bearerSession(STANDARD_AUTH_SCOPES);
+        // Over the 64 KiB every other route takes; a span batch may be that large.
+        const body = exportRequest("web.render", MAX_REQUEST_BYTES);
+        const response = yield* post(body, { authorization });
+        assert.strictEqual(response.status, 204);
+        assert.deepStrictEqual(
+          recorded.map((record) => record.name),
+          ["web.render"],
+        );
+      }),
+    );
+
+    it.effect.each([
+      { name: "no credential", scopes: undefined, body: "valid", status: 401 },
+      { name: "a read-only session", scopes: ["read"], body: "valid", status: 403 },
+      {
+        name: "a body that is no OTLP export",
+        scopes: ["read", "operate"],
+        body: "{}x",
+        status: 400,
+      },
+      { name: "a body over the cap", scopes: ["read", "operate"], body: "huge", status: 413 },
+    ] as const)("refuses $name with $status", (row) =>
+      Effect.gen(function* () {
+        const before = recorded.length;
+        const headers =
+          row.scopes === undefined
+            ? {}
+            : { authorization: (yield* bearerSession(row.scopes)).authorization };
+        const body =
+          row.body === "valid"
+            ? exportRequest("refused")
+            : row.body === "huge"
+              ? exportRequest("refused", CLIENT_TRACES_MAX_BYTES)
+              : row.body;
+        const response = yield* post(body, headers);
+        assert.strictEqual(response.status, row.status);
+        assert.strictEqual(recorded.length, before);
+      }),
+    );
+  });
 });

@@ -2,12 +2,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import type { DatabaseMigrationProgress } from "@toolspell/contracts";
 import { SERVER_EXIT_CODE_HOME_IN_USE } from "@toolspell/contracts/desktop";
 import { DesktopBackendBootstrap } from "@toolspell/contracts/desktopBootstrap";
 import {
   DESKTOP_BOOTSTRAP_TOKEN_WINDOW_MS,
   isValidDesktopBootstrapToken,
 } from "@toolspell/shared/desktopBootstrapToken";
+import {
+  DATABASE_MIGRATION_PROGRESS_MESSAGE,
+  DATABASE_MIGRATIONS_FINISHED_MESSAGE,
+  DATABASE_MIGRATIONS_STARTED_MESSAGE,
+} from "@toolspell/shared/databaseMigrationLog";
 import * as HostProcess from "@toolspell/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -41,6 +47,8 @@ interface FakeServer {
   readonly command: ChildProcess.StandardCommand;
   readonly bootstrap: string;
   readonly signal: (text: string) => Effect.Effect<void>;
+  /** Writes to its stdout. */
+  readonly print: (text: string) => Effect.Effect<void>;
   readonly exit: (code: number) => Effect.Effect<void>;
   readonly stdinClosed: Deferred.Deferred<void>;
   readonly killedWith: Deferred.Deferred<string>;
@@ -76,6 +84,8 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
         PlatformError.PlatformError
       >();
       const ready = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      yield* Queue.offer(stdout, encoder.encode("listening\n"));
       const stdinClosed = yield* Deferred.make<void>();
       const killedWith = yield* Deferred.make<string>();
       const released = yield* Deferred.make<void>();
@@ -86,6 +96,7 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
           : "";
       const exit = (code: number) =>
         Queue.end(ready).pipe(
+          Effect.andThen(Queue.end(stdout)),
           Effect.andThen(Deferred.succeed(exited, ChildProcessSpawner.ExitCode(code))),
           Effect.asVoid,
         );
@@ -95,7 +106,11 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
         isRunning: Effect.map(Deferred.isDone(exited), (done) => !done),
         kill: (killOptions) =>
           Deferred.succeed(killedWith, killOptions?.killSignal ?? "SIGTERM").pipe(
-            Effect.andThen(options.unkillable ? Effect.never : Queue.end(ready)),
+            Effect.andThen(
+              options.unkillable
+                ? Effect.never
+                : Effect.andThen(Queue.end(ready), Queue.end(stdout)),
+            ),
             Effect.andThen(Deferred.fail(exited, signalExit(killOptions?.killSignal ?? "SIGTERM"))),
             Effect.asVoid,
           ),
@@ -106,7 +121,7 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
             ),
           ),
         ),
-        stdout: Stream.make(encoder.encode("listening\n")),
+        stdout: Stream.fromQueue(stdout),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -125,6 +140,7 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
         command,
         bootstrap,
         signal: (text) => Queue.offer(ready, encoder.encode(text)).pipe(Effect.asVoid),
+        print: (text) => Queue.offer(stdout, encoder.encode(text)).pipe(Effect.asVoid),
         exit,
         stdinClosed,
         killedWith,
@@ -140,6 +156,7 @@ interface Recorded {
   readonly exits: Queue.Queue<void>;
   readonly fatal: Deferred.Deferred<DesktopBackendManager.DesktopBackendFatalError>;
   readonly failures: Queue.Queue<DesktopBackendManager.BackendStartupFailure>;
+  readonly progress: Queue.Queue<DatabaseMigrationProgress | null>;
   readonly output: Array<string>;
 }
 
@@ -161,6 +178,7 @@ const withManager = <A, E>(
       exits: yield* Queue.unbounded<void>(),
       fatal: yield* Deferred.make<DesktopBackendManager.DesktopBackendFatalError>(),
       failures: yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>(),
+      progress: yield* Queue.unbounded<DatabaseMigrationProgress | null>(),
       output: [],
     };
     const decoder = new TextDecoder();
@@ -193,6 +211,8 @@ const withManager = <A, E>(
         onExit: Queue.offer(recorded.exits, undefined).pipe(Effect.asVoid),
         onFatal: (error) => Deferred.succeed(recorded.fatal, error).pipe(Effect.asVoid),
         onStartupFailure: (failure) => Queue.offer(recorded.failures, failure).pipe(Effect.asVoid),
+        onMigrationProgress: (progress) =>
+          Queue.offer(recorded.progress, progress).pipe(Effect.asVoid),
       });
       return yield* body(recorded, manager);
     }).pipe(Effect.provide(layer));
@@ -331,6 +351,29 @@ describe("DesktopBackendManager", () => {
         assert.strictEqual(error._tag, "DesktopBackendReadyTimeoutError");
         assert.isTrue(yield* Deferred.isDone(server.stdinClosed));
         yield* noSpawnAfter(recorded, Duration.minutes(1));
+      }),
+    ),
+  );
+
+  it.effect("waits past the budget while the server upgrades its database, with its steps", () =>
+    withManager((recorded) =>
+      Effect.gen(function* () {
+        const server = yield* Queue.take(recorded.spawned);
+        yield* server.print(
+          `${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n${DATABASE_MIGRATION_PROGRESS_MESSAGE} (1 of 2)\n`,
+        );
+        assert.deepStrictEqual(yield* Queue.take(recorded.progress), { current: 1, total: 2 });
+        yield* TestClock.adjust(Duration.minutes(3));
+        assert.isFalse(yield* Deferred.isDone(recorded.fatal));
+        yield* server.print(`${DATABASE_MIGRATION_PROGRESS_MESSAGE} (2 of 2)\n`);
+        assert.deepStrictEqual(yield* Queue.take(recorded.progress), { current: 2, total: 2 });
+        yield* server.print(`${DATABASE_MIGRATIONS_FINISHED_MESSAGE}\n`);
+        assert.isNull(yield* Queue.take(recorded.progress));
+        // The upgrade's end starts a fresh budget for the rest of startup.
+        yield* TestClock.adjust(Duration.minutes(2));
+        yield* server.signal(`${JSON.stringify({ origin: ORIGIN })}\n`);
+        yield* Queue.take(recorded.ready);
+        assert.isFalse(yield* Deferred.isDone(recorded.fatal));
       }),
     ),
   );

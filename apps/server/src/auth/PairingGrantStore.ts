@@ -17,6 +17,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import { ServerConfig } from "../config.ts";
+import { deleteInBatches, PRUNE_BATCH_SIZE, settledCutoff } from "../persistence/retention.ts";
 
 export const PAIRING_GRANT_TTL = Duration.minutes(10);
 /** How long a launcher's own token works when it sends no secret to derive fresh ones from. */
@@ -96,6 +97,8 @@ export class PairingGrantStore extends Context.Service<
     readonly listActive: Effect.Effect<ReadonlyArray<PairingGrantRecord>, SqlError.SqlError>;
     /** Whether a live grant was revoked. */
     readonly revoke: (id: string) => Effect.Effect<boolean, SqlError.SqlError>;
+    /** Deletes grants spent, revoked, or expired longer than the retention ago. */
+    readonly pruneEnded: Effect.Effect<number, SqlError.SqlError>;
   }
 >()("toolspell/auth/PairingGrantStore") {}
 
@@ -198,7 +201,20 @@ const make = Effect.gen(function* () {
     return rows.length > 0;
   });
 
-  return PairingGrantStore.of({ issue, consume, listActive, revoke });
+  const pruneEnded = Effect.gen(function* () {
+    const cutoff = yield* settledCutoff;
+    return yield* deleteInBatches(sql`
+      DELETE FROM auth_pairing_grants
+      WHERE id IN (
+        SELECT id FROM auth_pairing_grants
+        WHERE consumed_at < ${cutoff} OR revoked_at < ${cutoff} OR expires_at < ${cutoff}
+        LIMIT ${PRUNE_BATCH_SIZE}
+      )
+      RETURNING id
+    `);
+  }).pipe(Effect.withSpan("PairingGrantStore.pruneEnded"));
+
+  return PairingGrantStore.of({ issue, consume, listActive, revoke, pruneEnded });
 });
 
 export const layer = Layer.effect(PairingGrantStore, make);

@@ -35,35 +35,36 @@ class HomeLockError extends Schema.TaggedError<HomeLockError>()("HomeLockError",
 const BUSY_WAIT_MS = 1000;
 
 /**
- * One server per home. Two would both run the outbox and start every job twice. The lock is an
- * exclusive transaction on a file that holds no data: the OS releases it when the process exits,
- * even by SIGKILL, so neither a crash nor a reused PID can leave a stale owner. Never delete the
- * file, or a new server would lock a fresh one while the old server still holds the unlinked one.
+ * One server per home: two would both run the outbox and start every job twice. The lock is an
+ * exclusive transaction on a file that holds no data, which the OS releases when the process
+ * exits, even by SIGKILL. Never delete the file, or a new server would lock a fresh one while the
+ * old server still holds the unlinked one.
  */
-export const layer = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const config = yield* ServerConfig;
-    if (config.databasePath === ":memory:") return;
-    const lockPath = homeLockPath(config.stateDir);
-    yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => {
-          NodeFS.mkdirSync(config.stateDir, { recursive: true });
-          const db = new NodeSqlite.DatabaseSync(lockPath, { timeout: BUSY_WAIT_MS });
-          try {
-            db.exec("BEGIN EXCLUSIVE");
-            return db;
-          } catch (error) {
-            db.close();
-            throw error;
-          }
-        },
-        catch: (cause) =>
-          isSqliteBusy(cause)
-            ? new HomeInUseError({ stateDir: config.stateDir })
-            : new HomeLockError({ lockPath, cause }),
-      }),
-      (db) => Effect.sync(() => db.close()),
-    );
-  }),
-);
+export const hold = Effect.fn("HomeLock.hold")(function* () {
+  const config = yield* ServerConfig;
+  if (config.databasePath === ":memory:") return;
+  const lockPath = homeLockPath(config.stateDir);
+  yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        NodeFS.mkdirSync(config.stateDir, { recursive: true });
+        const db = new NodeSqlite.DatabaseSync(lockPath, { timeout: BUSY_WAIT_MS });
+        try {
+          db.exec("BEGIN EXCLUSIVE");
+          return db;
+        } catch (error) {
+          db.close();
+          throw error;
+        }
+      },
+      catch: (cause) =>
+        isSqliteBusy(cause)
+          ? new HomeInUseError({ stateDir: config.stateDir })
+          : new HomeLockError({ lockPath, cause }),
+    }),
+    (db) => Effect.sync(() => db.close()),
+  );
+});
+
+/** Holds the lock while the layer lives: the server's, or a CLI's that changes a home without one. */
+export const layer = Layer.effectDiscard(hold());

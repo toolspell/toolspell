@@ -37,7 +37,9 @@ come from the dev runner.
   `_FD` and the like) is read with `Config.Redacted`, so logs and errors print `<redacted>`.
   `toolspell/require-redacted-secret-config` enforces it for `Config` calls, and a test in
   [`config.test.ts`](../../packages/shared/src/config.test.ts) for the shared definitions. Unwrap with `Redacted.value` only
-  where the value is used.
+  where the value is used. A value can be a secret under a harmless name, such as
+  `TOOLSPELL_OTLP_HEADERS`, which carries a collector's API key; read it with `Config.Redacted`
+  too.
 - A launcher hands a secret it creates to its child over a file descriptor or a file, never the
   environment, which every grandchild inherits and process listings can show. The desktop app
   sends the server its bootstrap secret and token in the bootstrap message on fd 3

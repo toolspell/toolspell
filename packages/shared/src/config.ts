@@ -12,6 +12,11 @@ const HttpUrl = Schema.URL.check(
   ),
 );
 
+const AtLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+const atLeastOne = (name: string) => Config.schema(AtLeastOne, name);
+const httpUrl = (name: string) => Config.schema(HttpUrl, name);
+
 type Definitions = Record<string, (name: string) => Config.Config<unknown>>;
 
 const toConfigs = <D extends Definitions>(definitions: D) =>
@@ -24,8 +29,21 @@ const SETTINGS = {
   TOOLSPELL_HOME: Config.String,
   TOOLSPELL_HOST: Config.String,
   TOOLSPELL_PORT: Config.Port,
-  TOOLSPELL_WEB_URL: (name: string) => Config.schema(HttpUrl, name),
+  TOOLSPELL_WEB_URL: httpUrl,
   TOOLSPELL_DEV_ALLOWED_ORIGINS: Config.String,
+  TOOLSPELL_LOG_LEVEL: Config.LogLevel,
+  TOOLSPELL_TRACE_MIN_LEVEL: Config.LogLevel,
+  TOOLSPELL_TRACE_MAX_BYTES: atLeastOne,
+  TOOLSPELL_TRACE_MAX_FILES: atLeastOne,
+  TOOLSPELL_TRACE_BATCH_WINDOW_MS: atLeastOne,
+  TOOLSPELL_OTLP_TRACES_URL: httpUrl,
+  TOOLSPELL_OTLP_METRICS_URL: httpUrl,
+  TOOLSPELL_OTLP_LOGS_URL: httpUrl,
+  TOOLSPELL_OTLP_PROTOCOL: (name: string) =>
+    Config.schema(Schema.Literals(["http/json", "http/protobuf"]), name),
+  // Collectors take their API key in a header, so the value is a secret even if the name is not.
+  TOOLSPELL_OTLP_HEADERS: Config.Redacted,
+  TOOLSPELL_OTLP_EXPORT_INTERVAL_MS: atLeastOne,
   TOOLSPELL_PORT_OFFSET: (name: string) =>
     Config.schema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), name),
   TOOLSPELL_DEV_INSTANCE: Config.String,

@@ -21,6 +21,8 @@ export const RunningServer = Schema.Struct({
   /** The interface the server binds. */
   host: Schema.String,
   startedAt: Schema.String,
+  /** Optional: a server from before it was recorded may still hold the home. */
+  serverVersion: Schema.optional(Schema.String),
 });
 export type RunningServer = typeof RunningServer.Type;
 

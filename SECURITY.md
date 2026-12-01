@@ -83,8 +83,11 @@ boundary.
   [`cli/pair.ts`](apps/server/src/cli/pair.ts)
 - Per-call scopes: [`RpcAuthorization.ts`](apps/server/src/auth/RpcAuthorization.ts), [`rpc.ts`](packages/contracts/src/rpc.ts)
 - Socket admission and revocation: [`ws.ts`](apps/server/src/ws.ts)
-- Cross-origin reads and trace redaction: [`http.ts`](apps/server/src/http.ts),
-  [`server.ts`](apps/server/src/server.ts)
+- Cross-origin reads, trace redaction, and client span uploads (`operate` scope):
+  [`http.ts`](apps/server/src/http.ts), [`server.ts`](apps/server/src/server.ts)
+- Credentials kept out of logs and the trace file:
+  [`observability.ts`](packages/shared/src/observability.ts) (`redactCredentials`),
+  [`ServerLogger.ts`](apps/server/src/observability/ServerLogger.ts)
 - Desktop window isolation: [`DesktopWindow.ts`](apps/desktop/src/window/DesktopWindow.ts)
   (sandbox, navigation and redirects), [`ElectronSession.ts`](apps/desktop/src/electron/ElectronSession.ts)
   (web permission requests denied), [`DesktopIpc.ts`](apps/desktop/src/ipc/DesktopIpc.ts) (sender

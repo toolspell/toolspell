@@ -22,6 +22,7 @@
     "fix:agent-docs": "node scripts/fix-agent-docs.ts",
     "profile:startup": "node scripts/profile-startup.mjs",
     "report:renders": "node scripts/render-metrics.ts run",
+    "report:server": "node scripts/metrics/server/server-metrics.ts",
     "ready": "vp fmt --check && vp lint && vp run knip && vp run typecheck && vp run -r test",
     "lint": "vp lint --report-unused-disable-directives",
     "fmt": "vp fmt",

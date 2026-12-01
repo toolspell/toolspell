@@ -6,6 +6,7 @@ import {
   JobId,
   WorkspaceId,
   type CommandRejectedError,
+  type LiveStreamBufferError,
   type DomainEvent,
   type EventSequence,
 } from "@toolspell/contracts";
@@ -19,6 +20,7 @@ import * as Tracer from "effect/Tracer";
 
 import { Runner } from "../runners/Runner.ts";
 import { layerServicesTest } from "../testkit.ts";
+import { EffectOutbox } from "./EffectOutbox.ts";
 import { EventSink } from "./EventSink.ts";
 import { Orchestrator } from "./Orchestrator.ts";
 import { Subscriptions } from "./Subscriptions.ts";
@@ -47,8 +49,9 @@ const queryPlan = Effect.fn("queryPlan")(function* (statement: string) {
   return rows.map((row) => row.detail);
 });
 
-// A full scan of these grows with the whole history, not with what the path needs.
-const FULL_SCAN = /\bSCAN (events|jobs|outbox)\b/;
+// A full scan of these grows with the whole history, not with what the path needs. The outbox
+// queries name it by their aliases.
+const FULL_SCAN = /\bSCAN (events|jobs|outbox|candidate|active)\b/;
 
 const workspaceId = WorkspaceId.make("w1");
 const otherWorkspaceId = WorkspaceId.make("w2");
@@ -73,14 +76,13 @@ const seed = Effect.gen(function* () {
   }
   // Committed without an outbox row, so the worker leaves the job running.
   const commit = (events: ReadonlyArray<DomainEvent>) =>
-    sink.commit({ commandId: Option.none(), events, effects: [] });
+    sink.commit({ receipt: Option.none(), events, effects: [] });
   const cursor = yield* commit([
     { type: "job.queued", jobId: runningJob, workspaceId, input: "go" },
     { type: "job.started", jobId: runningJob, workspaceId },
   ]);
   yield* commit([
     { type: "workspace.renamed", workspaceId: otherWorkspaceId, name: "Renamed" },
-    { type: "job.progressed", jobId: runningJob, workspaceId, progress: 10, message: null },
     ...Array.from({ length: 20 }, (_, index): DomainEvent => ({
       type: "job.queued",
       jobId: JobId.make(`job-other-${index}`),
@@ -102,8 +104,8 @@ const paths: ReadonlyArray<{
     cursor: EventSequence,
   ) => Effect.Effect<
     unknown,
-    CommandRejectedError | SqlError.SqlError,
-    Orchestrator | Subscriptions
+    CommandRejectedError | SqlError.SqlError | LiveStreamBufferError,
+    Orchestrator | Subscriptions | EffectOutbox
   >;
   /** A plan line the path's events read must contain. */
   readonly seeks?: RegExp;
@@ -125,18 +127,22 @@ const paths: ReadonlyArray<{
       }),
   },
   {
-    // The job twice (decide, then project), the event and the job projection.
-    name: "reporting job progress",
-    statements: 4,
+    // Progress goes through the hub; the worker's other hot path is claiming the next row.
+    name: "claiming an outbox row",
+    statements: 1,
     run: () =>
       Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator;
-        return yield* orchestrator.dispatch({
-          type: "job.reportProgress",
-          jobId: runningJob,
-          progress: 50,
-          message: null,
-        });
+        const outbox = yield* EffectOutbox;
+        return yield* outbox.claimNext("budget-worker");
+      }),
+  },
+  {
+    name: "finding when the next outbox row is due",
+    statements: 1,
+    run: () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox;
+        return yield* outbox.nextClaimableAt;
       }),
   },
   {

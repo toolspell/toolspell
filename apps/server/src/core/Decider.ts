@@ -2,7 +2,6 @@ import {
   ClientCommand,
   isJobSettled,
   JobId,
-  JobProgress,
   TrimmedNonEmptyString,
   WorkspaceId,
   type DomainEvent,
@@ -15,12 +14,6 @@ import * as Schema from "effect/Schema";
 // Commands the server sends itself as side effects report back. They never cross the wire.
 const InternalCommand = Schema.Union([
   Schema.Struct({ type: Schema.tag("job.markStarted"), jobId: JobId }),
-  Schema.Struct({
-    type: Schema.tag("job.reportProgress"),
-    jobId: JobId,
-    progress: JobProgress,
-    message: Schema.NullOr(Schema.String),
-  }),
   Schema.Struct({ type: Schema.tag("job.complete"), jobId: JobId, output: Schema.String }),
   Schema.Struct({ type: Schema.tag("job.fail"), jobId: JobId, error: Schema.String }),
 ]);
@@ -39,6 +32,14 @@ export const OutboxEffect = Schema.Union([
   Schema.Struct({ type: Schema.tag("job.cancel"), jobId: JobId }),
 ]);
 export type OutboxEffect = typeof OutboxEffect.Type;
+
+/**
+ * The record a command or effect acts on. Commands on one entity are decided one at a time, and
+ * its effects run in the order they were queued; different entities never wait on each other.
+ */
+export const commandEntity = (command: Command) =>
+  "jobId" in command ? `job:${command.jobId}` : `workspace:${command.workspaceId}`;
+export const effectEntity = (effect: OutboxEffect) => `job:${effect.jobId}`;
 
 /** The records a command touches, loaded before deciding. */
 export interface DecisionState {
@@ -101,17 +102,6 @@ export const decide = (command: Command, state: DecisionState): Result.Result<De
     case "job.markStarted":
       if (job?.status !== "queued") return ignore;
       return accept([{ type: "job.started", jobId: job.id, workspaceId: job.workspaceId }]);
-    case "job.reportProgress":
-      if (job?.status !== "running") return ignore;
-      return accept([
-        {
-          type: "job.progressed",
-          jobId: job.id,
-          workspaceId: job.workspaceId,
-          progress: command.progress,
-          message: command.message,
-        },
-      ]);
     case "job.complete":
       if (job?.status !== "running") return ignore;
       return accept([

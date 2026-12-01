@@ -1,9 +1,14 @@
 // Runs the bundled server, restarts it when it dies, and stops it on quit. Adapted from T3 Code
 // (MIT): apps/desktop/src/backend/DesktopBackendManager.ts.
+import type { DatabaseMigrationProgress } from "@toolspell/contracts";
 import {
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
 } from "@toolspell/contracts/desktopBootstrap";
+import {
+  databaseMigrationProgress,
+  isRunningDatabaseMigrations,
+} from "@toolspell/shared/databaseMigrationLog";
 import { currentDesktopBootstrapToken } from "@toolspell/shared/desktopBootstrapToken";
 import * as HostProcess from "@toolspell/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -23,6 +28,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -48,6 +54,8 @@ export const BACKEND_QUIT_STOP_TIMEOUT = Duration.sum(
 );
 // Output a crashed run wrote just before it exited is the most useful part of an error dialog.
 const OUTPUT_DRAIN_TIMEOUT = Duration.seconds(5);
+// The server's migration log lines are short; its last few count.
+const MIGRATION_OUTPUT_CHARS = 4_000;
 
 export class DesktopBackendReadyTimeoutError extends Schema.TaggedError<DesktopBackendReadyTimeoutError>()(
   "DesktopBackendReadyTimeoutError",
@@ -99,6 +107,8 @@ export interface DesktopBackendStartInput {
   readonly onFatal: (error: DesktopBackendFatalError) => Effect.Effect<void>;
   /** After repeated failures in a row, before or after ready; restarts go on until a stop. */
   readonly onStartupFailure: (failure: BackendStartupFailure) => Effect.Effect<void>;
+  /** The step of the database upgrade a starting run is in, from its output; null when none. */
+  readonly onMigrationProgress: (progress: DatabaseMigrationProgress | null) => Effect.Effect<void>;
 }
 
 export class DesktopBackendManager extends Context.Service<
@@ -201,9 +211,15 @@ const make = Effect.gen(function* () {
     Effect.withSpan("DesktopBackendManager.currentBootstrapToken"),
   );
 
-  const drainOutput = (name: "stdout" | "stderr", stream: Stream.Stream<Uint8Array, unknown>) =>
+  const drainOutput = (
+    name: "stdout" | "stderr",
+    stream: Stream.Stream<Uint8Array, unknown>,
+    onChunk: (name: "stdout" | "stderr", chunk: Uint8Array) => Effect.Effect<void>,
+  ) =>
     stream.pipe(
-      Stream.runForEach((chunk) => output.write(name, chunk)),
+      Stream.runForEach((chunk) =>
+        onChunk(name, chunk).pipe(Effect.andThen(output.write(name, chunk))),
+      ),
       Effect.catchCause((cause) =>
         logWarning("Could not read the server's output.", {
           stream: name,
@@ -277,10 +293,50 @@ const make = Effect.gen(function* () {
     }
     const handle = spawned.success;
     yield* logInfo("Starting the server.", { port: input.port, pid: handle.pid });
+
+    // Until the run is ready, its output says whether it upgrades its database, and how far.
+    const migrating = yield* SubscriptionRef.make(false);
+    const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
+    let migrationTail = "";
+    let progress: DatabaseMigrationProgress | null = null;
+    let ready = false;
+    const reportProgress = (next: DatabaseMigrationProgress | null) =>
+      Effect.suspend(() => {
+        if (next?.current === progress?.current && next?.total === progress?.total) {
+          return Effect.void;
+        }
+        progress = next;
+        return input.onMigrationProgress(next);
+      });
+    yield* Effect.addFinalizer(() => reportProgress(null));
+    const watchMigration = (name: "stdout" | "stderr", chunk: Uint8Array) =>
+      Effect.suspend(() => {
+        if (ready) return Effect.void;
+        migrationTail = (migrationTail + decoders[name].decode(chunk, { stream: true })).slice(
+          -MIGRATION_OUTPUT_CHARS,
+        );
+        return reportProgress(databaseMigrationProgress(migrationTail, progress)).pipe(
+          Effect.andThen(
+            SubscriptionRef.set(migrating, isRunningDatabaseMigrations(migrationTail)),
+          ),
+        );
+      });
     const drains = yield* Effect.all([
-      drainOutput("stdout", handle.stdout).pipe(Effect.forkIn(outputScope)),
-      drainOutput("stderr", handle.stderr).pipe(Effect.forkIn(outputScope)),
+      drainOutput("stdout", handle.stdout, watchMigration).pipe(Effect.forkIn(outputScope)),
+      drainOutput("stderr", handle.stderr, watchMigration).pipe(Effect.forkIn(outputScope)),
     ]);
+    // A large database can migrate for longer than the budget; each budget waits for it to end.
+    const readyBudget = Effect.gen(function* () {
+      while (true) {
+        yield* Effect.sleep(READY_TIMEOUT);
+        if (!(yield* SubscriptionRef.get(migrating))) return;
+        yield* logInfo("The server is still upgrading its database; waiting.");
+        yield* SubscriptionRef.changes(migrating).pipe(
+          Stream.filter((running) => !running),
+          Stream.runHead,
+        );
+      }
+    });
     const exited = yield* Effect.exit(handle.exitCode).pipe(
       Effect.map(describeExit),
       Effect.forkScoped,
@@ -297,7 +353,8 @@ const make = Effect.gen(function* () {
       Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
       Effect.map((line) => checkReadySignal(line, origin)),
       Effect.raceFirst(Fiber.await(exited).pipe(Effect.as(undefined))),
-      Effect.timeoutOption(READY_TIMEOUT),
+      Effect.asSome,
+      Effect.raceFirst(readyBudget.pipe(Effect.as(Option.none()))),
     );
     if (Option.isNone(signal)) {
       return {
@@ -313,6 +370,8 @@ const make = Effect.gen(function* () {
     if (!signal.value.ok) return { _tag: "Fatal", error: signal.value.error } satisfies RunOutcome;
 
     const readyAt = yield* Clock.currentTimeMillis;
+    ready = true;
+    yield* reportProgress(null);
     yield* logInfo("The server signalled ready.", { origin });
     // At the exit or before a stop, so nothing signs in to a run that is going away.
     const notReady = yield* Effect.cached(input.onExit);

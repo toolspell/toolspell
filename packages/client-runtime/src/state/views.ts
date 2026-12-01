@@ -1,9 +1,11 @@
 import {
   applyJobEvent,
   applyWorkspaceEvent,
+  isJobSettled,
   type EventEnvelope,
   type EventSequence,
   type Job,
+  type JobProgressFrame,
   type JobsStreamItem,
   type Workspace,
   type WorkspaceId,
@@ -83,7 +85,33 @@ export const applyWorkspacesItem = (
   return next ? { ...view, workspaces: next.items, sequence: next.sequence } : view;
 };
 
-export const applyJobsItem = (view: JobsView, item: JobsStreamItem): JobsView => {
+/**
+ * Live progress of unsettled jobs. Progress is not an event, so the cursor stays; a frame can
+ * reach a job before its start event does.
+ */
+const applyProgress = (view: JobsView, frame: JobProgressFrame): JobsView => {
+  const updates = new Map(frame.updates.map((update) => [update.jobId, update]));
+  let changed = false;
+  const jobs = view.jobs.map((job) => {
+    const update = updates.get(job.id);
+    if (
+      update === undefined ||
+      isJobSettled(job.status) ||
+      (job.progress === update.progress && job.message === update.message)
+    ) {
+      return job;
+    }
+    changed = true;
+    return { ...job, progress: update.progress, message: update.message };
+  });
+  return changed ? { ...view, jobs } : view;
+};
+
+export const applyJobsItem = (
+  view: JobsView,
+  item: JobsStreamItem | JobProgressFrame,
+): JobsView => {
+  if (item.type === "progress") return applyProgress(view, item);
   if (item.type === "snapshot") {
     return { ...view, sequence: item.sequence, jobs: item.jobs };
   }

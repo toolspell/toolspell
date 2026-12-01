@@ -13,6 +13,10 @@
       "types": "./src/config.ts",
       "import": "./src/config.ts"
     },
+    "./databaseMigrationLog": {
+      "types": "./src/databaseMigrationLog.ts",
+      "import": "./src/databaseMigrationLog.ts"
+    },
     "./desktopBootstrapToken": {
       "types": "./src/desktopBootstrapToken.ts",
       "import": "./src/desktopBootstrapToken.ts"
@@ -21,9 +25,17 @@
       "types": "./src/devWebProof.ts",
       "import": "./src/devWebProof.ts"
     },
+    "./DrainableWorker": {
+      "types": "./src/DrainableWorker.ts",
+      "import": "./src/DrainableWorker.ts"
+    },
     "./HostProcess": {
       "types": "./src/HostProcess.ts",
       "import": "./src/HostProcess.ts"
+    },
+    "./KeyedLock": {
+      "types": "./src/KeyedLock.ts",
+      "import": "./src/KeyedLock.ts"
     },
     "./logging": {
       "types": "./src/logging.ts",
@@ -32,6 +44,10 @@
     "./Net": {
       "types": "./src/Net.ts",
       "import": "./src/Net.ts"
+    },
+    "./nodeSqliteClient": {
+      "types": "./src/nodeSqliteClient.ts",
+      "import": "./src/nodeSqliteClient.ts"
     },
     "./observability": {
       "types": "./src/observability.ts",
@@ -51,6 +67,7 @@
     "test": "vp test run"
   },
   "dependencies": {
+    "@toolspell/contracts": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

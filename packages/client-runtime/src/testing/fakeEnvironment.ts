@@ -10,6 +10,8 @@ import {
   AuthSessionId,
   CommandRejectedError,
   EnvironmentAuthenticatedAuth,
+  isJobSettled,
+  LiveStreamBufferError,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
   EnvironmentHttpUnauthorizedError,
@@ -31,6 +33,8 @@ import {
   type DomainEvent,
   type EventEnvelope,
   type Job,
+  type JobProgressFrame,
+  type JobProgressUpdate,
   type JobsStreamItem,
   type RpcMethod,
   type ServerAuthDescriptor,
@@ -40,6 +44,7 @@ import {
   type Workspace,
   type WorkspacesStreamItem,
 } from "@toolspell/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -103,13 +108,6 @@ const defaultSeed: ReadonlyArray<DomainEvent> = [
   },
   { type: "job.started", jobId: RUNNING_JOB_ID, workspaceId: DOCS_WORKSPACE_ID },
   {
-    type: "job.progressed",
-    jobId: RUNNING_JOB_ID,
-    workspaceId: DOCS_WORKSPACE_ID,
-    progress: 40,
-    message: "Tokenized 160 of 400 pages",
-  },
-  {
     type: "job.queued",
     jobId: JobId.make("job-link-check"),
     workspaceId: DOCS_WORKSPACE_ID,
@@ -164,7 +162,13 @@ export interface FakeEnvironmentOptions {
    * changed shape: a `value` that does not match its schema, or a `frame` that is no JSON.
    */
   readonly unreadableReplies?: "value" | "frame";
+  /** Running jobs' progress, which is not in the event log. Defaults to the seeded running job's. */
+  readonly progress?: ReadonlyArray<JobProgressUpdate>;
 }
+
+const defaultProgress: ReadonlyArray<JobProgressUpdate> = [
+  { jobId: RUNNING_JOB_ID, progress: 40, message: "Tokenized 160 of 400 pages" },
+];
 
 export type FakeEnvironment = ReturnType<typeof makeFakeEnvironment>;
 
@@ -183,12 +187,18 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   const tickets = new Map<string, { readonly session: FakeSession; spent: boolean }>();
   const connections = new Set<FakeConnection>();
   const listeners = new Set<(envelope: EventEnvelope) => void>();
+  /** Ends each open subscription, as the server does when its buffer for a client fills up. */
+  const overflowHandlers = new Set<() => void>();
+  const progress = new Map<string, JobProgressUpdate>();
+  const progressListeners = new Set<(update: JobProgressUpdate) => void>();
   const log: Array<EventEnvelope> = [];
   const workspaces = new Map<string, Workspace>();
   const jobs = new Map<string, Job>();
   const receipts = new Map<string, EventSequence>();
   const brokenMethods = new Set<RpcMethod>();
   let environmentId = FAKE_ENVIRONMENT_ID;
+  /** Events at or below it may be gone from the log, as after the server's retention pass. */
+  let prunedThrough = 0;
   let stalled: { readonly started: () => void } | undefined;
   let browserCookie: string | undefined;
   let reachable = true;
@@ -217,11 +227,21 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     } else if ("jobId" in event) {
       const next = applyJobEvent(jobs.get(event.jobId), envelope);
       if (next !== undefined) jobs.set(next.id, next);
+      if (next !== undefined && isJobSettled(next.status)) progress.delete(next.id);
     }
     for (const listener of listeners) listener(envelope);
     return envelope;
   };
   for (const event of options.seed ?? defaultSeed) emit(event);
+  for (const update of options.progress ?? (options.seed ? [] : defaultProgress)) {
+    progress.set(update.jobId, update);
+  }
+
+  /** A running job's runner reports progress; it reaches progress subscribers, not the log. */
+  const reportProgress = (update: JobProgressUpdate) => {
+    progress.set(update.jobId, update);
+    for (const listener of progressListeners) listener(update);
+  };
 
   const openSession = (
     method: ServerAuthSessionMethod,
@@ -425,15 +445,25 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   ) => {
     record.subscriptions.push(afterSequence === undefined ? { method } : { method, afterSequence });
     if (brokenMethods.has(method)) return Stream.die(DEFECT);
-    return Stream.callback<Item>((queue) =>
+    return Stream.callback<Item, LiveStreamBufferError>((queue) =>
       Effect.gen(function* () {
         const listener = (envelope: EventEnvelope) => {
           if (matches(envelope)) Queue.offerUnsafe(queue, events([envelope]));
         };
-        // Like the server, a cursor past the head means another database; start over.
+        const overflow = () =>
+          Queue.failCauseUnsafe(
+            queue,
+            Cause.fail(new LiveStreamBufferError({ message: "The live event buffer is full." })),
+          );
+        overflowHandlers.add(overflow);
+        yield* Effect.addFinalizer(() => Effect.sync(() => overflowHandlers.delete(overflow)));
+        // Like the server, a cursor past the head means another database, and one below the
+        // pruned history may have missed events; both start over.
         Queue.offerUnsafe(
           queue,
-          afterSequence === undefined || afterSequence > head()
+          afterSequence === undefined ||
+            afterSequence > head() ||
+            (afterSequence < head() && afterSequence < prunedThrough)
             ? snapshot()
             : events(
                 log.filter((envelope) => envelope.sequence > afterSequence && matches(envelope)),
@@ -510,6 +540,28 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
             ({ event }) => !isWorkspaceEvent(event) && event.workspaceId === workspaceId,
             (events) => ({ type: "events" as const, events }),
           ),
+        "jobs.subscribeProgress": ({ workspaceId }) =>
+          Stream.callback<JobProgressFrame>((queue) =>
+            Effect.gen(function* () {
+              const inWorkspace = (update: JobProgressUpdate) =>
+                jobs.get(update.jobId)?.workspaceId === workspaceId;
+              const current = [...progress.values()].filter(inWorkspace);
+              if (current.length > 0) {
+                Queue.offerUnsafe(queue, { type: "progress", updates: current });
+              }
+              const listener = (update: JobProgressUpdate) => {
+                if (inWorkspace(update)) {
+                  Queue.offerUnsafe(queue, { type: "progress", updates: [update] });
+                }
+              };
+              progressListeners.add(listener);
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => progressListeners.delete(listener)),
+              );
+            }),
+          ),
+        "outbox.listFailed": () => Effect.succeed([]),
+        "outbox.retry": () => Effect.succeed(false),
         "auth.createPairingGrant": ({ scopes }) =>
           Effect.sync(() => {
             const token = nextId("pairing");
@@ -618,6 +670,11 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     target,
     record,
     emit,
+    reportProgress,
+    /** Ends every open subscription with a full buffer, as for a client that read too slowly. */
+    overflowSubscriptions: () => {
+      for (const overflow of overflowHandlers) overflow();
+    },
     /** Ends every open socket, as a network drop or a server restart would. */
     dropConnections: () => {
       for (const connection of connections) closeConnection(connection, 1006);
@@ -652,11 +709,18 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     restartAs: (nextId: string, nextSeed: ReadonlyArray<DomainEvent>) => {
       environmentId = EnvironmentId.make(nextId);
       log.length = 0;
+      prunedThrough = 0;
       workspaces.clear();
       jobs.clear();
+      progress.clear();
       receipts.clear();
       for (const connection of connections) closeConnection(connection, 1006);
       for (const event of nextSeed) emit(event);
+    },
+    /** Prunes the event log through its head, keeping the newest event, as retention does. */
+    pruneHistory: () => {
+      prunedThrough = head();
+      log.splice(0, log.length - 1);
     },
     /** Signs this browser in from another tab: the session cookie the browser shares appears. */
     pairInAnotherTab: () => {

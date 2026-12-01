@@ -1,17 +1,89 @@
 // @effect-diagnostics nodeBuiltinImport:off - the OS account's home and the checkout are read before any Effect runtime.
-import { settingsOnly } from "@toolspell/shared/config";
+import { settings, settingsOnly } from "@toolspell/shared/config";
+import type { OtlpProtocol } from "@toolspell/shared/observability";
 import { homeStateDir, type HomeHost } from "@toolspell/shared/runtimeState";
+import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
+import type * as LogLevel from "effect/LogLevel";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+
+export interface ObservabilitySettings {
+  /** The lowest level the server prints. */
+  readonly logLevel: LogLevel.LogLevel;
+  /** The lowest span level the trace file and an OTLP collector get. */
+  readonly traceMinLevel: LogLevel.LogLevel;
+  readonly traceMaxBytes: number;
+  /** Rotated trace files kept beside the current one. */
+  readonly traceMaxFiles: number;
+  readonly traceBatchWindow: Duration.Duration;
+  /** Full OTLP/HTTP endpoints; a signal without one is not exported. */
+  readonly otlpTracesUrl: Option.Option<string>;
+  readonly otlpMetricsUrl: Option.Option<string>;
+  readonly otlpLogsUrl: Option.Option<string>;
+  readonly otlpProtocol: OtlpProtocol;
+  /** Unparsed `key=value` pairs; collectors take API keys in them. */
+  readonly otlpHeaders: Option.Option<Redacted.Redacted<string>>;
+  readonly otlpExportInterval: Duration.Duration;
+}
+
+export const DEFAULT_OBSERVABILITY: ObservabilitySettings = {
+  logLevel: "Info",
+  traceMinLevel: "Info",
+  traceMaxBytes: 10 * 1024 * 1024,
+  traceMaxFiles: 10,
+  traceBatchWindow: Duration.seconds(1),
+  otlpTracesUrl: Option.none(),
+  otlpMetricsUrl: Option.none(),
+  otlpLogsUrl: Option.none(),
+  otlpProtocol: "http/json",
+  otlpHeaders: Option.none(),
+  otlpExportInterval: Duration.seconds(10),
+};
+
+const urlSetting = (config: Config.Config<URL>) =>
+  config.pipe(Config.option, Config.map(Option.map((url) => url.href)));
+
+/** The observability settings, each defaulted. */
+export const observabilityConfig: Config.Config<ObservabilitySettings> = Config.all({
+  logLevel: settings.TOOLSPELL_LOG_LEVEL.pipe(Config.withDefault(DEFAULT_OBSERVABILITY.logLevel)),
+  traceMinLevel: settings.TOOLSPELL_TRACE_MIN_LEVEL.pipe(
+    Config.withDefault(DEFAULT_OBSERVABILITY.traceMinLevel),
+  ),
+  traceMaxBytes: settings.TOOLSPELL_TRACE_MAX_BYTES.pipe(
+    Config.withDefault(DEFAULT_OBSERVABILITY.traceMaxBytes),
+  ),
+  traceMaxFiles: settings.TOOLSPELL_TRACE_MAX_FILES.pipe(
+    Config.withDefault(DEFAULT_OBSERVABILITY.traceMaxFiles),
+  ),
+  traceBatchWindow: settings.TOOLSPELL_TRACE_BATCH_WINDOW_MS.pipe(
+    Config.map(Duration.millis),
+    Config.withDefault(DEFAULT_OBSERVABILITY.traceBatchWindow),
+  ),
+  otlpTracesUrl: urlSetting(settings.TOOLSPELL_OTLP_TRACES_URL),
+  otlpMetricsUrl: urlSetting(settings.TOOLSPELL_OTLP_METRICS_URL),
+  otlpLogsUrl: urlSetting(settings.TOOLSPELL_OTLP_LOGS_URL),
+  otlpProtocol: settings.TOOLSPELL_OTLP_PROTOCOL.pipe(
+    Config.withDefault(DEFAULT_OBSERVABILITY.otlpProtocol),
+  ),
+  otlpHeaders: Config.option(settings.TOOLSPELL_OTLP_HEADERS),
+  otlpExportInterval: settings.TOOLSPELL_OTLP_EXPORT_INTERVAL_MS.pipe(
+    Config.map(Duration.millis),
+    Config.withDefault(DEFAULT_OBSERVABILITY.otlpExportInterval),
+  ),
+});
+
+/** Where a home's server writes its spans. */
+const traceFilePath = (stateDir: string) => NodePath.join(stateDir, "logs", "server.trace.ndjson");
 
 export interface ServerConfigShape {
   readonly version: string;
@@ -41,6 +113,8 @@ export interface ServerConfigShape {
   readonly sessionCookieName: string;
   /** Set when the web origin is HTTPS, such as behind a TLS proxy. */
   readonly secureCookies: boolean;
+  readonly traceFilePath: string;
+  readonly observability: ObservabilitySettings;
 }
 
 export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShape>()(
@@ -58,6 +132,7 @@ export interface ServerConfigInput {
   readonly devAllowedOrigins: ReadonlyArray<string>;
   readonly bootstrapToken: Option.Option<Redacted.Redacted<string>>;
   readonly bootstrapSecret: Option.Option<Redacted.Redacted<string>>;
+  readonly observability?: ObservabilitySettings;
 }
 
 /**
@@ -116,6 +191,8 @@ const make = Effect.fn("ServerConfig.make")(function* (input: ServerConfigInput)
     bootstrapSecret: input.bootstrapSecret,
     sessionCookieName: `toolspell_session_${(Hash.string(stateDir) >>> 0).toString(36)}`,
     secureCookies: webOrigin.startsWith("https:"),
+    traceFilePath: traceFilePath(stateDir),
+    observability: input.observability ?? DEFAULT_OBSERVABILITY,
   });
 });
 
@@ -142,6 +219,8 @@ export const layerTest = (overrides: Partial<ServerConfigShape> = {}) =>
       bootstrapSecret: Option.none(),
       sessionCookieName: "toolspell_session_test",
       secureCookies: false,
+      traceFilePath: "/tmp/toolspell-test/userdata/logs/server.trace.ndjson",
+      observability: DEFAULT_OBSERVABILITY,
       ...overrides,
     }),
   );

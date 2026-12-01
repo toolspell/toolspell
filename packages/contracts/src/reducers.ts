@@ -55,8 +55,6 @@ export const applyJobEvent = (
   switch (event.type) {
     case "job.started":
       return { ...touched, status: "running" };
-    case "job.progressed":
-      return { ...touched, progress: event.progress, message: event.message };
     case "job.succeeded":
       return { ...touched, status: "succeeded", progress: 100, output: event.output };
     case "job.failed":

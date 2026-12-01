@@ -1,4 +1,5 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/window/DesktopWindow.ts.
+import type { DatabaseMigrationProgress } from "@toolspell/contracts";
 import { AUTH_SESSION_PATH, type DesktopThemeSource } from "@toolspell/contracts/desktop";
 import { DesktopExternalUrl } from "@toolspell/contracts/desktopIpc";
 import * as Clock from "effect/Clock";
@@ -11,10 +12,13 @@ import * as Fiber from "effect/Fiber";
 import type * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import type * as Electron from "electron";
 
@@ -99,7 +103,12 @@ a{color:inherit;border:1px solid currentColor;border-radius:6px;padding:6px 14px
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 };
 
-const STARTUP_PAGE = localPage("Starting Toolspell…");
+const startupPage = (migration: DatabaseMigrationProgress | null) =>
+  localPage(
+    migration === null
+      ? "Starting Toolspell…"
+      : `Upgrading the database (${migration.current} of ${migration.total})…`,
+  );
 
 const decodeExternalUrl = Schema.decodeUnknownOption(DesktopExternalUrl);
 
@@ -123,10 +132,12 @@ const originOf = (url: string) => {
   }
 };
 
-const showStartupPage = (window: Electron.BrowserWindow) => {
-  if (window.webContents.getURL() !== STARTUP_PAGE) {
-    window.loadURL(STARTUP_PAGE).catch(ignoreLoadFailure);
-  }
+const showStartupPage = (
+  window: Electron.BrowserWindow,
+  migration: DatabaseMigrationProgress | null,
+) => {
+  const page = startupPage(migration);
+  if (window.webContents.getURL() !== page) window.loadURL(page).catch(ignoreLoadFailure);
 };
 
 /** Its link only has to navigate: the window intercepts it and loads the app again. */
@@ -230,7 +241,7 @@ const make = Effect.gen(function* () {
     const origins = yield* Ref.get(state.origins);
     const token = yield* Ref.get(state.bootstrapToken);
     if (Option.isNone(origins) || Option.isNone(token)) {
-      return showStartupPage(window);
+      return showStartupPage(window, yield* SubscriptionRef.get(state.databaseMigrationProgress));
     }
     const { server, web } = origins.value;
     yield* Effect.gen(function* () {
@@ -506,12 +517,28 @@ const make = Effect.gen(function* () {
       run(electronMenu.popupTemplate({ window, template }));
     });
 
-    showStartupPage(window);
+    showStartupPage(window, yield* SubscriptionRef.get(state.databaseMigrationProgress));
     yield* electronWindow.setMain(window);
     window.on("closed", () => run(electronWindow.clearMain(window)));
     // Proving dev Vite can take minutes; activation must not wait behind it.
     if (Option.isSome(yield* Ref.get(state.bootstrapToken))) run(loadApp);
   }).pipe(Effect.withSpan("DesktopWindow.createMain"));
+
+  // A starting server's database upgrade shows on the startup page, step by step. Subscribed
+  // now, so no change is missed; the first item is the value now, which a new window reads.
+  const migrationChanges = yield* PubSub.subscribe(state.databaseMigrationProgress.pubsub);
+  yield* Stream.fromSubscription(migrationChanges).pipe(
+    Stream.drop(1),
+    Stream.runForEach((migration) =>
+      Effect.gen(function* () {
+        const main = yield* electronWindow.main;
+        if (Option.isNone(main) || main.value.isDestroyed()) return;
+        if (Option.isSome(yield* Ref.get(state.bootstrapToken))) return;
+        if (isLocalPage(main.value.webContents.getURL())) showStartupPage(main.value, migration);
+      }),
+    ),
+    Effect.forkScoped,
+  );
 
   const showOrCreateMain = Effect.gen(function* () {
     if (yield* Ref.get(state.quitting)) return;

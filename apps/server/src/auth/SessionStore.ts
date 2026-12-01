@@ -18,6 +18,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 
+import { deleteInBatches, PRUNE_BATCH_SIZE, settledCutoff } from "../persistence/retention.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 
@@ -217,6 +218,11 @@ export class SessionStore extends Context.Service<
     readonly listActive: Effect.Effect<ReadonlyArray<StoredSession>, SqlError.SqlError>;
     /** Whether a live session was revoked. Its open sockets close. */
     readonly revoke: (id: AuthSessionId) => Effect.Effect<boolean, SqlError.SqlError>;
+    /**
+     * Deletes sessions revoked or expired longer than the retention ago. A token whose row is
+     * gone verifies as inactive, like a revoked one.
+     */
+    readonly pruneEnded: Effect.Effect<number, SqlError.SqlError>;
     /**
      * Subscribes now and returns a wait that ends when the session is revoked or expires.
      * Subscribe before verifying, so a revocation in between is not missed.
@@ -466,6 +472,18 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const pruneEnded = Effect.gen(function* () {
+    const cutoff = yield* settledCutoff;
+    return yield* deleteInBatches(sql`
+      DELETE FROM auth_sessions
+      WHERE id IN (
+        SELECT id FROM auth_sessions WHERE revoked_at < ${cutoff} OR expires_at < ${cutoff}
+        LIMIT ${PRUNE_BATCH_SIZE}
+      )
+      RETURNING id
+    `);
+  }).pipe(Effect.withSpan("SessionStore.pruneEnded"));
+
   return SessionStore.of({
     issue,
     verify,
@@ -474,6 +492,7 @@ const make = Effect.gen(function* () {
     listActive,
     revoke,
     watchInvalidations,
+    pruneEnded,
   });
 });
 

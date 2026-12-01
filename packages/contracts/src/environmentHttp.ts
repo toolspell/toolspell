@@ -21,12 +21,32 @@ import {
 import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { AUTH_SESSION_PATH } from "./desktop.ts";
 
+/**
+ * Where a client's OTLP/HTTP JSON trace exporter posts its spans, with its session's credential
+ * and the `operate` scope. Outside the typed API: OTLP exporters post their own body.
+ */
+export const CLIENT_TRACES_PATH = "/api/observability/v1/traces";
+
 /** Clients compare `protocolVersion` with their own `PROTOCOL_VERSION` before opening a socket. */
 const ServerHealth = Schema.Struct({
   ok: Schema.Boolean,
   version: Schema.String,
   protocolVersion: Schema.Int,
 });
+
+/** Which pending migration runs now, while the server upgrades its database at startup. */
+export const DatabaseMigrationProgress = Schema.Struct({
+  current: Schema.Int.check(Schema.isGreaterThan(0)),
+  total: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+export type DatabaseMigrationProgress = typeof DatabaseMigrationProgress.Type;
+
+/** The body of the 503 a server answers with before it serves requests. */
+export const ServerStartupStatus = Schema.Struct({
+  status: Schema.Literal("starting"),
+  migration: Schema.NullOr(DatabaseMigrationProgress),
+});
+export type ServerStartupStatus = typeof ServerStartupStatus.Type;
 
 /** What a client learns about an environment before it pairs, such as the id it keys it by. */
 export const EnvironmentDescriptor = Schema.Struct({

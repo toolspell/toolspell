@@ -17,7 +17,10 @@ import * as Schema from "effect/Schema";
 
 const RETRY_INTERVAL = Duration.millis(100);
 const ATTEMPT_TIMEOUT = Duration.seconds(1);
-/** Large databases can migrate for minutes; the wait ends at once if the process exits. */
+/**
+ * How long a run may take to signal ready; one that is still upgrading its database gets another
+ * budget once the upgrade ends. The wait ends at once if the process exits.
+ */
 export const READY_TIMEOUT = Duration.minutes(3);
 
 export class DesktopBackendReadySignalError extends Schema.TaggedError<DesktopBackendReadySignalError>()(

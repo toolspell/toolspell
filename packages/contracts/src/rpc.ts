@@ -13,9 +13,15 @@ import {
   RpcAuthorization,
   type AuthScope as AuthScopeType,
 } from "./auth.ts";
-import { EventSequence, ForwardCompatibleArray, WorkspaceId } from "./baseSchemas.ts";
+import {
+  EpochMillis,
+  EventSequence,
+  ForwardCompatibleArray,
+  JobId,
+  WorkspaceId,
+} from "./baseSchemas.ts";
 import { ClientCommand, CommandRejectedError } from "./commands.ts";
-import { Job, Workspace } from "./domain.ts";
+import { Job, JobProgress, Workspace } from "./domain.ts";
 import { EventEnvelope } from "./events.ts";
 
 /**
@@ -73,6 +79,45 @@ export const JobsStreamItem = Schema.Union([JobsSnapshot, EventsBatch]);
 export type JobsStreamItem = typeof JobsStreamItem.Type;
 
 /**
+ * A live stream's client read too slowly and the server's buffer for it filled up. The stream
+ * ends; the client subscribes again from the last sequence it applied.
+ */
+export class LiveStreamBufferError extends Schema.TaggedError<LiveStreamBufferError>()(
+  "LiveStreamBufferError",
+  { message: Schema.String },
+) {}
+
+export const JobProgressUpdate = Schema.Struct({
+  jobId: JobId,
+  progress: JobProgress,
+  message: Schema.NullOr(Schema.String),
+});
+export type JobProgressUpdate = typeof JobProgressUpdate.Type;
+
+/**
+ * The latest progress of a workspace's running jobs. Progress is not an event: it is not stored,
+ * and a subscriber gets each job's current value first, then coalesced changes.
+ */
+export const JobProgressFrame = Schema.Struct({
+  type: Schema.tag("progress"),
+  updates: ForwardCompatibleArray(JobProgressUpdate),
+});
+export type JobProgressFrame = typeof JobProgressFrame.Type;
+
+/** An outbox effect that failed every attempt. It runs again only when an admin retries it. */
+export const FailedOutboxEffect = Schema.Struct({
+  id: Schema.Int,
+  type: Schema.String,
+  /** The record it acts on, such as `job:<id>`. */
+  entity: Schema.String,
+  attempts: Schema.Int,
+  lastError: Schema.NullOr(Schema.String),
+  createdAt: EpochMillis,
+  failedAt: EpochMillis,
+});
+export type FailedOutboxEffect = typeof FailedOutboxEffect.Type;
+
+/**
  * A defect is a server bug, and its message can carry SQL, file paths, or other internals. A
  * client learns only that one happened; the server log keeps the cause. Every RPC uses this.
  */
@@ -91,6 +136,9 @@ export const RPC_METHODS = {
   commandsDispatch: "commands.dispatch",
   workspacesSubscribe: "workspaces.subscribe",
   jobsSubscribe: "jobs.subscribe",
+  jobsSubscribeProgress: "jobs.subscribeProgress",
+  outboxListFailed: "outbox.listFailed",
+  outboxRetry: "outbox.retry",
   authCreatePairingGrant: "auth.createPairingGrant",
   authListSessions: "auth.listSessions",
   authRevokeSession: "auth.revokeSession",
@@ -113,6 +161,7 @@ const WorkspacesSubscribeRpc = Rpc.make(RPC_METHODS.workspacesSubscribe, {
   defect: ServerDefect,
   payload: Schema.Struct(StreamResume),
   success: WorkspacesStreamItem,
+  error: LiveStreamBufferError,
   stream: true,
 });
 
@@ -120,7 +169,27 @@ const JobsSubscribeRpc = Rpc.make(RPC_METHODS.jobsSubscribe, {
   defect: ServerDefect,
   payload: Schema.Struct({ workspaceId: WorkspaceId, ...StreamResume }),
   success: JobsStreamItem,
+  error: LiveStreamBufferError,
   stream: true,
+});
+
+const JobsSubscribeProgressRpc = Rpc.make(RPC_METHODS.jobsSubscribeProgress, {
+  defect: ServerDefect,
+  payload: Schema.Struct({ workspaceId: WorkspaceId }),
+  success: JobProgressFrame,
+  stream: true,
+});
+
+const OutboxListFailedRpc = Rpc.make(RPC_METHODS.outboxListFailed, {
+  defect: ServerDefect,
+  success: ForwardCompatibleArray(FailedOutboxEffect),
+});
+
+/** Queues a failed effect for another round of attempts. False when no failed effect has the id. */
+const OutboxRetryRpc = Rpc.make(RPC_METHODS.outboxRetry, {
+  defect: ServerDefect,
+  payload: Schema.Struct({ id: Schema.Int }),
+  success: Schema.Boolean,
 });
 
 const AuthCreatePairingGrantRpc = Rpc.make(RPC_METHODS.authCreatePairingGrant, {
@@ -148,6 +217,9 @@ export const ToolspellRpcs = RpcGroup.make(
   CommandsDispatchRpc,
   WorkspacesSubscribeRpc,
   JobsSubscribeRpc,
+  JobsSubscribeProgressRpc,
+  OutboxListFailedRpc,
+  OutboxRetryRpc,
   AuthCreatePairingGrantRpc,
   AuthListSessionsRpc,
   AuthRevokeSessionRpc,
@@ -162,6 +234,9 @@ export const RPC_REQUIRED_SCOPES: Record<RpcMethod, AuthScopeType> = {
   [RPC_METHODS.commandsDispatch]: "operate",
   [RPC_METHODS.workspacesSubscribe]: "read",
   [RPC_METHODS.jobsSubscribe]: "read",
+  [RPC_METHODS.jobsSubscribeProgress]: "read",
+  [RPC_METHODS.outboxListFailed]: "admin",
+  [RPC_METHODS.outboxRetry]: "admin",
   [RPC_METHODS.authCreatePairingGrant]: "admin",
   [RPC_METHODS.authListSessions]: "admin",
   [RPC_METHODS.authRevokeSession]: "admin",

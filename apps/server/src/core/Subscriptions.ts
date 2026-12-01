@@ -5,9 +5,11 @@ import {
   type EventsBatch,
   type EventSequence,
   type JobsStreamItem,
+  type LiveStreamBufferError,
   type WorkspaceId,
   type WorkspacesStreamItem,
 } from "@toolspell/contracts";
+import * as NodeSqliteClient from "@toolspell/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,11 +23,11 @@ import { ProjectionStore } from "./ProjectionStore.ts";
 export interface SubscriptionsShape {
   readonly workspaces: (
     afterSequence: EventSequence | undefined,
-  ) => Stream.Stream<WorkspacesStreamItem, SqlError.SqlError>;
+  ) => Stream.Stream<WorkspacesStreamItem, SqlError.SqlError | LiveStreamBufferError>;
   readonly jobs: (
     workspaceId: WorkspaceId,
     afterSequence: EventSequence | undefined,
-  ) => Stream.Stream<JobsStreamItem, SqlError.SqlError>;
+  ) => Stream.Stream<JobsStreamItem, SqlError.SqlError | LiveStreamBufferError>;
 }
 
 export class Subscriptions extends Context.Service<Subscriptions, SubscriptionsShape>()(
@@ -38,10 +40,9 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore;
 
   /**
-   * Each stream sends only what its view needs: a snapshot (or the events after the
-   * client's cursor) and then matching live events. It subscribes before reading so
-   * no commit falls between the read and the live feed, and drops live events the
-   * read already covered.
+   * A snapshot (or the events after the client's cursor), then matching live events. It
+   * subscribes before reading, so no commit falls in between, and drops live events the read
+   * covered. Only live events count against the buffer, so a large snapshot still goes out.
    */
   const scoped = <Snapshot>(options: {
     readonly afterSequence: EventSequence | undefined;
@@ -52,26 +53,40 @@ const make = Effect.gen(function* () {
   }) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const live = yield* sink.subscribe;
+        const live = yield* sink.live(options.matches);
         const cursor = options.afterSequence;
         // Head and read share a transaction: every matching event at or below the head is in
         // the read, so live events at or below it are duplicates and later ones are new.
-        const [first, covered] = yield* sql.withTransaction(
-          Effect.gen(function* () {
-            const head = yield* sink.headSequence;
-            // A cursor past the head means the server's database was replaced; start over.
-            if (cursor === undefined || cursor > head) {
-              return [yield* options.snapshot(head), head] as const;
-            }
-            const missed = yield* sink.readAfter(cursor, options.filter);
-            const batch: EventsBatch = { type: "events", events: missed.filter(options.matches) };
-            return [batch, head] as const;
-          }),
+        const [first, covered] = yield* (
+          sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const { head, prunedThrough } = yield* sink.replayBounds;
+                // A cursor past the head means the server's database was replaced, and one below the
+                // pruned boundary may have missed deleted events; both start over. A cursor at the
+                // head missed nothing.
+                if (
+                  cursor === undefined ||
+                  cursor > head ||
+                  (cursor < head && cursor < prunedThrough)
+                ) {
+                  return [yield* options.snapshot(head), head] as const;
+                }
+                const missed = yield* sink.readAfter(cursor, options.filter);
+                const batch: EventsBatch = {
+                  type: "events",
+                  events: missed.filter(options.matches),
+                };
+                return [batch, head] as const;
+              }),
+            )
+            // A reader worker serves it, so a large snapshot never holds up commits.
+            .pipe(NodeSqliteClient.readOnly)
         );
         return Stream.make(first).pipe(
           Stream.concat(
-            Stream.fromSubscription(live).pipe(
-              Stream.filter((envelope) => envelope.sequence > covered && options.matches(envelope)),
+            live.pipe(
+              Stream.filter((envelope) => envelope.sequence > covered),
               Stream.map((envelope): EventsBatch => ({ type: "events", events: [envelope] })),
             ),
           ),

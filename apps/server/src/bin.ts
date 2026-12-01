@@ -16,7 +16,11 @@ import packageJson from "../package.json" with { type: "json" };
 import { announceReady, readDesktopBootstrap } from "./bootstrap.ts";
 import { authCommand } from "./cli/auth.ts";
 import { homeDirFlag, serverHomeDir } from "./cli/config.ts";
+import { doctorCommand } from "./cli/doctor.ts";
+import { outboxCommand } from "./cli/outbox.ts";
 import { pairCommand } from "./cli/pair.ts";
+import { statusCommand } from "./cli/status.ts";
+import { traceCommand } from "./cli/trace.ts";
 import * as ServerConfig from "./config.ts";
 import { endWithLauncher } from "./lifeline.ts";
 import * as FakeRunner from "./runners/FakeRunner.ts";
@@ -101,6 +105,7 @@ const serverCommand = Command.make(
         bootstrapSecret: Option.flatMap(bootstrap, ({ bootstrapSecret }) =>
           Option.map(Option.fromUndefinedOr(bootstrapSecret), Redacted.make),
         ),
+        observability: yield* ServerConfig.observabilityConfig,
       });
       // A child that inherited it would run an Electron app as plain Node.
       const env = yield* HostProcess.Environment;
@@ -115,7 +120,14 @@ const serverCommand = Command.make(
     }),
 ).pipe(
   Command.withDescription("Run the Toolspell server."),
-  Command.withSubcommands([pairCommand, authCommand]),
+  Command.withSubcommands([
+    pairCommand,
+    statusCommand,
+    doctorCommand,
+    traceCommand,
+    authCommand,
+    outboxCommand,
+  ]),
 );
 
 // Logs go to stdout and stderr, which may be a closed launcher pipe or a full disk. Node raises a

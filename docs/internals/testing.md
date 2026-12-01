@@ -38,7 +38,8 @@ name, so renaming that heading means updating the check.
 - The server is event-sourced, and side effects run after the command commits. In tests, drain the
   effect worker (`EffectWorker.drain`) or await the specific persisted event, `Deferred`, or queue
   item that marks the milestone. Never wait on sleeps or polling. A test that needs a timeout to
-  pass is wrong. Concretely:
+  pass is wrong. `drain` counts an outbox row waiting out a retry backoff as pending, so a test
+  with a failing handler advances the `TestClock` past the backoff first. Concretely:
   - `it.effect` runs on a `TestClock`; `Effect.sleep` only advances through `TestClock.adjust`.
     `it.live` is wall-clock and only for subprocess or network fixtures.
   - No `yieldNow` or `sleep` polling loops. Await the `Deferred`, take from the `Queue`, or drain
@@ -57,6 +58,8 @@ name, so renaming that heading means updating the check.
   shows the pattern.
 - Server tests run all services on an in-memory database through
   [`testkit.ts`](../../apps/server/src/testkit.ts), with a scripted runner layer as the only fake.
+  The hourly and per-minute database maintenance (`DatabaseStorage`) is not among them, so a test
+  that advances the clock by days does not prune; a test of retention adds its layer.
 
 ## Web browser tests
 
