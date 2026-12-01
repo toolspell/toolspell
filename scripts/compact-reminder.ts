@@ -21,6 +21,15 @@ export const compactReminder = (projectDir: string): string | undefined => {
 };
 
 if (import.meta.main) {
-  const reminder = compactReminder(process.env.CLAUDE_PROJECT_DIR ?? process.cwd());
+  // The hook input's `cwd` follows a session into another worktree; CLAUDE_PROJECT_DIR does not.
+  let inputCwd: string | undefined;
+  try {
+    inputCwd = JSON.parse(NodeFS.readFileSync(0, "utf8")).cwd;
+  } catch {}
+  const dirs = [inputCwd, process.env.CLAUDE_PROJECT_DIR ?? process.cwd()];
+  const reminder = dirs
+    .filter((dir): dir is string => typeof dir === "string")
+    .map(compactReminder)
+    .find((text) => text !== undefined);
   if (reminder !== undefined) process.stdout.write(`${reminder}\n`);
 }
