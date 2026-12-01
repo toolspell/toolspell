@@ -47,4 +47,24 @@ describe("safeErrorLogAttributes", () => {
 
     expect(attributes).toEqual({ errorType: "object" });
   });
+
+  it("keeps only stack lines whose location it recognizes", () => {
+    const error = new Error("login failed");
+    error.stack = [
+      "Error: login failed",
+      "    at Bearer synthetic-secret",
+      "    at async fetchSession (https://example.com/app.js?token=secret:4:2)",
+      "    at new Promise (<anonymous>)",
+      "    at https://example.com/app.js:9:1",
+      "    at Object.call [as run] (https://example.com/app.js:3:7) password=secret",
+    ].join("\n");
+
+    expect(safeErrorLogAttributes(error).stack).toBe(
+      [
+        "    at async fetchSession (https://example.com/app.js:4:2)",
+        "    at new Promise (<anonymous>)",
+        "    at https://example.com/app.js:9:1",
+      ].join("\n"),
+    );
+  });
 });

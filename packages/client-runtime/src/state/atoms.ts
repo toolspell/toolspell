@@ -338,6 +338,34 @@ export const makeToolspellAtoms = <ER>(
     )
     .pipe(Atom.keepAlive, Atom.withLabel("toolspell:server-version"));
 
+  /**
+   * Changes with each session the client connects to the primary environment, also when its
+   * access stays the same: what a session refused stays refused until the next one.
+   */
+  const connectedSessionAtom = runtime
+    .atom((get) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const environmentId = yield* get.result(primaryAtom);
+          return registry.runStream(
+            environmentId,
+            EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+              Effect.map((supervisor) =>
+                SubscriptionRef.changes(supervisor.state).pipe(
+                  Stream.filter((state) => state.phase === "connected"),
+                  Stream.map((state) => `${environmentId}:${state.generation}`),
+                  Stream.changes,
+                ),
+              ),
+              Stream.unwrap,
+            ),
+          );
+        }),
+      ),
+    )
+    .pipe(Atom.keepAlive, Atom.withLabel("toolspell:connected-session"));
+
   const slowRequestsAtom = makeSlowRequestsAtom();
 
   /** Starts the next attempt now, or asks the primary environment who it is again. */
@@ -581,6 +609,7 @@ export const makeToolspellAtoms = <ER>(
     permissionAtom,
     connectionAtom,
     serverVersionAtom,
+    connectedSessionAtom,
     slowRequestsAtom,
     retryAtom,
     workspacesAtom,

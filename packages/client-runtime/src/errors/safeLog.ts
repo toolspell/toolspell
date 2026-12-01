@@ -3,6 +3,13 @@ const SAFE_ERROR_LABEL =
   /^(?:Error|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|AggregateError|DOMException|[A-Za-z][A-Za-z0-9]*(?:Error|Failure))$/;
 const SAFE_TRACE_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const STACK_FRAME_LIMIT = 32;
+const FRAME_LOCATION = String.raw`(?:(?:https?|file):\/\/[^\s()]+|<anonymous>|native|index \d+)`;
+// V8's `at [async |new ]name [as alias] (location)` or `at location`; anything else after `at`
+// is message text, which may carry a credential.
+const V8_FRAME = new RegExp(
+  String.raw`^\s*at (?:(?:async |new )?[^\s()]+(?: \[as [^\s\]]+\])? \(${FRAME_LOCATION}\)|${FRAME_LOCATION})$`,
+);
+const GECKO_FRAME = /^[^@\s]+@(?:https?|file):\/\//;
 
 export interface SafeErrorLogAttributes {
   readonly errorType: "error" | "array" | "null" | "object" | "primitive";
@@ -39,7 +46,7 @@ function readSafeStack(error: Error): string | undefined {
   try {
     const frames = error.stack
       ?.split(/\r?\n/)
-      .filter((line) => /^\s*at\s+/.test(line) || /^[^@\s]+@(?:https?|file):\/\//.test(line))
+      .filter((line) => V8_FRAME.test(line) || GECKO_FRAME.test(line))
       .slice(0, STACK_FRAME_LIMIT)
       .map(sanitizeStackFrame);
     return frames && frames.length > 0 ? frames.join("\n") : undefined;

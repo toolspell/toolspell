@@ -31,11 +31,17 @@ const describe = (value: unknown) => {
   }
 };
 
-/** Hosts can name private machines, and pairing tokens and tickets live in queries and hashes. */
+/**
+ * Hosts can name private machines, and pairing tokens and tickets live in queries and hashes. A
+ * query or hash goes when it follows a URL or path, or holds a key=value; prose like "#3" stays.
+ */
 const redact = (text: string) =>
   text
+    .replace(
+      /(?:(?<=[^\s'"()])[?#](?=[^\s'"()])|[?#](?=[^\s'"()]*=))[^\s'"()]*?((?::\d+){1,2})?(?=[\s'"()]|$)/g,
+      "$1",
+    )
     .replace(/\b[a-z][\w+.-]*:\/\/[^\s/?#'"()]+/gi, "")
-    .replace(/[?#][^\s'"()]*=[^\s'"()]*?((?::\d+){1,2})?(?=[\s'"()]|$)/g, "$1")
     .replace(/\b(Bearer)\s+[\w.~+/=-]+/gi, "$1 [redacted]");
 
 /**

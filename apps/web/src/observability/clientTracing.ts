@@ -32,7 +32,7 @@ const browserResourceAttributes = (): Record<string, unknown> => {
 };
 
 /** Exports this page's spans to its server once paired; mounted for the page's lifetime. */
-export const clientTracingAtom = makeClientTracingAtom(atomRuntime, atoms.accessAtom, {
+export const clientTracingAtom = makeClientTracingAtom(atomRuntime, atoms, {
   resource: {
     serviceName: "toolspell-web",
     serviceVersion: APP_VERSION,

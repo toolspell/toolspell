@@ -70,7 +70,7 @@ interface NetworkInformationLike extends EventTarget {
 }
 
 // `change` also fires for bandwidth and latency estimates on the same network; only a new type
-// (wifi, cellular, ethernet) is a new path.
+// (wifi, cellular, ethernet) is a new path. A hidden tab notes it, and coming into view wakes it.
 const networkPathChanges = Stream.unwrap(
   Effect.sync(() => {
     const connection = (navigator as Navigator & { readonly connection?: NetworkInformationLike })
@@ -81,7 +81,7 @@ const networkPathChanges = Stream.unwrap(
       const type = connection.type;
       if (type === undefined || type === previous) return;
       previous = type;
-      offer("network-changed");
+      if (document.visibilityState === "visible") offer("network-changed");
     });
   }),
 );

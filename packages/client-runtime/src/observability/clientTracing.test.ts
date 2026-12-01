@@ -30,7 +30,7 @@ const connect = Effect.fn("test.connect")(function* (environment: FakeEnvironmen
     ),
   );
   const atoms = makeToolspellAtoms(runtime);
-  const tracing = ClientTracing.makeClientTracingAtom(runtime, atoms.accessAtom, {
+  const tracing = ClientTracing.makeClientTracingAtom(runtime, atoms, {
     resource: RESOURCE,
   });
   const registry = AtomRegistry.make();
@@ -134,5 +134,23 @@ describe("client spans", () => {
         }
         assert.strictEqual(environment.record.traceExports, refused);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("start again for a session that replaces a refused one with the same scopes", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      environment.refuseTraces(401);
+      yield* client.span("test.refused");
+      yield* TestClock.adjust("1 second");
+      yield* client.tracingOn(false);
+
+      environment.pairInAnotherTab();
+      environment.dropConnections();
+      yield* TestClock.adjust("1 second");
+      yield* client.tracingOn(true);
+      yield* client.span("test.replaced");
+      yield* exported(environment, (span) => span.name === "test.replaced");
+    }).pipe(Effect.scoped),
   );
 });

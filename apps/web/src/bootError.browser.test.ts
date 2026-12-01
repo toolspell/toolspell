@@ -17,7 +17,9 @@ it("shows why the app could not start, with a report to copy that carries no tok
   using _root = pageRoot();
   using _log = vi.spyOn(console, "error").mockImplementation(() => {});
   using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-  const cause = new Error(`GET http://192.168.1.20:3883/api/pair#token=${TOKEN} failed`);
+  const cause = new Error(
+    `GET http://192.168.1.20:3883/api/pair#token=${TOKEN} failed after https://toolspell.test/chunk.js?${TOKEN}#retry:12:5 (see #3)`,
+  );
 
   showBootError(new Error("The app could not load", { cause }));
 
@@ -30,7 +32,7 @@ it("shows why the app could not start, with a report to copy that carries no tok
 
   const report = String(writeText.mock.calls[0]?.[0]);
   expect(report).toContain("Error: The app could not load\n    at ");
-  expect(report).toContain("Caused by: Error: GET /api/pair failed");
+  expect(report).toContain("Caused by: Error: GET /api/pair failed after /chunk.js:12:5 (see #3)");
   expect(report).toContain(`Version: Toolspell ${APP_VERSION}`);
   expect(report).toContain(`Path: ${window.location.pathname}`);
   expect(report).not.toContain(TOKEN);

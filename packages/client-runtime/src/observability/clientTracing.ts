@@ -6,6 +6,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
 import { HttpClient } from "effect/http";
 import * as OtlpExporter from "effect/observability/OtlpExporter";
@@ -140,36 +141,50 @@ export interface ClientTracingOptions {
 /**
  * Exports this client's spans to the primary environment, batched, as OTLP/HTTP JSON with the
  * target's credential, while its session may operate. HTTP calls carry `traceparent` and `b3`, so
- * the server's spans join the client's traces. A refusal (401, 403) turns export off until the
- * session changes, instead of retrying a request that would be refused again. True while on.
+ * the server's spans join the client's traces. A refusal (401, 403) turns export off until access
+ * or the session changes, instead of asking again. True while on.
  */
 export const makeClientTracingAtom = <ER>(
   runtime: Atom.AtomRuntime<
     ClientTraceDelegate | PlatformConnectionSource.PlatformConnectionSource | HttpClient.HttpClient,
     ER
   >,
-  accessAtom: Atom.Atom<Access>,
+  atoms: {
+    readonly accessAtom: Atom.Atom<Access>;
+    readonly connectedSessionAtom: Atom.Atom<AsyncResult.AsyncResult<string, unknown>>;
+  },
   options: ClientTracingOptions,
 ) =>
   runtime
     .atom((get) => {
-      const access = get(accessAtom);
+      const access = get(atoms.accessAtom);
       const enabled = access.status === "paired" && access.scopes.includes("operate");
+      // Built ahead, so a refusal knows which session it came from.
+      get.mount(atoms.connectedSessionAtom);
       return Effect.gen(function* () {
         if (!enabled) return false;
         const delegate = yield* ClientTraceDelegate;
+        const sessionOf = (result: AsyncResult.AsyncResult<string, unknown>) =>
+          Option.getOrUndefined(AsyncResult.value(result));
+        let refused = false;
+        const refuse = () => {
+          delegate.set(null);
+          get.setSelf(AsyncResult.success(false));
+          if (refused) return;
+          refused = true;
+          // Another tab can replace the shared cookie's session with one of the same scopes.
+          const refusedIn = sessionOf(get.once(atoms.connectedSessionAtom));
+          get.subscribe(atoms.connectedSessionAtom, (next) => {
+            if (sessionOf(next) !== refusedIn) get.refreshSelf();
+          });
+        };
         const source = yield* PlatformConnectionSource.PlatformConnectionSource;
         const target = yield* source.primary;
         const authorize = authorizeHttpClient(target.credential);
         const http = yield* HttpClient.HttpClient;
         const client = (authorize === undefined ? http : authorize(http)).pipe(
           HttpClient.tap((response) =>
-            response.status === 401 || response.status === 403
-              ? Effect.sync(() => {
-                  delegate.set(null);
-                  get.setSelf(AsyncResult.success(false));
-                })
-              : Effect.void,
+            response.status === 401 || response.status === 403 ? Effect.sync(refuse) : Effect.void,
           ),
         );
         const tracer = yield* OtlpTracer.make({

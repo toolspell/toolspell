@@ -230,7 +230,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   let stalled: { readonly started: () => void } | undefined;
   let browserCookie: string | undefined;
   let reachable = true;
-  let tracesRefusedWith: 401 | 403 | undefined;
+  let tracesRefused: { readonly session: FakeSession; readonly status: 401 | 403 } | undefined;
   const exportedSpans: Array<ExportedSpan> = [];
   const spanWaiters = new Set<{
     readonly matches: (span: ExportedSpan) => boolean;
@@ -308,6 +308,10 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     authorization === undefined
       ? live(browserCookie)
       : live(/^Bearer (.+)$/.exec(authorization)?.[1]);
+
+  /** The session the client holds now: the browser's cookie, or its bearer token. */
+  const clientSession = () =>
+    live(target.credential._tag === "BearerCredential" ? bearerToken : browserCookie);
 
   const revoke = (session: FakeSession) => {
     session.revoked = true;
@@ -461,9 +465,9 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     record.traceExports += 1;
     const authorization = request.headers.get("authorization") ?? undefined;
     const session = sessionOf(authorization);
-    if (session === undefined || tracesRefusedWith === 401)
-      return new Response(null, { status: 401 });
-    if (!session.scopes.includes("operate") || tracesRefusedWith === 403) {
+    const refused = tracesRefused?.session === session ? tracesRefused?.status : undefined;
+    if (session === undefined || refused === 401) return new Response(null, { status: 401 });
+    if (!session.scopes.includes("operate") || refused === 403) {
       return new Response(null, { status: 403 });
     }
     const body = (await request.json()) as {
@@ -786,9 +790,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     },
     /** Revokes the client's session: the browser's cookie, or the bearer token it holds now. */
     revokeClientSession: () => {
-      const session = live(
-        target.credential._tag === "BearerCredential" ? bearerToken : browserCookie,
-      );
+      const session = clientSession();
       if (session !== undefined) revoke(session);
     },
     /** A pairing link's token, as `toolspell pair` prints one. */
@@ -845,8 +847,11 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
         if (exported !== undefined) resolve(exported);
         else spanWaiters.add({ matches, resolve });
       }),
-    /** Refuses span exports from now on, as for a session that may not send them. */
-    refuseTraces: (status: 401 | 403) => void (tracesRefusedWith = status),
+    /** Refuses the client's current session's span exports, as for one that may not send them. */
+    refuseTraces: (status: 401 | 403) => {
+      const session = clientSession();
+      if (session !== undefined) tracesRefused = { session, status };
+    },
     /** Each ticket the server issued, and whether a socket spent it. */
     tickets: () => [...tickets].map(([ticket, { spent }]) => ({ ticket, spent })),
   };
