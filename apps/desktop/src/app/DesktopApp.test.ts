@@ -8,6 +8,8 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Path from "effect/Path";
+import * as References from "effect/References";
 import { vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
@@ -36,6 +38,7 @@ type Listener = (...args: Array<any>) => void;
 
 interface DesktopDouble {
   readonly calls: Array<string>;
+  readonly logs?: Array<string>;
   readonly background: boolean;
   readonly whenReady: Effect.Effect<void, ElectronApp.ElectronAppWhenReadyError>;
   readonly listeners?: Map<string, Listener>;
@@ -43,7 +46,14 @@ interface DesktopDouble {
 }
 
 /** A desktop whose Electron never becomes ready, recording what the app does about it. */
-const layerDesktop = ({ calls, background, whenReady, listeners, quitCalled }: DesktopDouble) =>
+const layerDesktop = ({
+  calls,
+  logs,
+  background,
+  whenReady,
+  listeners,
+  quitCalled,
+}: DesktopDouble) =>
   DesktopLifecycle.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -94,7 +104,22 @@ const layerDesktop = ({ calls, background, whenReady, listeners, quitCalled }: D
         }),
         Layer.succeed(Net.NetService, unused(Net.NetService)),
         SecureRandom.layerWebCrypto,
-        Logger.layer([], { mergeWithExisting: false }),
+        Logger.layer(
+          [
+            Logger.make(({ message, cause, fiber }) => {
+              const { component: _, ...annotations } = fiber.getRef(
+                References.CurrentLogAnnotations,
+              );
+              const keys = Object.keys(annotations).filter(
+                (key) => key !== "scope" && key !== "runId",
+              );
+              logs?.push(
+                `${Array.isArray(message) ? message[0] : message} ${JSON.stringify(keys)}${cause.reasons.length > 0 ? " with cause" : ""}`,
+              );
+            }),
+          ],
+          { mergeWithExisting: false },
+        ),
       ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
   );
@@ -107,6 +132,9 @@ describe("DesktopApp fatal startup", () => {
   it.effect("shows the error box with the log path in the foreground, then quits", () =>
     Effect.gen(function* () {
       const calls: Array<string> = [];
+      const logFile = yield* Effect.gen(function* () {
+        return (yield* Path.Path).join("/logs", "desktop.log");
+      }).pipe(Effect.provide(NodeServices.layer));
       const exit = yield* Effect.exit(
         DesktopApp.program.pipe(
           Effect.provide(layerDesktop({ calls, background: false, whenReady: notReady })),
@@ -114,7 +142,7 @@ describe("DesktopApp fatal startup", () => {
       );
       assert.isTrue(Exit.isFailure(exit));
       assert.deepStrictEqual(calls, [
-        "error box Toolspell could not start: Failed to wait for the Electron app to become ready (packaged: false).\n\nThe full log is in /logs/desktop.log.",
+        `error box Toolspell could not start: Failed to wait for the Electron app to become ready (packaged: false).\n\nThe full log is in ${logFile}.`,
         "quit",
         "stop server",
       ]);
@@ -124,13 +152,19 @@ describe("DesktopApp fatal startup", () => {
   it.effect("only logs in the background, then quits", () =>
     Effect.gen(function* () {
       const calls: Array<string> = [];
+      const logs: Array<string> = [];
       const exit = yield* Effect.exit(
         DesktopApp.program.pipe(
-          Effect.provide(layerDesktop({ calls, background: true, whenReady: notReady })),
+          Effect.provide(layerDesktop({ calls, logs, background: true, whenReady: notReady })),
         ),
       );
       assert.isTrue(Exit.isFailure(exit));
       assert.deepStrictEqual(calls, ["quit", "stop server"]);
+      // The error stays in the cause; annotations carry no free text.
+      assert.deepStrictEqual(logs, [
+        'fatal startup error ["stage"] with cause',
+        "Toolspell could not start []",
+      ]);
     }),
   );
 });

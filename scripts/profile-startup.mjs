@@ -65,8 +65,11 @@ if (directory && !isLauncher) {
     recordMeasures(list.getEntries()),
   );
   observer.observe({ entryTypes: ["measure"] });
+  let finished = false;
   const execFileSync = NodeChildProcess.default.execFileSync;
+  // A module may have kept a reference to this wrapper; after the capture it only delegates.
   NodeChildProcess.default.execFileSync = function (file, ...args) {
+    if (finished) return execFileSync.call(this, file, ...args);
     return measure(
       `execFileSync ${file}`,
       () => execFileSync.call(this, file, ...args),
@@ -99,7 +102,14 @@ if (directory && !isLauncher) {
     },
   });
 
-  let finished = false;
+  // A failed write must not throw into the profiled process.
+  const write = (path, data) => {
+    try {
+      NodeFS.writeFileSync(path, data);
+    } catch (error) {
+      console.error(`[profile-startup] Could not write ${path}: ${error.message}`);
+    }
+  };
   const finish = () => {
     if (finished) return;
     finished = true;
@@ -110,11 +120,14 @@ if (directory && !isLauncher) {
     NodeChildProcess.default.execFileSync = execFileSync;
     NodeModule.syncBuiltinESMExports();
     session.post("Profiler.stop", (error, result) => {
-      if (!error) NodeFS.writeFileSync(`${prefix}.cpuprofile`, JSON.stringify(result.profile));
-      session.disconnect();
+      try {
+        if (!error) write(`${prefix}.cpuprofile`, JSON.stringify(result.profile));
+      } finally {
+        session.disconnect();
+      }
     });
-    NodeFS.writeFileSync(`${prefix}.modules.json`, JSON.stringify({ traceEvents: events }));
-    NodeFS.writeFileSync(
+    write(`${prefix}.modules.json`, JSON.stringify({ traceEvents: events }));
+    write(
       `${prefix}.process.json`,
       JSON.stringify({
         pid: process.pid,
@@ -158,8 +171,9 @@ if (isLauncher) {
         `${process.env.NODE_OPTIONS ?? ""} --no-node-snapshot --import=${import.meta.url}`.trim(),
     },
   });
-  process.on("SIGINT", () => child.kill("SIGINT"));
-  process.on("SIGTERM", () => child.kill("SIGTERM"));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(signal, () => child.kill(signal));
+  }
   child.on("error", (error) => {
     console.error(error);
     process.exitCode = 1;

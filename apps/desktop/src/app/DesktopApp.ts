@@ -69,8 +69,8 @@ const withLogPath = (detail: string, logPath: string) =>
   `${detail}\n\nThe full log is in ${logPath}.`;
 
 /**
- * Ends the app on an error it cannot recover from. In the background nothing native pops up, so
- * the log gets it; in the foreground the error box says where the full log is.
+ * Ends the app on an error it cannot recover from. In the background nothing native pops up; in
+ * the foreground the error box says where the full log is.
  */
 const showFatal = Effect.fn("DesktopApp.showFatal")(function* (input: {
   readonly title: string;
@@ -82,10 +82,9 @@ const showFatal = Effect.fn("DesktopApp.showFatal")(function* (input: {
   const electronApp = yield* ElectronApp.ElectronApp;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   if (yield* Ref.getAndSet(state.quitting, true)) return;
-  if (environment.background) {
-    yield* logError(input.title, { detail: input.detail });
-  } else {
-    yield* logError(input.title);
+  // The detail can hold the server's raw output; the caller logs the failure as a cause instead.
+  yield* logError(input.title);
+  if (!environment.background) {
     yield* electronDialog.showErrorBox(input.title, withLogPath(input.detail, input.logPath));
   }
   yield* electronApp.quit;
@@ -97,7 +96,7 @@ const reportFatalStartup = Effect.fn("DesktopApp.reportFatalStartup")(function* 
 ) {
   const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  yield* logStartupError("fatal startup error", { stage, cause: Cause.pretty(cause) });
+  yield* logStartupError("fatal startup error", { stage }, cause);
   yield* showFatal({
     title: STARTUP_FAILURE_TITLE,
     detail: describeCause(cause),
@@ -171,7 +170,7 @@ const session = Effect.gen(function* () {
   const onBackendFatal = Effect.fn("DesktopApp.onBackendFatal")(function* (
     error: DesktopBackendManager.DesktopBackendFatalError,
   ) {
-    yield* logError("The server failed.", { error });
+    yield* logError("The server failed.", { serverLog: output.path }, Cause.fail(error));
     yield* showFatal({
       title: backendFatalTitle(error),
       detail: `${error.message}\n\n${yield* output.tail}`,

@@ -1,5 +1,6 @@
 // Electron reports an uncaught exception in a native dialog. T3 Code has no background mode, so
 // this has no T3 counterpart; it follows the shape of the services adapted from it.
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,7 +52,9 @@ const make = Effect.gen(function* () {
       yield* Effect.acquireRelease(
         Ref.set(
           report,
-          Option.some((error: Error) => void run(logError("Uncaught exception.", { error }))),
+          Option.some(
+            (error: Error) => void run(logError("Uncaught exception.", {}, Cause.die(error))),
+          ),
         ),
         () => Ref.set(report, Option.none()),
       );

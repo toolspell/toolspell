@@ -42,7 +42,10 @@ export function profileStartupModules(session, events, threadId) {
           : NodeURL.pathToFileURL(file).href
         : undefined;
   const inject = (source, statement, preserveDirectives) => {
-    let offset = source.startsWith("#!") ? source.indexOf("\n") + 1 : 0;
+    const hashbang = /^#![^\n\r\u2028\u2029]*(?:\r\n|[\n\r\u2028\u2029]|$)/.exec(source)?.[0];
+    // A hashbang that runs to the end of the file leaves no line to put the statement on.
+    if (hashbang !== undefined && hashbang.length === source.length) return undefined;
+    let offset = hashbang?.length ?? 0;
     if (preserveDirectives) {
       for (;;) {
         const trivia = /^(?:\s+|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/.exec(
@@ -199,7 +202,7 @@ export function profileStartupModules(session, events, threadId) {
     const isEsm =
       format === "module" ||
       format === "module-typescript" ||
-      /(^|[;\n])\s*(?:import[\s.]|export\s)/.test(source);
+      (format === undefined && /(^|[;\n])\s*(?:import[\s.]|export\s)/.test(source));
     const annotated = isEsm
       ? undefined
       : inject(source, `module.constructor.${registryKey}?.cjsBegin(__filename);`, true);
@@ -227,14 +230,22 @@ export function profileStartupModules(session, events, threadId) {
       if (!url.startsWith("file:")) return result;
       const format = result.format;
       let source = result.source;
-      if (typeof source !== "string" && ArrayBuffer.isView(source))
-        source = Buffer.from(source.buffer, source.byteOffset, source.byteLength).toString("utf8");
-      if (typeof source === "string" && (format === "module" || format === "module-typescript")) {
-        // A module-local globalThis binding would put the injected access in its temporal dead zone.
-        if (!/\b(?:const|let|var|class|function|as)\s+globalThis\b/.test(source)) {
-          source =
-            inject(source, `globalThis.${registryKey}?.begin(import.meta.url);`, false) +
-            `\n;globalThis.${registryKey}?.end(import.meta.url);\n`;
+      if (format === "module" || format === "module-typescript") {
+        // Like Node's ESM loader, the decoder drops a byte order mark.
+        if (typeof source !== "string" && ArrayBuffer.isView(source))
+          source = new TextDecoder().decode(source);
+        // A module-local globalThis binding would put the injected access in its temporal dead
+        // zone. Over-matching (any declaration, or globalThis read as a whole value) only skips
+        // instrumenting a module, never changes it.
+        const shadowable =
+          /\b(?:const|let|var|class|function|as|import)\s+globalThis\b/.test(source) ||
+          /\bglobalThis\s*(?:[,}\]:]|=(?!=))/.test(source);
+        const begin =
+          typeof source === "string" && !shadowable
+            ? inject(source, `globalThis.${registryKey}?.begin(import.meta.url);`, false)
+            : undefined;
+        if (begin !== undefined) {
+          source = `${begin}\n;globalThis.${registryKey}?.end(import.meta.url);\n`;
           result = { ...result, source };
         }
       }

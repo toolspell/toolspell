@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 
-import { installOnce } from "./ensure-electron-runtime.ts";
+import { installOnce, reclaimDeadLock } from "./ensure-electron-runtime.ts";
 
 // Installs once into `dir`; with HOLD set it keeps the lock until its stdin closes.
 const CHILD = `
@@ -79,6 +79,35 @@ describe("installOnce", () => {
 
     assert.strictEqual(installs, 1);
     assert.isFalse(NodeFS.existsSync(lockDir));
+  });
+
+  it("never takes over a lock whose owner is alive, however old it is", () => {
+    const lockDir = NodePath.join(tempDir(), "lock");
+    NodeFS.mkdirSync(lockDir);
+    NodeFS.writeFileSync(NodePath.join(lockDir, "pid"), String(process.pid));
+    NodeFS.utimesSync(lockDir, 0, 0);
+    let installs = 0;
+
+    assert.throws(
+      () =>
+        installOnce({ lockDir, needsInstall: () => true, install: () => installs++, timeoutMs: 1 }),
+      /Timed out/,
+    );
+    assert.strictEqual(installs, 0);
+    assert.strictEqual(
+      NodeFS.readFileSync(NodePath.join(lockDir, "pid"), "utf8"),
+      String(process.pid),
+    );
+  });
+
+  it("keeps a lock that a live process acquired after its dead owner was observed", () => {
+    const lockDir = NodePath.join(tempDir(), "lock");
+    NodeFS.mkdirSync(lockDir);
+    NodeFS.writeFileSync(NodePath.join(lockDir, "pid"), String(process.pid));
+    const deadPid = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]).pid;
+
+    assert.isFalse(reclaimDeadLock(lockDir, deadPid));
+    assert.deepStrictEqual(NodeFS.readdirSync(lockDir), ["pid"]);
   });
 
   it("releases the lock when the install fails", () => {

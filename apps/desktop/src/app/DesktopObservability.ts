@@ -1,6 +1,7 @@
 // Adapted from T3 Code (MIT): apps/desktop/src/app/DesktopObservability.ts.
 import { makeRotatingFileSink } from "@toolspell/shared/logging";
 import { makeLocalFileTracer } from "@toolspell/shared/observability";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -27,22 +28,31 @@ const encoder = new TextEncoder();
 
 export type DesktopLogAnnotations = Record<string, unknown>;
 
+type DesktopLog = (
+  message: string,
+  annotations?: DesktopLogAnnotations,
+  /** The exact failure; annotations stay bounded. */
+  cause?: Cause.Cause<unknown>,
+) => Effect.Effect<void>;
+
 export interface DesktopComponentLogger {
-  readonly logInfo: (message: string, annotations?: DesktopLogAnnotations) => Effect.Effect<void>;
-  readonly logWarning: (
-    message: string,
-    annotations?: DesktopLogAnnotations,
-  ) => Effect.Effect<void>;
-  readonly logError: (message: string, annotations?: DesktopLogAnnotations) => Effect.Effect<void>;
+  readonly logInfo: DesktopLog;
+  readonly logWarning: DesktopLog;
+  readonly logError: DesktopLog;
 }
 
 export function makeComponentLogger(component: string): DesktopComponentLogger {
   const annotate = (effect: Effect.Effect<void>, annotations?: DesktopLogAnnotations) =>
     effect.pipe(Effect.annotateLogs({ component, ...annotations }));
+  const withCause = (message: string, cause?: Cause.Cause<unknown>) =>
+    cause === undefined ? [message] : [message, cause];
   return {
-    logInfo: (message, annotations) => annotate(Effect.logInfo(message), annotations),
-    logWarning: (message, annotations) => annotate(Effect.logWarning(message), annotations),
-    logError: (message, annotations) => annotate(Effect.logError(message), annotations),
+    logInfo: (message, annotations, cause) =>
+      annotate(Effect.logInfo(...withCause(message, cause)), annotations),
+    logWarning: (message, annotations, cause) =>
+      annotate(Effect.logWarning(...withCause(message, cause)), annotations),
+    logError: (message, annotations, cause) =>
+      annotate(Effect.logError(...withCause(message, cause)), annotations),
   };
 }
 

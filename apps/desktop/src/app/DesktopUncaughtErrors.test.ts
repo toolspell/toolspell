@@ -1,8 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as References from "effect/References";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopUncaughtErrors from "./DesktopUncaughtErrors.ts";
@@ -10,7 +12,8 @@ import * as DesktopUncaughtErrors from "./DesktopUncaughtErrors.ts";
 const listeners = () => process.listeners("uncaughtException");
 
 it.effect.each([
-  { background: true, logged: ["Uncaught exception."] },
+  // The error goes in the cause, where its stack survives, not in an annotation.
+  { background: true, logged: ['Uncaught exception. cause=boom ["component"]'] },
   // Electron's own dialog reports it to the person at the screen.
   { background: false, logged: [] },
 ])("background $background: uncaught exceptions go to the log", ({ background, logged }) =>
@@ -33,9 +36,13 @@ it.effect.each([
           ),
           Logger.layer(
             [
-              Logger.make(({ message }) =>
-                messages.push(Array.isArray(message) ? message[0] : message),
-              ),
+              Logger.make(({ message, cause, fiber }) => {
+                const squashed = Cause.squash(cause);
+                const keys = Object.keys(fiber.getRef(References.CurrentLogAnnotations));
+                messages.push(
+                  `${Array.isArray(message) ? message[0] : message} cause=${squashed instanceof Error ? squashed.message : "none"} ${JSON.stringify(keys)}`,
+                );
+              }),
             ],
             { mergeWithExisting: false },
           ),

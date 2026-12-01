@@ -46,7 +46,14 @@ it("attributes ESM and CommonJS imports without changing module execution", () =
         import strict from './strict.cjs';
         import loose from './loose.cjs';
         import interop from './interop.cjs';
-        if (value !== 42 || strict !== undefined || loose !== true || interop !== 9) {
+        import commented from './commented.cjs';
+        import { bom } from './bom.mjs';
+        import { shadow } from './shadow.mjs';
+        import './hashbang.mjs';
+        if (
+          value !== 42 || strict !== undefined || loose !== true || interop !== 9 ||
+          commented !== 5 || bom !== 1 || shadow.local !== true
+        ) {
           throw Error('Profiling changed module semantics');
         }
       `,
@@ -55,7 +62,19 @@ it("attributes ESM and CommonJS imports without changing module execution", () =
       "loose.cjs": "module.exports = (function () { return this; })() === globalThis;",
       "interop.cjs": "module.exports = require('./required.js').value;",
       "required.js": "export const value = 9;",
+      "commented.cjs": "/*\nexport default 1\n*/\nmodule.exports = 5;",
+      "bom.mjs": "\uFEFF#!/usr/bin/env node\nexport const bom = 1;",
+      "shadow.mjs":
+        "const { globalThis } = { globalThis: { local: true } };\nexport const shadow = globalThis;",
+      "hashbang.mjs": "#!/usr/bin/env node",
     };
+    // Modules the profiler cannot instrument safely run unchanged, without an evaluate span.
+    const expectedStages = (name: string) =>
+      name === "required.js"
+        ? ["link", "require-esm"]
+        : name === "shadow.mjs" || name === "hashbang.mjs"
+          ? ["prepare"]
+          : ["prepare", "evaluate"];
     for (const [name, source] of Object.entries(fixtures)) {
       NodeFS.writeFileSync(NodePath.join(directory, name), source);
     }
@@ -84,11 +103,7 @@ it("attributes ESM and CommonJS imports without changing module execution", () =
     for (const name of Object.keys(fixtures)) {
       const url = NodeURL.pathToFileURL(NodeFS.realpathSync(NodePath.join(directory, name))).href;
       const stages = spans.filter((span) => span.args?.url === url).map((span) => span.args?.stage);
-      expect(stages, name).toEqual(
-        expect.arrayContaining(
-          name === "required.js" ? ["link", "require-esm"] : ["prepare", "evaluate"],
-        ),
-      );
+      expect(stages, name).toEqual(expect.arrayContaining(expectedStages(name)));
     }
     const prepared = spans.find(
       (span) => span.args?.url === root && span.args?.stage === "prepare",

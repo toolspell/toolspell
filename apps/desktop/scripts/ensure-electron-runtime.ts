@@ -15,7 +15,7 @@ const require = NodeModule.createRequire(import.meta.url);
 const hostPlatform = NodeOS.platform();
 
 const LOCK_POLL_MS = 250;
-// install.js downloads about 130 MB; a holder that takes longer than this is presumed hung.
+// install.js downloads about 130 MB; a waiter gives up after this long.
 const LOCK_TIMEOUT_MS = 15 * 60_000;
 
 const getPlatformPath = () => {
@@ -100,14 +100,32 @@ const readText = (path: string) => {
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** A lock whose owner died, or that a hung owner held past the timeout, is taken over. */
-const isStaleLock = (lockDir: string, timeoutMs: number) => {
-  const stat = NodeFS.statSync(lockDir, { throwIfNoEntry: false });
-  if (stat === undefined) return false;
-  if (Date.now() - stat.mtimeMs > timeoutMs) return true;
-  const pid = Number(readText(NodePath.join(lockDir, "pid")));
+/** The pid of a lock's owner when that owner died; a live or not yet recorded owner keeps it. */
+const deadOwner = (lockDir: string) => {
   // An empty pid file belongs to an owner between mkdir and writing it.
-  return pid > 0 && !isAlive(pid);
+  const pid = Number(readText(NodePath.join(lockDir, "pid")));
+  return pid > 0 && !isAlive(pid) ? pid : undefined;
+};
+
+/**
+ * Removes the lock only if it still belongs to `deadPid`. The `reclaim` mkdir makes waiters take
+ * turns, so none removes a lock another process acquired after it saw the dead owner.
+ */
+export const reclaimDeadLock = (lockDir: string, deadPid: number) => {
+  const mutex = NodePath.join(lockDir, "reclaim");
+  try {
+    NodeFS.mkdirSync(mutex);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST" || code === "ENOENT") return false;
+    throw error;
+  }
+  if (deadOwner(lockDir) === deadPid) {
+    NodeFS.rmSync(lockDir, { recursive: true, force: true });
+    return true;
+  }
+  NodeFS.rmSync(mutex, { recursive: true, force: true });
+  return false;
 };
 
 /**
@@ -131,10 +149,8 @@ export const installOnce = (options: {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    if (isStaleLock(options.lockDir, timeoutMs)) {
-      NodeFS.rmSync(options.lockDir, { recursive: true, force: true });
-      continue;
-    }
+    const deadPid = deadOwner(options.lockDir);
+    if (deadPid !== undefined && reclaimDeadLock(options.lockDir, deadPid)) continue;
     if (Date.now() > deadline) {
       throw new Error(
         `Timed out waiting for another Electron install to finish. If none is running, delete ${options.lockDir}.`,
