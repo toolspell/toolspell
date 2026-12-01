@@ -39,6 +39,8 @@ interface FakeServer {
   readonly exit: (code: number) => Effect.Effect<void>;
   readonly stdinClosed: Deferred.Deferred<void>;
   readonly killedWith: Deferred.Deferred<string>;
+  /** The spawner's cleanup for it finished. */
+  readonly released: Deferred.Deferred<void>;
 }
 
 const signalExit = (signal: string) =>
@@ -71,6 +73,7 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
       const ready = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const stdinClosed = yield* Deferred.make<void>();
       const killedWith = yield* Deferred.make<string>();
+      const released = yield* Deferred.make<void>();
       const bootstrapInput = command.options.additionalFds?.fd3;
       const bootstrap =
         bootstrapInput?.type === "input" && bootstrapInput.stream !== undefined
@@ -106,7 +109,12 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
         unref: Effect.succeed(Effect.void),
       });
       if (options.unkillable) {
-        yield* Effect.addFinalizer(() => Deferred.await(exited).pipe(Effect.ignore));
+        yield* Effect.addFinalizer(() =>
+          Deferred.await(exited).pipe(
+            Effect.ignore,
+            Effect.andThen(Deferred.succeed(released, undefined)),
+          ),
+        );
       }
       yield* Queue.offer(spawned, {
         command,
@@ -115,6 +123,7 @@ const makeSpawner = (spawned: Queue.Queue<FakeServer>, options: SpawnerOptions =
         exit,
         stdinClosed,
         killedWith,
+        released,
       });
       return handle;
     }),
@@ -135,7 +144,11 @@ const withManager = <A, E>(
     recorded: Recorded,
     manager: DesktopBackendManager.DesktopBackendManager["Service"],
   ) => Effect.Effect<A, E>,
-  options: SpawnerOptions & { readonly keepTrying?: boolean } = {},
+  options: SpawnerOptions & {
+    readonly keepTrying?: boolean;
+    /** The app's ready work never finishes, like a window waiting for dev:desktop's Vite. */
+    readonly readyHangs?: boolean;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const recorded: Recorded = {
@@ -169,7 +182,10 @@ const withManager = <A, E>(
       const manager = yield* DesktopBackendManager.DesktopBackendManager;
       yield* manager.start({
         port: PORT,
-        onReady: (token) => Queue.offer(recorded.ready, token).pipe(Effect.asVoid),
+        onReady: (token) =>
+          Queue.offer(recorded.ready, token).pipe(
+            Effect.andThen(options.readyHangs ? Effect.never : Effect.void),
+          ),
         onExit: Queue.offer(recorded.exits, undefined).pipe(Effect.asVoid),
         onFatal: (error) => Deferred.succeed(recorded.fatal, error).pipe(Effect.asVoid),
         keepTrying: (failures) =>
@@ -341,6 +357,22 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
+  it.effect("handles an exit while the app is still busy with the run's readiness", () =>
+    withManager(
+      (recorded) =>
+        Effect.gen(function* () {
+          const first = yield* Queue.take(recorded.spawned);
+          yield* first.signal(`{"origin":"${ORIGIN}"}\n`);
+          yield* Queue.take(recorded.ready);
+          yield* first.exit(1);
+          yield* Queue.take(recorded.exits);
+          yield* TestClock.adjust(Duration.millis(500));
+          assert.isTrue(Option.isSome(yield* Queue.poll(recorded.spawned)));
+        }),
+      { readyHangs: true },
+    ),
+  );
+
   it.effect("reports a home another server holds and does not restart", () =>
     withManager((recorded) =>
       Effect.gen(function* () {
@@ -385,12 +417,16 @@ describe("DesktopBackendManager", () => {
       (recorded, manager) =>
         Effect.gen(function* () {
           const server = yield* Queue.take(recorded.spawned);
-          const stopping = yield* Effect.forkChild(manager.stop);
-          yield* TestClock.adjust(Duration.millis(6_999));
-          assert.strictEqual(yield* Deferred.await(server.killedWith), "SIGKILL");
-          assert.isUndefined(stopping.pollUnsafe());
-          yield* TestClock.adjust(Duration.millis(1));
-          yield* Fiber.join(stopping);
+          yield* Effect.gen(function* () {
+            const stopping = yield* Effect.forkChild(manager.stop);
+            yield* TestClock.adjust(Duration.millis(6_999));
+            assert.strictEqual(yield* Deferred.await(server.killedWith), "SIGKILL");
+            assert.isUndefined(stopping.pollUnsafe());
+            yield* TestClock.adjust(Duration.millis(1));
+            yield* Fiber.join(stopping);
+          }).pipe(Effect.ensuring(server.exit(0)));
+          // The run left behind still finishes its cleanup once the process does go.
+          yield* Deferred.await(server.released);
         }),
       { unkillable: true },
     ),

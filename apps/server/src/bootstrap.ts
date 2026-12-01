@@ -44,10 +44,9 @@ const readFirstLine = (fd: number) =>
     const onData = (chunk: string | Buffer) => {
       text += String(chunk);
       const end = text.indexOf("\n");
-      if (end !== -1) finish(Effect.succeed(text.slice(0, end)));
-      else if (text.length > MAX_BOOTSTRAP_CHARS) {
-        finish(Effect.fail(new BootstrapReadError({ fd, cause: "The message has no end." })));
-      }
+      if ((end === -1 ? text.length : end) > MAX_BOOTSTRAP_CHARS) {
+        finish(Effect.fail(new BootstrapReadError({ fd, cause: "The message is too long." })));
+      } else if (end !== -1) finish(Effect.succeed(text.slice(0, end)));
     };
     const onEnd = () => finish(Effect.succeed(text));
     const onError = (cause: Error) => finish(Effect.fail(new BootstrapReadError({ fd, cause })));

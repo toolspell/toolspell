@@ -31,6 +31,11 @@ const bootstrap = {
   exitWithStdin: true,
 };
 
+const validLineOfLength = (length: number) => {
+  const padding = length - JSON.stringify({ ...bootstrap, home: "" }).length;
+  return JSON.stringify({ ...bootstrap, home: "x".repeat(padding) });
+};
+
 describe("readDesktopBootstrap", () => {
   it.effect("decodes the first line and ignores what follows it", () =>
     Effect.gen(function* () {
@@ -56,6 +61,12 @@ describe("readDesktopBootstrap", () => {
       contents: `${JSON.stringify({ ...bootstrap, bootstrapToken: undefined })}\n`,
       tag: "BootstrapDecodeError",
     },
+    {
+      // One past the limit, so the newline arrives in the read after a full 64 KiB one.
+      name: "a line over 64 KiB",
+      contents: `${validLineOfLength(64 * 1024 + 1)}\n`,
+      tag: "BootstrapReadError",
+    },
   ])("fails on $name", ({ contents, tag }) =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(readDesktopBootstrap(openWith(contents)));
@@ -79,9 +90,9 @@ describe("announceReady", () => {
       const file = tempFile();
       const fd = NodeFS.openSync(file, "w");
       yield* announceReady(Option.some(fd))("http://127.0.0.1:3884");
-      const [line, rest] = NodeFS.readFileSync(file, "utf8").split("\n");
+      const [line = "", ...rest] = NodeFS.readFileSync(file, "utf8").split("\n");
       assert.deepStrictEqual(yield* decodeReady(line), { origin: "http://127.0.0.1:3884" });
-      assert.strictEqual(rest, "");
+      assert.deepStrictEqual(rest, [""]);
       assert.throws(() => NodeFS.fstatSync(fd));
     }),
   );

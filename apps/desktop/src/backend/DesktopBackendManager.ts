@@ -291,9 +291,11 @@ const make = Effect.gen(function* () {
     // At the exit or before a stop, so nothing uses the token of a run that is going away.
     const notReady = yield* Effect.cached(input.onExit);
     yield* Effect.addFinalizer(() => notReady);
-    yield* input.onReady(Redacted.make(token));
+    // The app's ready work can wait a long time (dev:desktop's Vite); the exit must not wait on it.
+    const readying = yield* Effect.forkScoped(input.onReady(Redacted.make(token)));
     const exit = yield* Fiber.join(exited);
     const answeredForMs = (yield* Clock.currentTimeMillis) - readyAt;
+    yield* Fiber.interrupt(readying);
     yield* notReady;
     yield* drainOutputs;
     return { _tag: "Exited", ...exit, answeredForMs } satisfies RunOutcome;
