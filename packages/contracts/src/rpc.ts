@@ -117,13 +117,18 @@ export const FailedOutboxEffect = Schema.Struct({
 });
 export type FailedOutboxEffect = typeof FailedOutboxEffect.Type;
 
-/** The failed effect starts a job that has already finished, so another round would not run it. */
+/**
+ * Another round of the failed effect would not run: it starts a job that has already finished,
+ * or, without a job, this server cannot read it.
+ */
 export class OutboxRetryRefusedError extends Schema.TaggedError<OutboxRetryRefusedError>()(
   "OutboxRetryRefusedError",
-  { id: Schema.Int, jobId: JobId },
+  { id: Schema.Int, jobId: Schema.optionalKey(JobId) },
 ) {
   override get message() {
-    return `Effect ${this.id} starts job ${this.jobId}, which has already finished, so a retry would not run it. Start a new job instead.`;
+    return this.jobId === undefined
+      ? `Effect ${this.id} cannot be read by this server version, so a retry would fail again.`
+      : `Effect ${this.id} starts job ${this.jobId}, which has already finished, so a retry would not run it. Start a new job instead.`;
   }
 }
 

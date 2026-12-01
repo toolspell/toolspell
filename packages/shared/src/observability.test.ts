@@ -118,8 +118,13 @@ describe("local file tracer", () => {
         assert.notInclude(sent, "ticket-secret");
         assert.notInclude(sent, "bearer-secret");
 
-        const cause = redactCauseCredentials(Cause.fail(new Error(`pair#token=pair-secret`)));
+        // Auth schemes are case-insensitive.
+        const cause = redactCauseCredentials(
+          Cause.fail(new Error(`pair#token=pair-secret bearer lower-secret DPOP upper-secret`)),
+        );
         assert.notInclude(Cause.pretty(cause), "pair-secret");
+        assert.notInclude(Cause.pretty(cause), "lower-secret");
+        assert.notInclude(Cause.pretty(cause), "upper-secret");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

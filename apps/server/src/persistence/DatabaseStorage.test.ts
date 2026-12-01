@@ -100,6 +100,9 @@ describe("database storage", () => {
         sessions: 1,
         pairingGrants: 0,
       });
+      assert.deepStrictEqual(yield* sql`SELECT entity, type FROM outbox WHERE status = 'failed'`, [
+        { entity: "job:j2", type: "job.cancel" },
+      ]);
     }).pipe(Effect.provide(layer)),
   );
 

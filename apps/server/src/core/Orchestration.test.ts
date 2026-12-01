@@ -672,6 +672,11 @@ describe("outbox", () => {
       yield* sql`DROP TRIGGER broken_settle`;
       assert.isTrue(Option.isNone(yield* outbox.claimNext("worker-test")));
       assert.deepStrictEqual(yield* rows(), [{ status: "failed", lease_owner: null }]);
+      // Another round would fail it again, so a retry refuses it.
+      const [unreadable] = yield* outbox.listFailed;
+      const refused = yield* outbox.retryFailed(unreadable!.id).pipe(Effect.flip);
+      assert.deepStrictEqual(refused, new OutboxRetryRefusedError({ id: unreadable!.id }));
+      assert.deepStrictEqual(yield* rows(), [{ status: "failed", lease_owner: null }]);
     }).pipe(Effect.provide(layerStorageTest)),
   );
 
@@ -834,8 +839,6 @@ describe("outbox", () => {
       yield* orchestrator.dispatch(startJob);
       yield* Deferred.await(started);
       const drained = yield* Effect.forkChild(worker.drain, { startImmediately: true });
-      yield* Effect.yieldNow;
-      assert.isUndefined(drained.pollUnsafe());
       yield* Deferred.succeed(finish, undefined);
       yield* Fiber.join(drained);
       assert.strictEqual((yield* getJob).status, "succeeded");

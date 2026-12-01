@@ -36,7 +36,7 @@ const URL_CREDENTIALS = new RegExp(
   `(^|[?&#"\\s])(${WS_TICKET_QUERY_PARAM}|token|subject_token|access_token|dpop)=[^&#"\\\\\\s]*`,
   "g",
 );
-const HEADER_CREDENTIALS = /\b(Bearer|DPoP)\s+[\w.~+/=-]+/g;
+const HEADER_CREDENTIALS = /\b(Bearer|DPoP)\s+[\w.~+/=-]+/gi;
 
 /** The text with every credential this server hands out replaced by `<redacted>`. */
 export const redactCredentials = (text: string) =>

@@ -127,17 +127,18 @@ export class UnsupportedNodeSqliteOperationError extends Schema.TaggedError<Unsu
   }
 }
 
-const checkNodeSqliteCompat = Effect.fn("checkNodeSqliteCompat")(function () {
-  const parts = process.versions.node.split(".").map(Number);
-  const major = parts[0] ?? 0;
-  const minor = parts[1] ?? 0;
-  const supported = (major === 22 && minor >= 16) || (major === 23 && minor >= 11) || major >= 24;
+/** `StatementSync.setReturnArrays` arrived in 22.16 and 24.0; no 23.x release has it. */
+export const isNodeSqliteSupported = (version: string) => {
+  const [major = 0, minor = 0] = version.split(".").map(Number);
+  return (major === 22 && minor >= 16) || major >= 24;
+};
 
-  if (!supported) {
+const checkNodeSqliteCompat = Effect.fn("checkNodeSqliteCompat")(function () {
+  if (!isNodeSqliteSupported(process.versions.node)) {
     return Effect.die(
       new UnsupportedNodeSqliteVersionError({
         nodeVersion: process.versions.node,
-        requirement: "Node.js >=22.16, >=23.11, or >=24",
+        requirement: "Node.js >=22.16 or >=24",
       }),
     );
   }

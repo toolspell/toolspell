@@ -1,9 +1,5 @@
 // Adapted from T3 Code (MIT): apps/server/src/orchestration-v2/EffectOutbox.ts.
-import {
-  isJobSettled,
-  OutboxRetryRefusedError,
-  type FailedOutboxEffect,
-} from "@toolspell/contracts";
+import { OutboxRetryRefusedError, type FailedOutboxEffect } from "@toolspell/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,7 +13,6 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import { deleteInBatches, PRUNE_BATCH_SIZE, settledCutoff } from "../persistence/retention.ts";
 import { effectEntity, OutboxEffect } from "./Decider.ts";
-import { ProjectionStore } from "./ProjectionStore.ts";
 
 const encodeEffect = Schema.encodeEffect(Schema.fromJsonString(OutboxEffect));
 const decodeEffect = Schema.decodeUnknownEffect(Schema.fromJsonString(OutboxEffect));
@@ -100,7 +95,6 @@ interface FailedRow {
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const projections = yield* ProjectionStore;
   const available = yield* Queue.sliding<void>(1);
   const notify = Queue.offer(available, undefined).pipe(Effect.asVoid);
 
@@ -259,31 +253,6 @@ const make = Effect.gen(function* () {
     Effect.withSpan("EffectOutbox.listFailed"),
   );
 
-  const retryFailed = Effect.fn("EffectOutbox.retryFailed")(function* (id: number) {
-    const failed = yield* sql<{ readonly payload: string }>`
-      SELECT payload FROM outbox WHERE id = ${id} AND status = 'failed'
-    `;
-    if (failed[0] === undefined) return false;
-    const effect = yield* Effect.option(decodeEffect(failed[0].payload));
-    if (Option.isSome(effect) && effect.value.type === "job.run") {
-      const job = yield* projections.getJob(effect.value.jobId);
-      if (Option.isNone(job) || isJobSettled(job.value.status)) {
-        return yield* new OutboxRetryRefusedError({ id, jobId: effect.value.jobId });
-      }
-    }
-    const now = yield* Clock.currentTimeMillis;
-    const rows = yield* sql<{ readonly id: number }>`
-      UPDATE outbox
-      SET status = 'pending', attempt_count = 0, available_at = ${now}, updated_at = ${now},
-        completed_at = NULL
-      WHERE id = ${id} AND status = 'failed'
-      RETURNING id
-    `;
-    if (rows.length === 0) return false;
-    yield* notify;
-    return true;
-  });
-
   // A failed start of a job that has finished; `retryFailed` refuses it, so no admin clears it.
   const unretryable = sql`
     status = 'failed' AND type = 'job.run' AND NOT EXISTS (
@@ -291,6 +260,31 @@ const make = Effect.gen(function* () {
       WHERE jobs.id = substr(outbox.entity, 5) AND jobs.status IN ('queued', 'running')
     )
   `;
+
+  const retryFailed = Effect.fn("EffectOutbox.retryFailed")(function* (id: number) {
+    const failed = yield* sql<{ readonly payload: string }>`
+      SELECT payload FROM outbox WHERE id = ${id} AND status = 'failed'
+    `;
+    if (failed[0] === undefined) return false;
+    const effect = yield* Effect.option(decodeEffect(failed[0].payload));
+    if (Option.isNone(effect)) return yield* new OutboxRetryRefusedError({ id });
+    const now = yield* Clock.currentTimeMillis;
+    // One statement checks the job and resets the row, so a job that settles meanwhile wins.
+    const rows = yield* sql<{ readonly id: number }>`
+      UPDATE outbox
+      SET status = 'pending', attempt_count = 0, available_at = ${now}, updated_at = ${now},
+        completed_at = NULL
+      WHERE id = ${id} AND status = 'failed' AND NOT (${unretryable})
+      RETURNING id
+    `;
+    if (rows.length > 0) {
+      yield* notify;
+      return true;
+    }
+    return effect.value.type === "job.run"
+      ? yield* new OutboxRetryRefusedError({ id, jobId: effect.value.jobId })
+      : false;
+  });
 
   const pruneSettled = Effect.gen(function* () {
     const cutoff = yield* settledCutoff;

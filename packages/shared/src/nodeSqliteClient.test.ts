@@ -153,6 +153,16 @@ layer("NodeSqliteClient", (it) => {
 
 const largeText = "x".repeat(64 * 1024 + 1);
 
+it.each([
+  ["22.15.1", false],
+  ["22.16.0", true],
+  ["23.11.1", false],
+  ["24.0.0", true],
+  ["26.13.1", true],
+] as const)("Node.js %s supports the SQLite client: %s", (version, supported) => {
+  assert.strictEqual(SqliteClient.isNodeSqliteSupported(version), supported);
+});
+
 it.effect("a rowid above 2^53 does not leave a transaction open", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
