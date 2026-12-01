@@ -83,7 +83,7 @@ export const layerAuthenticated = Layer.effect(
   }),
 );
 
-/** A response that carries a credential must not be stored by a browser or proxy cache. */
+/** A response that carries or depends on a credential must not be stored by a browser or proxy cache. */
 const appendCredentialResponseHeaders = HttpEffect.appendPreResponseHandler((_request, response) =>
   Effect.succeed(
     HttpServerResponse.setHeaders(response, { "cache-control": "no-store", pragma: "no-cache" }),
@@ -152,6 +152,7 @@ export const layer = HttpApiBuilder.group(
         "session",
         Effect.fn("environment.auth.session")(
           function* ({ request }) {
+            yield* appendCredentialResponseHeaders;
             return yield* auth.getSessionStatus(request);
           },
           Effect.catchTags({ SqlError: Effect.die }),

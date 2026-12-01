@@ -305,10 +305,14 @@ const exchangeToken = (
 
 /** A ticket from the ticket route, for the session these headers carry. */
 const mintTicket = (headers: Record<string, string>) =>
-  send("POST", `${TICKET_PATH}/rpc`, headers).pipe(
-    Effect.flatMap((response) => response.json),
-    Effect.map((body) => (body as { readonly ticket: string }).ticket),
-  );
+  Effect.gen(function* () {
+    const response = yield* send("POST", `${TICKET_PATH}/rpc`, headers);
+    assert.strictEqual(response.status, 200);
+    const { ticket } = (yield* response.json) as { readonly ticket: unknown };
+    assert.isString(ticket);
+    assert.isNotEmpty(ticket);
+    return ticket as string;
+  });
 
 const ticketFor = (id: AuthSessionId) =>
   Effect.flatMap(EnvironmentAuth.EnvironmentAuth, (auth) =>
@@ -598,6 +602,7 @@ describe("transport guards", () => {
         }[row.credential];
         const response = yield* send("GET", AUTH_SESSION_PATH, headers);
         assert.strictEqual(response.status, 200);
+        assert.strictEqual(response.headers["cache-control"], "no-store");
         // Either way it tells the client how this server admits clients.
         const auth_ = {
           policy: "loopback-browser",
@@ -755,6 +760,8 @@ describe("desktop sessions", () => {
             "takes no pairing links",
           );
         }
+        // Neither route spent the link.
+        assert.deepInclude(yield* grants.consume(token), { scopes: STANDARD_AUTH_SCOPES });
       }).pipe(Effect.scoped),
     );
   });

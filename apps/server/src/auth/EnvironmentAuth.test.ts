@@ -233,7 +233,11 @@ describe("token exchange", () => {
       const narrowed = yield* exchange((yield* link()).token, "read");
       assert.strictEqual(narrowed.scope, "read");
       const session = (yield* auth.listSessions).find(({ scopes }) => scopes.length === 1);
-      assert.deepInclude(session, { method: "bearer-access-token", label: "Phone" });
+      assert.deepInclude(session, {
+        method: "bearer-access-token",
+        label: "Phone",
+        scopes: ["read"],
+      });
     }).pipe(Effect.provide(layer)),
   );
 
