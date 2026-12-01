@@ -57,8 +57,8 @@ describe("safeErrorLogAttributes", () => {
       "    at new Promise (<anonymous>)",
       "    at https://example.com/app.js:9:1",
       "    at Object.call [as run] (https://example.com/app.js:3:7) password=secret",
-      "    at loadApp (toolspell://app/assets/x.js:1:2)",
-      "    at toolspell-dev://app/src/main.tsx:5:3",
+      "    at loadApp (toolspell://app/assets/x.js?token=secret:1:2)",
+      "    at toolspell-dev://app/src/main.tsx?t=secret#hash:5:3",
       "    at evil (javascript://app/x.js:1:2)",
     ].join("\n");
 

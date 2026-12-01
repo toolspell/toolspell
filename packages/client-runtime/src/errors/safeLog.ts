@@ -12,6 +12,7 @@ const V8_FRAME = new RegExp(
   String.raw`^\s*at (?:(?:async |new )?[^\s()]+(?: \[as [^\s\]]+\])? \(${FRAME_LOCATION}\)|${FRAME_LOCATION})$`,
 );
 const GECKO_FRAME = new RegExp(String.raw`^[^@\s]+@${FRAME_SCHEME}`);
+const FRAME_URL = new RegExp(String.raw`${FRAME_SCHEME}[^\s)]+`, "g");
 
 export interface SafeErrorLogAttributes {
   readonly errorType: "error" | "array" | "null" | "object" | "primitive";
@@ -41,7 +42,7 @@ function sanitizeStackUrl(value: string): string {
 }
 
 function sanitizeStackFrame(frame: string): string {
-  return frame.replace(/(?:https?|file):\/\/[^\s)]+/g, sanitizeStackUrl);
+  return frame.replace(FRAME_URL, sanitizeStackUrl);
 }
 
 function readSafeStack(error: Error): string | undefined {
