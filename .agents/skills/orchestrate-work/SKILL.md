@@ -1,0 +1,94 @@
+---
+name: orchestrate-work
+description: Plan and run larger work through role subagents, with phases in fresh children, state in plan files, bounded review rounds and a left-behind pass. Use when planning, running or estimating the usage of multi-step or multi-agent work, such as a plan with several checkbox groups, parallel lanes or an overnight run; not for a single edit or lookup.
+---
+
+# Orchestrate larger work
+
+For work with several steps, phases or agents. The maintainer steers through short summaries
+they can see (cut lists, deviations, estimates, decisions), not by reading code. Keep those
+visible in your replies; keep everything else in plan files.
+
+## Plan files hold the state
+
+- Write the plan outside the worktree (AGENTS.md "Plans and work artifacts"): the goal, decisions
+  with their reasons, one checkbox group per unit of work, and what each child reported.
+- Run each phase in a child with a fresh context. Pass the plan's path, not a retelling; the child
+  reads it first.
+- Update the plan when a child hands back, before you start the next one. After a compaction, read
+  the plan again before you act.
+
+## Roles
+
+Role files in `.claude/agents/` fix model, effort, tools and turn limits. Start a child by its role
+name and never pass a `model` parameter: it overrides the role file. A role file loads only in a
+session started after it exists; in an older session, start a fresh one.
+
+| Role     | Use it for                                                           |
+| -------- | -------------------------------------------------------------------- |
+| runner   | a prepared script or command; never for judging                      |
+| scout    | the brief for one checkbox group: files, tests, T3 Code counterparts |
+| fixer    | bounded work                                                         |
+| builder  | one checkbox group, after the scout's brief                          |
+| reviewer | a fresh review of a diff                                             |
+
+Work is bounded when all four hold: the brief names the files or the finding, a command proves it
+done, no design decision is open, and the context it needs is small. Otherwise it goes to a
+builder. Do not default to a builder for bounded work.
+
+## A phase, step by step
+
+1. A scout writes the brief for one checkbox group. Save it next to the plan and pass its path
+   on.
+2. One builder per checkbox group, with the paths of the brief and the plan. Never two groups in one
+   builder.
+3. Bounded leftovers go to fixers.
+4. A reviewer reviews the diff (see Reviews). Work adopted from T3 Code also gets the gap check
+   of the reference-t3code skill.
+5. You integrate, verify as AGENTS.md "Verifying" says, and tick the group in the plan.
+
+## Escalation
+
+- A fixer stops and reports after two failed attempts. Give the problem to a builder; do not retry
+  the fixer.
+- When a builder fails twice too, or the work is security design or a very complex plan, propose a
+  Fable consult to the maintainer: the question, what was tried, why Opus is not enough. Fable has
+  no role file and is never started without the maintainer's OK. Without an answer, stop that
+  lane and report.
+
+## Reviews
+
+- Give the reviewer the diff, the plan section and the owning docs (AGENTS.md "Code Review Rules"),
+  not your conclusions. A GPT-6.2 Sol review through T3 Code's `delegate_task` replaces it only
+  when the maintainer says their quota allows.
+- One fix round per review: collect the findings that hold, fix them, push once. A second round
+  only when the change touches auth, stored formats or the wire protocol.
+- Findings beyond the task follow AGENTS.md "Pull requests". Bot reviews follow
+  [GitHub workflows](../../../docs/operations/development.md#github-workflows).
+
+## Facts about external tools
+
+Before you assert how an external tool behaves (Claude Code, Codex, T3 Code, GitHub, CodeRabbit, a
+library), check its current docs or ask the tool itself; memory goes stale. When the maintainer
+states how a tool behaves from their own use, that wins: build on it, and verify only what the
+task depends on.
+
+## Estimate before a large run
+
+Before a run with more than a few children, post an estimate so the maintainer can decide how
+much runs at once: children per role, and the share of the weekly limit, measured against the T3
+alignment night (2026-11-30 to 2026-12-01):
+
+- 10 stacked PRs, 64 subagents, 873 agent minutes: about a third of the weekly limit.
+- 58 of the subagents ran on Opus, and Opus carried 99% of the cost. An Opus implementation agent
+  made 150 to 240 calls and read 39M cached tokens on average; the 4 Sonnet agents cost under 1%
+  together.
+
+Then run at most two lanes in parallel. T3 Code pauses and resumes on a usage limit by itself; do
+not build a quota probe.
+
+## Last step: the left-behind pass
+
+Every larger task ends with a fresh reviewer that checks the plan files, the issues and PRs it
+touched, and the docs for statements the final decisions made stale: unticked boxes that are done,
+open issues that are solved, docs that describe the old way. Fix what it finds, then report done.

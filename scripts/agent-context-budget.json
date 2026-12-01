@@ -1,8 +1,14 @@
 {
-  "agentsMdBytes": 16675,
+  "agentsMdBytes": 17013,
+  "agent:builder": 98,
+  "agent:fixer": 125,
+  "agent:reviewer": 114,
+  "agent:runner": 93,
+  "agent:scout": 122,
   "skill:contribution-triage": 284,
   "skill:file-issue": 152,
   "skill:gh-stack": 127,
+  "skill:orchestrate-work": 362,
   "skill:reference-t3code": 432,
   "skill:review-agents-md": 57,
   "skill:test-toolspell-app": 205
