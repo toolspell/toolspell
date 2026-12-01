@@ -648,6 +648,26 @@ describe("outbox", () => {
     }).pipe(Effect.provide(layerStorageTest)),
   );
 
+  it.effect("a retry that loses the race to another retry learns the row is already queued", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox;
+      yield* (yield* Orchestrator).dispatch(createWorkspace);
+      yield* (yield* Orchestrator).dispatch(startJob);
+      yield* sql`UPDATE outbox SET status = 'failed', completed_at = 0`;
+      // The other retry lands between this retry's read and its update.
+      yield* sql`
+        CREATE TRIGGER concurrent_retry BEFORE UPDATE OF attempt_count ON outbox
+        WHEN OLD.status = 'failed' AND NEW.attempt_count = 0 BEGIN
+          UPDATE outbox SET status = 'pending' WHERE id = OLD.id;
+          SELECT RAISE(IGNORE);
+        END
+      `;
+      assert.isFalse(yield* outbox.retryFailed((yield* outbox.listFailed)[0]!.id));
+      assert.deepStrictEqual(yield* outbox.listFailed, []);
+    }).pipe(Effect.provide(layerStorageTest)),
+  );
+
   it.effect("an unreadable row stays claimable until its failure is stored", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
