@@ -1,20 +1,23 @@
 // Rebuilds the main and preload bundles on change and restarts Electron with the new ones.
 // Adapted from T3 Code's apps/desktop/scripts/dev-electron.mjs (MIT).
+// @effect-diagnostics nodeBuiltinImport:off - a plain Node dev script that spawns and watches processes, not Effect code.
+// @effect-diagnostics globalTimers:off - a plain Node dev script that spawns and watches processes, not Effect code.
+// @effect-diagnostics globalDate:off - a plain Node dev script that spawns and watches processes, not Effect code.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeTty from "node:tty";
 import * as NodeURL from "node:url";
 
 import { launch as launchConfig, optional, readEnv } from "@toolspell/shared/config";
 
-import { LAUNCH_MODE_ENV, resolveLaunchMode } from "../src/launchMode.ts";
+import { LAUNCH_MODE_ENV, resolveLaunchMode } from "../src/app/DesktopLaunchMode.ts";
+import { ensureElectronRuntime } from "./ensure-electron-runtime.ts";
 
 const desktopDir = NodePath.dirname(import.meta.dirname);
 const outDir = NodePath.join(desktopDir, "dist-electron");
 const bundles = ["main.cjs", "preload.cjs"];
-const electronPath = NodeModule.createRequire(import.meta.url)("electron") as string;
+const electronPath = ensureElectronRuntime();
 const RESTART_DEBOUNCE_MS = 200;
 // Longer than the app's own quit, which gives its server 5 s and then forces it.
 const STOP_GRACE_MS = 8_000;

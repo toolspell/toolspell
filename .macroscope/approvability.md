@@ -13,8 +13,10 @@ Any pull request that changes one of these is not auto-approvable and requires h
   boundaries `SECURITY.md` lists.
 - The other enforcement points `SECURITY.md` lists under "Where enforcement lives":
   `apps/server/src/{http,ws}.ts` (pairing, socket admission, Content Security Policy) and
-  `apps/desktop/src/{window,ipc,preload,readiness,main}.ts` (desktop window isolation, and the
-  window loading only its own server).
+  `apps/desktop/src/{ipc,preload}.ts`, `apps/desktop/src/window/DesktopWindow.ts` and
+  `apps/desktop/src/electron/ElectronSession.ts` (desktop window isolation), and
+  `apps/desktop/src/backend/readiness.ts` and `apps/desktop/src/app/DesktopApp.ts` (the window
+  loading only its own server).
 - `apps/server/src/core/**`: the command decisions, event sink, effect worker, and projections
   that "Durable intent and side effects" in `docs/internals/overview.md` constrains.
 - `PROTOCOL_VERSION` in `packages/contracts/src/rpc.ts`. Clients and servers update

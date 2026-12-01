@@ -1,369 +1,110 @@
-import * as NodePath from "node:path";
+// Adapted from T3 Code (MIT): apps/desktop/src/main.ts.
+import { ignoreStdioErrors } from "./app/stdioErrors.ts";
+
+ignoreStdioErrors([process.stdout, process.stderr]);
+
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeTty from "node:tty";
+import * as Net from "@toolspell/shared/Net";
+import * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
 
-import { AUTH_SESSION_PATH } from "@toolspell/contracts/desktop";
-import * as Redacted from "effect/Redacted";
-import {
-  app,
-  BrowserWindow,
-  dialog,
-  ipcMain,
-  nativeTheme,
-  net,
-  session,
-  shell,
-  type IpcMainInvokeEvent,
-} from "electron";
+import * as DesktopApp from "./app/DesktopApp.ts";
+import * as DesktopAppIdentity from "./app/DesktopAppIdentity.ts";
+import * as DesktopConfig from "./app/DesktopConfig.ts";
+import * as DesktopEnvironment from "./app/DesktopEnvironment.ts";
+import * as DesktopLifecycle from "./app/DesktopLifecycle.ts";
+import * as DesktopObservability from "./app/DesktopObservability.ts";
+import * as DesktopPreReadyFileSystem from "./app/DesktopPreReadyFileSystem.ts";
+import * as DesktopPreReadyPlatform from "./app/DesktopPreReadyPlatform.ts";
+import * as DesktopShutdown from "./app/DesktopShutdown.ts";
+import * as DesktopStartupFailure from "./app/DesktopStartupFailure.ts";
+import * as DesktopState from "./app/DesktopState.ts";
+import * as DesktopUncaughtErrors from "./app/DesktopUncaughtErrors.ts";
+import * as DesktopBackendManager from "./backend/DesktopBackendManager.ts";
+import * as ElectronApp from "./electron/ElectronApp.ts";
+import * as ElectronDialog from "./electron/ElectronDialog.ts";
+import * as ElectronMenu from "./electron/ElectronMenu.ts";
+import * as ElectronSession from "./electron/ElectronSession.ts";
+import * as ElectronShell from "./electron/ElectronShell.ts";
+import * as ElectronTheme from "./electron/ElectronTheme.ts";
+import * as ElectronWindow from "./electron/ElectronWindow.ts";
+import * as DesktopAppSettings from "./settings/DesktopAppSettings.ts";
+import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
+import * as DesktopWindow from "./window/DesktopWindow.ts";
 
-import { READY_TIMEOUT_MS, ServerSupervisor } from "./backend.ts";
-import { desktopEnv, inheritedEnv } from "./env.ts";
-import { DESKTOP_IPC, isTrustedSender, parseExternalUrl, parseThemeSource } from "./ipc.ts";
-import { resolveLaunchMode } from "./launchMode.ts";
-import { setApplicationMenu } from "./menu.ts";
-import { choosePort, LOOPBACK, readRememberedPort, rememberPort } from "./port.ts";
-import { waitForDevWeb } from "./readiness.ts";
-import { readRemembered, remember } from "./remembered.ts";
-import { ServerLog } from "./serverLog.ts";
-import { createMainWindow, showRetryPage, showStartupPage, windowBackground } from "./window.ts";
+const stdinIsTerminal = NodeTty.isatty(0);
 
-const isDevelopment = !app.isPackaged;
-const devIconDirectory = isDevelopment
-  ? NodePath.resolve(app.getAppPath(), "../../assets/dev")
-  : undefined;
-// A packaged app opened from Finder or the Start menu has no terminal, but a person opened it.
-const launch = resolveLaunchMode({
-  argv: process.argv,
-  env: inheritedEnv(),
-  interactive: app.isPackaged || NodeTty.isatty(0),
-});
-const background = launch.mode === "background";
-// Before Electron finishes launching: no Dock icon or menu bar, and macOS refuses to activate it.
-if (background && process.platform === "darwin") app.setActivationPolicy("prohibited");
-
-// Identity comes before the single-instance lock, which lives in userData like every profile
-// file. A dev profile sits in the checkout's dev home, so checkouts run side by side.
-app.setName(isDevelopment ? "Toolspell Dev" : "Toolspell");
-const devHome = isDevelopment ? desktopEnv.home : undefined;
-app.setPath(
-  "userData",
-  devHome
-    ? NodePath.join(devHome, "desktop")
-    : NodePath.join(app.getPath("appData"), app.getName()),
+const layerPlatform = Layer.mergeAll(
+  NodeServices.layer,
+  Net.layer,
+  FetchHttpClient.layer,
+  SecureRandom.layerWebCrypto,
+  Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
 );
-app.setAppLogsPath(devHome ? NodePath.join(app.getPath("userData"), "logs") : undefined);
-app.setAboutPanelOptions({
-  applicationName: app.getName(),
-  applicationVersion: app.getVersion(),
-  version: `Electron ${process.versions.electron}`,
-});
 
-// A closed terminal turns a write into an uncaught EPIPE error; the log file still has the line.
-process.stdout.on("error", () => {});
-process.stderr.on("error", () => {});
+const layerElectron = Layer.mergeAll(
+  ElectronApp.layer,
+  ElectronDialog.layer,
+  ElectronMenu.layer,
+  ElectronSession.layer,
+  ElectronShell.layer,
+  ElectronTheme.layer,
+  ElectronWindow.layer,
+);
 
-// A launcher such as the dev supervisor holds stdin open; when it dies, even by SIGKILL, the app
-// quits and so stops its server.
-if (desktopEnv.exitWithStdin) {
-  const quit = () => app.quit();
-  process.stdin.once("end", quit).once("close", quit).once("error", quit).resume();
-}
+// The checkout's `.env` is read before Electron is ready, so through the synchronous file system.
+const layerDesktopEnvironment = Layer.unwrap(
+  Effect.gen(function* () {
+    const metadata = yield* (yield* ElectronApp.ElectronApp).metadata;
+    return DesktopEnvironment.layer({
+      ...metadata,
+      dirname: import.meta.dirname,
+      stdinIsTerminal,
+    }).pipe(
+      Layer.provide(DesktopConfig.layer(metadata)),
+      Layer.provide(DesktopPreReadyFileSystem.layer),
+    );
+  }),
+);
 
-let window: BrowserWindow | undefined;
-let supervisor: ServerSupervisor | undefined;
-let log: ServerLog | undefined;
-let serverOrigin: string | undefined;
-/** Where the window loads the app: the server, or Vite in development. Fixed with the port. */
-let webOrigin: string | undefined;
-/** The one-time pairing token of the run that signalled readiness, until it exits. */
-let serverToken: string | undefined;
-let started = false;
-let quitPhase: "running" | "stopping" | "done" = "running";
-let fatalShown = false;
+const layerDesktopWindow = DesktopLifecycle.layer.pipe(
+  Layer.provideMerge(DesktopWindow.layer),
+  Layer.provideMerge(DesktopAppSettings.layer),
+);
 
-const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
+// Everything up to the identity is synchronous and runs before Electron's ready event. Shutdown
+// is built next, so it releases last and marks the quit complete only once the logs are written.
+const layerDesktopRuntime = Layer.mergeAll(
+  DesktopBackendManager.layer,
+  DesktopApplicationMenu.layer,
+  layerDesktopWindow,
+).pipe(
+  Layer.provideMerge(DesktopObservability.layer),
+  Layer.provideMerge(DesktopState.layer),
+  Layer.provideMerge(DesktopShutdown.layer),
+  Layer.provideMerge(DesktopAppIdentity.layer),
+  Layer.provideMerge(DesktopPreReadyPlatform.layer),
+  Layer.provideMerge(DesktopUncaughtErrors.layer),
+  Layer.provideMerge(layerDesktopEnvironment),
+  Layer.provideMerge(layerElectron),
+  Layer.provideMerge(layerPlatform),
+);
 
-const note = (message: string) => {
-  const line = `[desktop] ${new Date().toISOString()} ${message}\n`;
-  log?.write(line);
-  if (isDevelopment) process.stdout.write(line);
-};
-
-// Electron reports an uncaught exception in a dialog; in the background the log gets it.
-if (background) {
-  process.on("uncaughtException", (error) => note(`Uncaught exception: ${error.stack ?? error}`));
-}
-
-const isAppUrl = (url: string) => {
-  try {
-    return webOrigin !== undefined && new URL(url).origin === webOrigin;
-  } catch {
-    return false;
-  }
-};
-
-const withLogPath = (detail: string) =>
-  log === undefined ? detail : `${detail}\n\nThe full log is in ${log.path}.`;
-
-const fatal = (message: string, detail: string) => {
-  if (fatalShown || quitPhase !== "running") return;
-  fatalShown = true;
-  note(background ? `${message}: ${detail}` : message);
-  if (!background) dialog.showErrorBox(message, withLogPath(detail));
-  app.quit();
-};
-
-const keepTrying = async (detail: string) => {
-  if (quitPhase !== "running") return false;
-  if (background) {
-    note(`The server keeps stopping; trying again without asking. ${detail}`);
-    return true;
-  }
-  const options = {
-    type: "error" as const,
-    message: "Toolspell's server keeps stopping.",
-    detail: withLogPath(detail),
-    buttons: ["Keep Trying", "Quit"],
-    defaultId: 0,
-    cancelId: 1,
-  };
-  const { response } =
-    window === undefined || window.isDestroyed()
-      ? await dialog.showMessageBox(options)
-      : await dialog.showMessageBox(window, options);
-  if (response === 0) return true;
-  app.quit();
-  return false;
-};
-
-const openExternal = async (url: string) => {
-  // The system browser would come to the front.
-  if (background) return note(`Not opening ${url} in the background.`);
-  try {
-    await shell.openExternal(url);
-  } catch (error) {
-    note(`Could not open ${url}: ${describe(error)}`);
-    throw new Error(`The system could not open ${url}.`, { cause: error });
-  }
-};
-
-const openLink = (url: string) => {
-  openExternal(url).catch(() => {
-    if (window === undefined || window.isDestroyed()) return;
-    void dialog.showMessageBox(window, {
-      type: "warning",
-      message: "Toolspell could not open the link.",
-      detail: url,
-    });
-  });
-};
-
-/** In development the window loads Vite, so Vite must prove it is the dev runner's. */
-const proveDevWeb = async (origin: string) => {
-  // dev:desktop's shared secret; Vite answers challenges with it.
-  const devWebSecret = desktopEnv.devWebSecret;
-  if (devWebSecret === undefined) {
-    throw new Error("TOOLSPELL_DEV_WEB_SECRET is missing; start the app with vp run dev:desktop.");
-  }
-  const result = await waitForDevWeb(origin, Redacted.value(devWebSecret), READY_TIMEOUT_MS);
-  if (result === "foreign") throw new Error(`${origin} is not this checkout's Vite.`);
-  if (result !== "ready") throw new Error(`${origin} did not answer.`);
-};
-
-/** Pair only when this profile has no live session, so restarts do not pile up sessions. */
-const entryPath = async (origin: string, token: string) => {
-  const response = await net.fetch(`${origin}${AUTH_SESSION_PATH}`, {
-    credentials: "include",
-    redirect: "error",
-  });
-  const status = (await response.json()) as { readonly authenticated?: boolean };
-  return status.authenticated ? "/" : `/pair#token=${token}`;
-};
-
-const loadApp = async () => {
-  const target = window;
-  if (target === undefined || target.isDestroyed()) return;
-  if (webOrigin === undefined || serverToken === undefined) return showStartupPage(target);
-  const origin = webOrigin;
-  const token = serverToken;
-  try {
-    if (origin !== serverOrigin) await proveDevWeb(origin);
-    // The run that issued the token may have exited while Vite was proving itself.
-    if (serverToken !== token) return;
-    const url = `${origin}${await entryPath(origin, token)}`;
-    // did-fail-load reports a failed load with the retry page.
-    if (!target.isDestroyed()) await target.loadURL(url).catch(() => {});
-  } catch (error) {
-    if (!target.isDestroyed()) showRetryPage(target, describe(error), origin);
-  }
-};
-
-/** A restarted server keeps the window: its session cookie stays valid and the client reconnects. */
-const onServerReady = (token: string) => {
-  serverToken = token;
-  if (window !== undefined && !window.isDestroyed() && !isAppUrl(window.webContents.getURL())) {
-    void loadApp();
-  }
-};
-
-const ensureWindow = () => {
-  if (!started || quitPhase !== "running") return;
-  if (window !== undefined && !window.isDestroyed()) {
-    if (background) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
-    return;
-  }
-  const created = createMainWindow({
-    background,
-    note,
-    loadApp: () => void loadApp(),
-    isAppUrl,
-    openExternal: openLink,
-    icon:
-      devIconDirectory === undefined
-        ? undefined
-        : NodePath.join(
-            devIconDirectory,
-            process.platform === "win32" ? "windows.ico" : "universal-1024.png",
-          ),
-  });
-  window = created;
-  created.on("closed", () => {
-    if (window === created) window = undefined;
-  });
-  if (serverToken !== undefined) void loadApp();
-};
-
-const themeFile = () => NodePath.join(app.getPath("userData"), "theme.json");
-
-const resolvePort = async () => {
-  // The dev runner fixes the port, because Vite proxies to it.
-  if (desktopEnv.port !== undefined) return desktopEnv.port;
-  const file = NodePath.join(app.getPath("userData"), "server-port.json");
-  const remembered = readRememberedPort(file);
-  const port = await choosePort(remembered);
-  if (port !== remembered) {
-    try {
-      rememberPort(file, port);
-    } catch (error) {
-      note(`Could not remember port ${port}: ${describe(error)}`);
-    }
-  }
-  return port;
-};
-
-const start = async () => {
-  // The app uses no browser permission yet; each one a feature needs gets allowed by name.
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
-    callback(false),
+// Before the log exists, a failure to build the services only reaches a person through this.
+const main = Effect.gen(function* () {
+  const services = yield* Layer.build(layerDesktopRuntime).pipe(
+    Effect.catchCause((cause) =>
+      DesktopStartupFailure.reportBeforeLog(cause, stdinIsTerminal).pipe(
+        Effect.andThen(Effect.failCause(cause)),
+      ),
+    ),
   );
-  session.defaultSession.setPermissionCheckHandler(() => false);
-  setApplicationMenu();
-  if (!background && devIconDirectory !== undefined && process.platform === "darwin") {
-    app.dock?.setIcon(NodePath.join(devIconDirectory, "macos-1024.png"));
-  }
-  // The theme the web app last chose, so the window opens in it before the app loads.
-  nativeTheme.themeSource = parseThemeSource(readRemembered(themeFile())) ?? "system";
-  nativeTheme.on("updated", () => {
-    if (window !== undefined && !window.isDestroyed())
-      window.setBackgroundColor(windowBackground());
-  });
-  log = new ServerLog(NodePath.join(app.getPath("logs"), "server.log"));
-  note(`Launch mode: ${launch.mode} (${launch.reason}).`);
-  started = true;
-  ensureWindow();
+  yield* DesktopApp.program.pipe(Effect.provide(services));
+}).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(ElectronApp.layer, ElectronDialog.layer)));
 
-  const port = await resolvePort();
-  if (quitPhase !== "running") return;
-  serverOrigin = `http://${LOOPBACK}:${port}`;
-  webOrigin = (isDevelopment && desktopEnv.webOrigin) || serverOrigin;
-  // Between runs another process may hold the port; the open app's reconnects and reloads must
-  // not hand it the session cookie.
-  const appUrls = [`${webOrigin}/*`, `${webOrigin.replace(/^http/, "ws")}/*`];
-  session.defaultSession.webRequest.onBeforeRequest({ urls: appUrls }, (_details, done) =>
-    done({ cancel: serverToken === undefined }),
-  );
-  supervisor = new ServerSupervisor({
-    port,
-    log,
-    echo: isDevelopment,
-    note,
-    onReady: onServerReady,
-    onExit: () => {
-      serverToken = undefined;
-    },
-    onFatal: fatal,
-    keepTrying,
-  });
-  supervisor.start();
-};
-
-const trustedFrame = () =>
-  window === undefined || window.isDestroyed() || webOrigin === undefined
-    ? undefined
-    : {
-        webContents: window.webContents,
-        mainFrame: window.webContents.mainFrame,
-        origin: webOrigin,
-      };
-
-const assertTrusted = (event: IpcMainInvokeEvent) => {
-  if (!isTrustedSender(event, trustedFrame())) {
-    throw new Error("Only the Toolspell window may use the desktop bridge.");
-  }
-};
-
-ipcMain.handle(DESKTOP_IPC.openExternal, async (event, raw: unknown) => {
-  assertTrusted(event);
-  const url = parseExternalUrl(raw);
-  if (url === undefined) throw new Error("Only http and https links open in the browser.");
-  await openExternal(url);
-});
-
-ipcMain.handle(DESKTOP_IPC.setTheme, (event, raw: unknown) => {
-  assertTrusted(event);
-  const source = parseThemeSource(raw);
-  if (source === undefined) throw new Error("The theme must be system, light, or dark.");
-  if (source === nativeTheme.themeSource) return;
-  nativeTheme.themeSource = source;
-  try {
-    remember(themeFile(), source);
-  } catch (error) {
-    note(`Could not remember the theme: ${describe(error)}`);
-  }
-});
-
-// One app instance per profile: a second would start a second server on the same data.
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-} else {
-  app.on("second-instance", ensureWindow);
-  // On macOS the app and its server outlive the window; the Dock icon brings one back.
-  app.on("activate", ensureWindow);
-  app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") app.quit();
-  });
-
-  // Quit waits for the server to stop, so its finalizers run and the home lock is released.
-  app.on("before-quit", (event) => {
-    if (quitPhase === "done") return;
-    event.preventDefault();
-    if (quitPhase === "stopping") return;
-    quitPhase = "stopping";
-    // Closing the windows first makes quitting feel immediate while the server stops.
-    for (const open of BrowserWindow.getAllWindows()) open.destroy();
-    void Promise.resolve(supervisor?.stop())
-      .catch((error: unknown) => note(`Stopping the server failed: ${describe(error)}`))
-      .finally(() => {
-        quitPhase = "done";
-        log?.close();
-        app.quit();
-      });
-  });
-
-  void app
-    .whenReady()
-    .then(start)
-    .catch((error: unknown) => fatal("Toolspell could not start", describe(error)));
-}
+NodeRuntime.runMain(main);

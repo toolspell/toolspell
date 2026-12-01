@@ -59,7 +59,7 @@ Run `vp run dev:desktop --background` from your own shell and keep it running. A
 as a person launching it. Check its output for `[dev-electron] Launch mode: background`; if it says
 foreground, stop it and do not continue. In the background the window is never shown and never
 takes focus, but it renders, and the app pairs itself. Dialogs, context menus, and external links
-are written to the log (`.toolspell/desktop/logs/server.log` and the terminal) instead of
+are written to the log (`.toolspell/desktop/logs/desktop.log` and the terminal) instead of
 appearing. Never pass `--foreground` without the maintainer's go-ahead.
 
 Drive the window with Playwright over the Chrome DevTools Protocol on `cdpPort` from the

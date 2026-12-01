@@ -1,0 +1,394 @@
+// Adapted from T3 Code (MIT): apps/desktop/src/window/DesktopWindow.ts.
+import { AUTH_SESSION_PATH } from "@toolspell/contracts/desktop";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import type * as Mac from "effect/crypto/Mac";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import type * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import type * as Electron from "electron";
+
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { makeComponentLogger } from "../app/DesktopObservability.ts";
+import * as DesktopState from "../app/DesktopState.ts";
+import { proveDevWeb } from "../backend/readiness.ts";
+import { takeRendererReload } from "../backend/restartPolicy.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronSession from "../electron/ElectronSession.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { parseExternalUrl } from "../ipc.ts";
+import { contextMenuTemplate } from "./contextMenu.ts";
+
+/** --background and --muted-foreground in apps/web/src/styles.css, as hex. */
+const COLORS = {
+  light: { background: "#ffffff", text: "#737373" },
+  dark: { background: "#0a0a0a", text: "#a1a1a1" },
+};
+const ERR_ABORTED = -3;
+const RENDERER_RELOAD_DELAY = Duration.millis(500);
+const RECOVERABLE_RENDERER_EXITS = new Set(["crashed", "oom", "killed", "abnormal-exit"]);
+
+const { logInfo, logWarning } = makeComponentLogger("desktop-window");
+
+class DesktopSessionStatusError extends Schema.TaggedError<DesktopSessionStatusError>()(
+  "DesktopSessionStatusError",
+  { origin: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `${this.origin} did not report its session status.`;
+  }
+}
+
+const SessionStatus = Schema.Struct({ authenticated: Schema.optionalKey(Schema.Boolean) });
+const decodeSessionStatus = Schema.decodeUnknownOption(SessionStatus);
+
+export class DesktopWindow extends Context.Service<
+  DesktopWindow,
+  {
+    /** Startup opens the main window once; from then on activation may bring it back. */
+    readonly ensureMain: Effect.Effect<void, ElectronWindow.ElectronWindowCreateError>;
+    /** Shows the window, or opens a new one; in the background it is never shown. */
+    readonly activate: Effect.Effect<void, ElectronWindow.ElectronWindowCreateError>;
+    /** A restarted server keeps the window: its session cookie stays valid and the client reconnects. */
+    readonly handleBackendReady: (token: Redacted.Redacted<string>) => Effect.Effect<void>;
+    readonly handleBackendNotReady: Effect.Effect<void>;
+    /** Opens an http(s) link in the system browser, which in the background would come to the front. */
+    readonly openExternal: (
+      url: string,
+    ) => Effect.Effect<void, ElectronShell.ElectronShellOpenExternalError>;
+    readonly syncAppearance: Effect.Effect<void>;
+  }
+>()("@toolspell/desktop/window/DesktopWindow") {}
+
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+/** A self-contained page in the web app's colours; Electron maps nativeTheme to the media query. */
+const localPage = (body: string) => {
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Toolspell</title><style>
+html,body{margin:0;height:100%;background:${COLORS.light.background};color:${COLORS.light.text}}
+@media (prefers-color-scheme:dark){html,body{background:${COLORS.dark.background};color:${COLORS.dark.text}}}
+body{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;font:14px system-ui,sans-serif;text-align:center;-webkit-user-select:none;user-select:none}
+a{color:inherit;border:1px solid currentColor;border-radius:6px;padding:6px 14px;text-decoration:none}
+</style></head><body>${body}</body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+};
+
+const STARTUP_PAGE = localPage("Starting Toolspell…");
+
+const isLocalPage = (url: string) => url.startsWith("data:");
+
+// did-fail-load already reports a failed load, so its rejected promise adds nothing.
+const ignoreLoadFailure = () => {};
+
+const originOf = (url: string) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "about:blank";
+  }
+};
+
+const showStartupPage = (window: Electron.BrowserWindow) => {
+  if (window.webContents.getURL() !== STARTUP_PAGE) {
+    window.loadURL(STARTUP_PAGE).catch(ignoreLoadFailure);
+  }
+};
+
+/** Its link only has to navigate: the window intercepts it and loads the app again. */
+const showRetryPage = (window: Electron.BrowserWindow, reason: string, origin: string) => {
+  const page = localPage(
+    `<div>Toolspell could not load.</div><div>${escapeHtml(reason)}</div><a href="${escapeHtml(origin)}/">Try again</a>`,
+  );
+  window.loadURL(page).catch(ignoreLoadFailure);
+};
+
+const make = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const state = yield* DesktopState.DesktopState;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
+  const electronMenu = yield* ElectronMenu.ElectronMenu;
+  const electronSession = yield* ElectronSession.ElectronSession;
+  const electronShell = yield* ElectronShell.ElectronShell;
+  const electronTheme = yield* ElectronTheme.ElectronTheme;
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const devWebProof = yield* Effect.context<
+    HttpClient.HttpClient | SecureRandom.SecureRandom | Mac.Mac
+  >();
+  const { background } = environment;
+  const mainWindowMutex = yield* Semaphore.make(1);
+  const opened = yield* Ref.make(false);
+
+  const windowBackground = Effect.map(
+    electronTheme.shouldUseDarkColors,
+    (dark) => COLORS[dark ? "dark" : "light"].background,
+  );
+
+  /** Electron needs the answer inside its event, so this one is synchronous. */
+  const isAppUrl = (url: string) => {
+    const origins = Ref.getUnsafe(state.origins);
+    if (Option.isNone(origins)) return false;
+    try {
+      return new URL(url).origin === origins.value.web;
+    } catch {
+      return false;
+    }
+  };
+
+  const openExternal = Effect.fn("DesktopWindow.openExternal")(function* (url: string) {
+    if (background) {
+      return yield* logInfo("Not opening a link in the background.", {
+        origin: originOf(url),
+      });
+    }
+    yield* electronShell
+      .openExternal(url)
+      .pipe(
+        Effect.tapError((error) =>
+          logWarning("Could not open a link.", { origin: originOf(url), error }),
+        ),
+      );
+  });
+
+  const openLink = (window: Electron.BrowserWindow, url: string) =>
+    openExternal(url).pipe(
+      Effect.catchTags({
+        ElectronShellOpenExternalError: () =>
+          electronDialog
+            .showMessageBox(
+              { type: "warning", message: "Toolspell could not open the link.", detail: url },
+              window,
+            )
+            .pipe(Effect.ignore),
+      }),
+    );
+
+  /** Pair only when this profile has no live session, so restarts do not pile up sessions. */
+  const entryPath = Effect.fn("DesktopWindow.entryPath")(function* (origin: string, token: string) {
+    const response = yield* electronSession.fetch(`${origin}${AUTH_SESSION_PATH}`, {
+      credentials: "include",
+      redirect: "error",
+    });
+    const body = yield* Effect.tryPromise({
+      try: () => response.json(),
+      catch: (cause) => new DesktopSessionStatusError({ origin, cause }),
+    });
+    const authenticated = Option.exists(
+      decodeSessionStatus(body),
+      (status) => status.authenticated === true,
+    );
+    return authenticated ? "/" : `/pair#token=${token}`;
+  });
+
+  /** Loads the app, or the startup page while the server is not ready. */
+  const loadApp: Effect.Effect<void> = Effect.gen(function* () {
+    const target = yield* electronWindow.main;
+    if (Option.isNone(target)) return;
+    const window = target.value;
+    const origins = yield* Ref.get(state.origins);
+    const token = yield* Ref.get(state.pairingToken);
+    if (Option.isNone(origins) || Option.isNone(token)) {
+      return showStartupPage(window);
+    }
+    const { server, web } = origins.value;
+    yield* Effect.gen(function* () {
+      if (web !== server) {
+        yield* proveDevWeb(web, environment.devWebSecret).pipe(Effect.provide(devWebProof));
+      }
+      // The run that issued the token may have exited while Vite was proving itself.
+      if (Option.getOrUndefined(yield* Ref.get(state.pairingToken)) !== token.value) return;
+      const url = `${web}${yield* entryPath(web, Redacted.value(token.value))}`;
+      // did-fail-load reports a failed load with the retry page.
+      if (!window.isDestroyed()) yield* Effect.promise(() => window.loadURL(url).catch(() => {}));
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          if (!window.isDestroyed()) showRetryPage(window, error.message, web);
+        }),
+      ),
+    );
+  }).pipe(Effect.withSpan("DesktopWindow.loadApp"));
+
+  const reveal = (window: Electron.BrowserWindow) =>
+    Effect.sync(() => {
+      if (background) return;
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+    });
+
+  const createMain = Effect.gen(function* () {
+    // Electron calls back outside any fiber; the caller's context keeps the run's log annotations.
+    const run = Effect.runForkWith(yield* Effect.context<never>());
+    const window = yield* electronWindow.create({
+      width: 1200,
+      height: 800,
+      title: "Toolspell",
+      ...Option.match(environment.devIcons, {
+        onNone: () => ({}),
+        onSome: (icons) => ({ icon: icons.window }),
+      }),
+      show: false,
+      backgroundColor: yield* windowBackground,
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: environment.preloadPath,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        additionalArguments: [`--toolspell-version=${environment.appVersion}`],
+        // A hidden window keeps rendering, so screenshots and timers work in the background.
+        backgroundThrottling: !background,
+      },
+    });
+    const contents = window.webContents;
+
+    let shown = false;
+    const revealOnce = () => {
+      if (shown || window.isDestroyed()) return;
+      shown = true;
+      window.show();
+    };
+    if (!background) {
+      window.once("ready-to-show", revealOnce);
+      // Some Linux window managers never send ready-to-show.
+      if (environment.platform === "linux") contents.once("did-finish-load", revealOnce);
+    }
+
+    const openIfExternal = (url: string) => {
+      const external = parseExternalUrl(url);
+      if (external !== undefined) run(openLink(window, external));
+    };
+
+    // Links leave the app for the system browser; the window only shows Toolspell.
+    contents.setWindowOpenHandler(({ url }) => {
+      openIfExternal(url);
+      return { action: "deny" };
+    });
+    contents.on("will-navigate", (event, url) => {
+      if (isLocalPage(contents.getURL())) {
+        event.preventDefault();
+        run(loadApp);
+        return;
+      }
+      if (isAppUrl(url)) return;
+      event.preventDefault();
+      openIfExternal(url);
+    });
+
+    // A redirect is a navigation will-navigate never sees; it must not leave the app's origin either.
+    contents.on("will-redirect", (details) => {
+      if (isAppUrl(details.url)) return;
+      details.preventDefault();
+      run(logWarning("Blocked a redirect.", { origin: originOf(details.url) }));
+      if (details.isMainFrame) {
+        showRetryPage(window, "It redirected to another origin.", originOf(details.url));
+      }
+    });
+
+    contents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+      // A load another load replaced reports ERR_ABORTED; that is not a failure.
+      if (!isMainFrame || code === ERR_ABORTED || isLocalPage(url)) return;
+      showRetryPage(window, `${description} (${code})`, originOf(url));
+    });
+
+    let rendererReloads: ReadonlyArray<number> = [];
+    const onRendererGone = Effect.fn("DesktopWindow.onRendererGone")(function* (
+      details: Electron.RenderProcessGoneDetails,
+    ) {
+      const budget = takeRendererReload(rendererReloads, yield* Clock.currentTimeMillis);
+      rendererReloads = budget.reloads;
+      if (budget.allowed && RECOVERABLE_RENDERER_EXITS.has(details.reason)) {
+        yield* Effect.sleep(RENDERER_RELOAD_DELAY);
+        if (!window.isDestroyed()) yield* loadApp;
+        return;
+      }
+      const detail = `Its renderer process ended (${details.reason}, exit code ${details.exitCode}).`;
+      if (background) {
+        return yield* logWarning(`Toolspell's window stopped working. ${detail}`);
+      }
+      const { response } = yield* electronDialog.showMessageBox(
+        {
+          type: "error",
+          message: "Toolspell's window stopped working.",
+          detail,
+          buttons: ["Reload", "Quit"],
+          defaultId: 0,
+          cancelId: 0,
+        },
+        window,
+      );
+      yield* response === 0 ? loadApp : electronApp.quit;
+    });
+    contents.on("render-process-gone", (_event, details) => {
+      if (details.reason === "clean-exit" || window.isDestroyed()) return;
+      run(
+        onRendererGone(details).pipe(
+          Effect.catchTags({
+            ElectronDialogShowMessageBoxError: (error) =>
+              logWarning("Could not ask how to recover the window.", { error }),
+          }),
+        ),
+      );
+    });
+
+    contents.on("context-menu", (_event, params) => {
+      if (background) return;
+      const template = contextMenuTemplate(contents, params, (text) =>
+        run(electronShell.copyText(text)),
+      );
+      run(electronMenu.popupTemplate({ window, template }));
+    });
+
+    showStartupPage(window);
+    yield* electronWindow.setMain(window);
+    window.on("closed", () => run(electronWindow.clearMain(window)));
+    // Proving dev Vite can take minutes; activation must not wait behind it.
+    if (Option.isSome(yield* Ref.get(state.pairingToken))) run(loadApp);
+  }).pipe(Effect.withSpan("DesktopWindow.createMain"));
+
+  const showOrCreateMain = Effect.gen(function* () {
+    if (yield* Ref.get(state.quitting)) return;
+    const main = yield* electronWindow.main;
+    if (Option.isSome(main)) return yield* reveal(main.value);
+    yield* createMain;
+  }).pipe(mainWindowMutex.withPermits(1));
+
+  return DesktopWindow.of({
+    ensureMain: Ref.set(opened, true).pipe(
+      Effect.andThen(showOrCreateMain),
+      Effect.withSpan("DesktopWindow.ensureMain"),
+    ),
+    // Before startup opens the window, Electron is not ready to create one.
+    activate: Effect.gen(function* () {
+      if (yield* Ref.get(opened)) yield* showOrCreateMain;
+    }).pipe(Effect.withSpan("DesktopWindow.activate")),
+    handleBackendReady: Effect.fn("DesktopWindow.handleBackendReady")(function* (token) {
+      yield* Ref.set(state.pairingToken, Option.some(token));
+      const main = yield* electronWindow.main;
+      if (Option.isSome(main) && !isAppUrl(main.value.webContents.getURL())) yield* loadApp;
+    }),
+    handleBackendNotReady: Ref.set(state.pairingToken, Option.none()).pipe(
+      Effect.withSpan("DesktopWindow.handleBackendNotReady"),
+    ),
+    openExternal,
+    syncAppearance: Effect.gen(function* () {
+      const main = yield* electronWindow.main;
+      if (Option.isSome(main)) main.value.setBackgroundColor(yield* windowBackground);
+    }).pipe(Effect.withSpan("DesktopWindow.syncAppearance")),
+  });
+});
+
+export const layer = Layer.effect(DesktopWindow, make);

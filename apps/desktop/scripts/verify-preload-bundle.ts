@@ -1,6 +1,7 @@
 // Checks the built preload the way Electron's sandbox will load it: only `electron` and a few
 // Node modules can be required there, and a preload that breaks only surfaces at runtime as a
 // missing bridge. Adapted from T3 Code's apps/desktop/scripts/verify-preload-bundle.mjs (MIT).
+// @effect-diagnostics nodeBuiltinImport:off - a plain Node build check that loads the bundle in a VM with Node's own modules.
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeTimers from "node:timers";

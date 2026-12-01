@@ -17,10 +17,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # Electron's binary is only needed to run the desktop app, not to check it.
-  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-
 jobs:
   changes:
     runs-on: ubuntu-24.04
@@ -113,6 +109,7 @@ jobs:
     timeout-minutes: 15
     env:
       WEB: ${{ needs.changes.outputs.all == 'true' || contains(needs.changes.outputs.packages, '@toolspell/web') }}
+      DESKTOP: ${{ needs.changes.outputs.all == 'true' || contains(needs.changes.outputs.packages, '@toolspell/desktop') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,6 +117,26 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           save-cache: "false"
+      # electron's install.js (run by ensure:electron) reads this cache before it downloads from
+      # GitHub. The key changes only with the Electron version; like the setup action, only main saves.
+      - name: Restore Electron download
+        id: electron_cache
+        if: env.DESKTOP == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      # Desktop tests load electron, which would otherwise download the binary in every Vitest
+      # worker at once. Their globalSetup does this too; a step of its own names the failure.
+      - name: Ensure Electron runtime is installed
+        if: env.DESKTOP == 'true'
+        run: vp run --filter @toolspell/desktop ensure:electron
+      - name: Save Electron download
+        if: env.DESKTOP == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.electron_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/electron
+          key: ${{ steps.electron_cache.outputs.cache-primary-key }}
       # The web package's browser tests and render budgets (test/*.renders.tsx) run in headless Chromium.
       - if: env.WEB == 'true'
         uses: ./.github/actions/chromium

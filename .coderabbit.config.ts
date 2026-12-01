@@ -9,7 +9,11 @@ const AUTH_PATHS = [
   "apps/server/src/auth/**",
   "apps/server/src/{http,ws}.ts",
   "packages/contracts/src/{auth,rpc}.ts",
-  "apps/desktop/src/{window,ipc,preload,readiness,main}.ts",
+  "apps/desktop/src/{ipc,preload}.ts",
+  "apps/desktop/src/app/DesktopApp.ts",
+  "apps/desktop/src/backend/readiness.ts",
+  "apps/desktop/src/electron/ElectronSession.ts",
+  "apps/desktop/src/window/DesktopWindow.ts",
 ];
 const AUTH_DOCS = ["SECURITY.md", "docs/internals/environment-auth.md"];
 

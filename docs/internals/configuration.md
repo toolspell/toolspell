@@ -11,7 +11,11 @@ Toolspell's environment variables are defined once, in
 
 Each process reads its environment in one place: the server in
 [`bin.ts`](../../apps/server/src/bin.ts), desktop main in
-[`env.ts`](../../apps/desktop/src/env.ts), scripts in [`lib/env.ts`](../../scripts/lib/env.ts).
+[`DesktopConfig.ts`](../../apps/desktop/src/app/DesktopConfig.ts), scripts in [`lib/env.ts`](../../scripts/lib/env.ts).
+Effect code that needs the raw process environment or arguments, rather than a declared value,
+gets them from [`HostProcess.ts`](../../packages/shared/src/HostProcess.ts) (`Environment`,
+`Arguments`): desktop main detects its launch mode from them and passes that environment on to
+the server it spawns.
 `node/no-process-env` fails lint outside these modules and the root Vite config, except in dev and
 CI scripts: they pass their environment on to tools, and worktree setup runs before any dependency
 is installed.

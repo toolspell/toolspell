@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { resolveLaunchMode, type LaunchModeInput } from "./launchMode.ts";
+import { resolveLaunchMode, type LaunchModeInput } from "./DesktopLaunchMode.ts";
 
 const input = (overrides: Partial<LaunchModeInput>): LaunchModeInput => ({
   argv: [],
