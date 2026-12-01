@@ -7,6 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   BUDGET_LABEL,
+  bodyProblems,
   budgetGrowth,
   budgetNote,
   multiCommitNote,
@@ -75,5 +76,12 @@ describe("budgetNote", () => {
     assert.strictEqual(budgetNote(fixture.dir, base, ["other.ts"]), undefined);
     NodeFS.writeFileSync(NodePath.join(fixture.dir, budget), '{"agentsMdBytes":');
     assert.include(budgetNote(fixture.dir, base, [budget]), "is not valid JSON");
+  });
+});
+
+describe("bodyProblems", () => {
+  it("skips a branch without a PR and flags a body without Surfaces", () => {
+    assert.deepStrictEqual(bodyProblems(undefined), []);
+    assert.include(bodyProblems("## Problem\nx")[0], "PR body");
   });
 });

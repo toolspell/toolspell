@@ -21,7 +21,7 @@ import {
   sizeLabel,
   sumNumstat,
 } from "../.github/scripts/pr-size.cjs";
-import { titleProblem } from "../.github/scripts/pr-title.cjs";
+import { bodyProblem, titleProblem } from "../.github/scripts/pr-title.cjs";
 import { QUICK_WIN_LABEL, SNOOZED_LABEL, isQuickWin } from "../.github/scripts/quick-win.cjs";
 import { TRIAGE_LABEL, run as wakeSnoozed } from "../.github/scripts/snooze.cjs";
 import {
@@ -458,6 +458,27 @@ describe("pr-title", () => {
     ['Revert "fix: crash on reconnect"', false],
   ])("%s passes: %s", (title, passes) => {
     expect(titleProblem(title) === undefined).toBe(passes);
+  });
+});
+
+describe("pr-body", () => {
+  it.each([
+    ["## Problem\nx\n\n## Surfaces\nnone needed: docs only\n", true],
+    ["## Surfaces\nweb and desktop checked", true],
+    ["## Surfaces\r\nnone needed\r\n## Verification\r\nx", true],
+    ["## Surfaces\n<!-- placeholder -->\n\n## Verification\nx", false],
+    ["## Surfaces\n\n", false],
+    ["## Surfaces", false],
+    ["## Problem\nSurfaces: none needed", false],
+    ["### Surfaces\nnone needed", false],
+    ["## Surfaces\n\n## Verification\nx\n\n🤖 Generated with Claude Code", false],
+    ["## Surfaces\n<!-- unclosed", false],
+    ["## Surfaces\n### Clients\nweb and desktop checked\n## Verification\nx", true],
+    ["<!--\n## Surfaces\nnone needed\n-->", false],
+    ["```md\n## Surfaces\nnone needed\n```", false],
+    ["", false],
+  ])("%j passes: %s", (body, passes) => {
+    expect(bodyProblem(body) === undefined).toBe(passes);
   });
 });
 

@@ -1,13 +1,20 @@
 // Runs the fast checks for this branch's changes, uncommitted and untracked files included.
 // `vp run check:changed [ref]` compares against the merge base with <ref>, by default origin/main
-// or main; on main itself, pass a ref such as HEAD~1. `--title-only` is the pre-push hook's check.
+// or main; on main itself, pass a ref such as HEAD~1. `--title-only` (PR title and body rules) is the pre-push hook's check.
 // Adapted from T3 Code's scripts/check-changed.ts (MIT).
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { affectedPackages, readWorkspace, type WorkspacePackage } from "./lib/affected.ts";
-import { budgetNote, multiCommitNote, openPrTitle, titleProblems } from "./lib/pr-rules.ts";
+import {
+  bodyProblems,
+  budgetNote,
+  multiCommitNote,
+  openPr,
+  titleProblems,
+} from "./lib/pr-rules.ts";
+import { reminders } from "./lib/reminders.ts";
 import { vpCommand } from "./lib/vp.ts";
 
 const root = NodePath.dirname(import.meta.dirname);
@@ -99,11 +106,12 @@ const run = (step: Step) =>
     );
   });
 
-/** Fails on a title the PR would get that `PR title` rejects. Branches only: main takes no PRs. */
+/** Fails on a title or body the PR has or would get that `PR title` rejects. Branches only. */
 const checkTitles = (mergeBase: string, onBase: boolean) => {
   if (onBase || git(root, ["branch", "--show-current"]).trim() === "") return true;
-  const prTitle = openPrTitle(root);
-  const problems = titleProblems(root, mergeBase, prTitle);
+  const pr = openPr(root);
+  const prTitle = pr?.title;
+  const problems = [...titleProblems(root, mergeBase, prTitle), ...bodyProblems(pr?.body)];
   for (const problem of problems) process.stdout.write(`check:changed: ${problem}\n`);
   const note = prTitle === undefined ? multiCommitNote(root, mergeBase) : undefined;
   if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
@@ -218,6 +226,9 @@ const main = async () => {
   }
   if (!titlesOk) process.stdout.write("FAIL         PR title\n");
   if (!titlesOk || results.some((result) => !result.ok)) process.exitCode = 1;
+  const lines = reminders(files);
+  if (lines.length > 0)
+    process.stdout.write(`\n${lines.map((line) => `remember: ${line}`).join("\n")}\n`);
 };
 
 if (import.meta.main) await main();

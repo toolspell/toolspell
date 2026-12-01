@@ -1,10 +1,11 @@
-// The PR rules a push can break without any code: the title the squash commit takes, and the label
-// that agent context growth needs. CI enforces both; this finds them before the push.
+// The PR rules a push can break without any code: the title the squash commit takes, the Surfaces
+// section of the body, and the label that agent context growth needs. CI enforces them; this finds
+// them before the push.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { titleProblem } from "../../.github/scripts/pr-title.cjs";
+import { bodyProblem, titleProblem } from "../../.github/scripts/pr-title.cjs";
 
 const BUDGET = "scripts/agent-context-budget.json";
 export const BUDGET_LABEL = "pr:agent-context-increase";
@@ -12,18 +13,26 @@ export const BUDGET_LABEL = "pr:agent-context-increase";
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" });
 
-/** The open PR's title for the current branch, or undefined without a PR, `gh`, or a network. */
-export const openPrTitle = (cwd: string) => {
+/** The open PR's title and body for the current branch, or undefined without a PR, `gh`, or a network. */
+export const openPr = (cwd: string) => {
   try {
-    const title = NodeChildProcess.execFileSync(
+    const json = NodeChildProcess.execFileSync(
       "gh",
-      ["pr", "view", "--json", "title,state", "--jq", 'select(.state == "OPEN") | .title'],
+      ["pr", "view", "--json", "title,body,state", "--jq", 'select(.state == "OPEN")'],
       { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 },
     ).trim();
-    return title === "" ? undefined : title;
+    if (json === "") return undefined;
+    const { title, body } = JSON.parse(json) as { title: string; body: string };
+    return { title, body };
   } catch {
     return undefined;
   }
+};
+
+/** Problems with the open PR's body, as the `PR title` check judges it. */
+export const bodyProblems = (body: string | undefined) => {
+  const problem = body === undefined ? undefined : bodyProblem(body);
+  return problem === undefined ? [] : [`PR body: ${problem}`];
 };
 
 /**

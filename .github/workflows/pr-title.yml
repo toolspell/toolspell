@@ -1,11 +1,11 @@
-# Checks that the PR title is a Conventional Commit subject; see .github/scripts/pr-title.cjs.
-# Its own workflow, so a title edit reruns only this check, not CI.
+# Checks that the PR title is a Conventional Commit subject and the body has a Surfaces section; see
+# .github/scripts/pr-title.cjs. Its own workflow, so a title or body edit reruns only this check.
 name: PR title
 
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
-  # The queue waits for every required check; the title was already checked on the PR.
+  # The queue waits for every required check; the title and body were already checked on the PR.
   merge_group:
 
 permissions:
@@ -26,7 +26,9 @@ jobs:
         with:
           sparse-checkout: .github/scripts
           persist-credentials: false
-      # The title goes through the environment, never into the script text.
+      # Title and body go through the environment, never into the script text.
       - env:
           TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          AUTHOR_IS_BOT: ${{ github.event.pull_request.user.type == 'Bot' }}
         run: node .github/scripts/pr-title.cjs
