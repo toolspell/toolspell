@@ -11,8 +11,13 @@ visible in your replies; keep everything else in plan files.
 
 ## Plan files hold the state
 
-- Write the plan outside the worktree (AGENTS.md "Plans and work artifacts"): the goal, decisions
-  with their reasons, one checkbox group per unit of work, and what each child reported.
+- Write the plan outside the worktree (AGENTS.md "Plans and work artifacts"), by default in the
+  project's main checkout under `.plans/<topic>/` (gitignored there; if not, add it to
+  `.git/info/exclude`), and pass children its absolute path. It holds the goal, decisions with
+  their reasons, one checkbox group per unit of work, and what each child reported.
+- Your own gap: a planning Opus skips consistency and left-behind checks. When you write the plan,
+  add a step that checks it against the docs and the code it names; when you close a phase, check
+  what the phase made stale before you tick it.
 - Run each phase in a child with a fresh context. Pass the plan's path, not a retelling; the child
   reads it first.
 - Update the plan when a child hands back, before you start the next one. After a compaction, read
@@ -24,7 +29,8 @@ Role files in `.claude/agents/` fix model, effort, tools and turn limits. Start 
 name and never pass a `model` parameter: it overrides the role file. A role file loads only in a
 session started after it exists; in an older session, start a fresh one. The role files are Claude
 Code subagents; Codex has none, so a Codex session keeps the same split by choosing each child's
-model and limits itself.
+model and limits itself. A lane started through T3 Code's `delegate_task` is a fresh session; it
+starts its own builders by role name, so the role limits apply there too.
 
 | Role     | Use it for                                                           |
 | -------- | -------------------------------------------------------------------- |
@@ -48,12 +54,15 @@ builders only once they ask for the work.
 2. One builder per checkbox group, with the paths of the brief and the plan. Never two groups in one
    builder.
 3. Bounded leftovers go to fixers.
-4. A reviewer reviews the diff (see Reviews). Work adopted from T3 Code also gets the gap check
+4. A reviewer reviews the diff (see Reviews). Before you tick the group, the left-behind check of
+   "Last step" below, scoped to what the group changed. Work adopted from T3 Code also gets the gap check
    of the reference-t3code skill.
 5. You integrate, verify as AGENTS.md "Verifying" says, and tick the group in the plan.
 
 ## Escalation
 
+- Stop-loss for every role: after two failed attempts at the same problem a child stops and
+  reports; you never retry it with the same role.
 - A fixer stops and reports after two failed attempts. Give the problem to a builder; do not retry
   the fixer.
 - When a builder fails twice too, or the work is security design or a very complex plan, propose a

@@ -25,12 +25,28 @@ function titleProblem(title) {
   );
 }
 
+// A change that works on the path tested and is missing on another surface is the commonest defect
+// (AGENTS.md "Hit every surface"), so the body says what was checked, or "none needed".
+function bodyProblem(body) {
+  const section = /^##[ \t]+Surfaces[ \t]*\r?\n([\s\S]*?)(?=^#{1,6}[ \t]|(?![\s\S]))/m.exec(body);
+  if (section && section[1].replace(/<!--[\s\S]*?-->/g, "").trim() !== "") return undefined;
+  return (
+    'The PR body needs a "## Surfaces" section that says which surfaces you checked (entry points, ' +
+    'clients, contracts, scopes, reverse states, docs), or "none needed". The PR template has it.'
+  );
+}
+
 if (require.main === module) {
-  const problem = titleProblem(process.env.TITLE ?? "");
-  if (problem) {
+  // Bots such as Dependabot open PRs without the template.
+  const checkBody = process.env.BODY !== undefined && process.env.AUTHOR_IS_BOT !== "true";
+  const problems = [
+    titleProblem(process.env.TITLE ?? ""),
+    checkBody && bodyProblem(process.env.BODY),
+  ];
+  for (const problem of problems.filter(Boolean)) {
     console.log(`::error title=PR title::${problem}`);
     process.exitCode = 1;
   }
 }
 
-module.exports = { titleProblem };
+module.exports = { titleProblem, bodyProblem };

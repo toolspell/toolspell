@@ -25,4 +25,9 @@ not check. "Tests pass" alone is not evidence.
 For UI changes, include before and after screenshots, and a short recording when motion or timing
 matters. Upload evidence to the PR; never commit PR-only assets. -->
 
+## Surfaces
+
+<!-- Required. What else this change could reach, and what you checked: entry points, clients
+(web, desktop), contracts, scopes, reverse states, docs. Or "none needed" with a reason. -->
+
 <!-- If you used an agent, end with the model and harness that did the work. -->
