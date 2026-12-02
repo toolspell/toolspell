@@ -67,17 +67,21 @@ export const makeLiveBuffer = Effect.fn("LiveStreamBudget.makeLiveBuffer")(funct
   const failed = yield* Deferred.make<never, LiveStreamBufferError>();
   let retainedItems = 0;
   let retainedBytes = 0;
+  // Set before anything yields, so one overflow owns the cleanup, however many callers race to it.
+  let overflowed = false;
 
   const overflow = Effect.fn("LiveStreamBudget.overflow")(function* (nextBytes: number) {
+    if (overflowed) return;
+    overflowed = true;
+    const held = { retainedItems, retainedBytes };
+    retainedItems = 0;
+    retainedBytes = 0;
     yield* Effect.logWarning("A live stream's buffer is full; ending it", {
-      retainedItems,
-      retainedBytes,
+      ...held,
       nextBytes,
       maxItems,
       maxBytes,
     });
-    retainedItems = 0;
-    retainedBytes = 0;
     const error = new LiveStreamBufferError({
       message: "The live event buffer is full. Resume from the last received sequence.",
     });
@@ -96,7 +100,7 @@ export const makeLiveBuffer = Effect.fn("LiveStreamBudget.makeLiveBuffer")(funct
 
   /** Overflow reset the counters, so nothing delivered before it is released again. */
   const release = (bytes: ReadonlyArray<number>) => {
-    if (Deferred.isDoneUnsafe(failed)) return;
+    if (overflowed) return;
     for (const size of bytes) {
       retainedItems -= 1;
       retainedBytes -= size;
@@ -105,7 +109,7 @@ export const makeLiveBuffer = Effect.fn("LiveStreamBudget.makeLiveBuffer")(funct
 
   const offer = (value: A) =>
     Effect.suspend(() => {
-      if (Deferred.isDoneUnsafe(failed)) return Effect.void;
+      if (overflowed) return Effect.void;
       const bytes = serializedSize(value);
       if (!retain(bytes)) return overflow(bytes);
       return Queue.offer(queue, { value, bytes }).pipe(Effect.asVoid);
@@ -140,9 +144,15 @@ export const makeLiveBuffer = Effect.fn("LiveStreamBudget.makeLiveBuffer")(funct
           Effect.forkScoped,
         );
         let inFlight: Array<number> = [];
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            release(inFlight);
+            inFlight = [];
+          }),
+        );
         const charge = (chunk: Arr.NonEmptyReadonlyArray<B>) =>
           Effect.suspend(() => {
-            if (Deferred.isDoneUnsafe(failed)) return Deferred.await(failed);
+            if (overflowed) return Deferred.await(failed);
             for (const item of chunk) {
               if (!options.charged(item)) continue;
               const bytes = serializedSize(item);

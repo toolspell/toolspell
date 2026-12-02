@@ -59,8 +59,9 @@ each running job's latest value and sends subscribers coalesced frames
 (`jobs.subscribeProgress`). An event and a transaction per report would grow the log and wake
 every subscriber for a value whose latest is all that matters.
 
-A subscriber's live events, and the resume page its client has not acknowledged, wait in a
-[bounded buffer](../../apps/server/src/core/LiveStreamBudget.ts) of 1.000 events or 8 MiB while
+A subscriber's live events, and the resume page its client has not acknowledged (one item, unless
+the page is a single event larger than the whole budget), wait in a
+[bounded buffer](../../apps/server/src/core/LiveStreamBudget.ts) of 1.000 items or 8 MiB while
 its client reads slowly. Past it, the stream fails with
 `LiveStreamBufferError` and the client subscribes again from its cursor, so one stalled client
 cannot grow the server's memory.
