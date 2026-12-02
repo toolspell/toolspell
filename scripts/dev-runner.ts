@@ -1,6 +1,6 @@
-// Ports derive from the checkout path, so each worktree keeps the same ports across restarts and
-// parallel worktrees do not collide; occupied ports shift to the next free set. Dev state always
-// lives in the checkout, never in the live ~/.toolspell.
+// Ports derive from the checkout path, so worktrees do not collide; busy ports shift to the next
+// free set. Dev state lives in the checkout, never in ~/.toolspell. The home lock, forced teardown,
+// SIGHUP handling and memory limit are adapted from T3 Code's scripts/dev-runner.ts (MIT).
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -8,9 +8,23 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as NodePlatformPath from "@effect/platform-node/NodePath";
 import { CONFIG_NAMES, isSecretName } from "@toolspell/shared/config";
+import { homeStateDir } from "@toolspell/shared/runtimeState";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
-import { devRunnerEnv } from "./lib/env.ts";
+import {
+  defaultDevMemoryLimitBytes,
+  DevRunnerMemoryLimitError,
+  enforceDevMemoryLimit,
+} from "./lib/dev-memory-limit.ts";
+import { acquireDevRunnerLock, DevRunnerStateDirInUseError } from "./lib/dev-runner-lock.ts";
+import { devMemoryLimitGbEnv, devRunnerEnv } from "./lib/env.ts";
 import { vpCommand } from "./lib/vp.ts";
 
 const BASE_SERVER_PORT = 24100;
@@ -173,8 +187,8 @@ const runningServerPort = (homeDir: string) => {
   }
 };
 
-const USAGE = `Usage: dev-runner <${Object.keys(MODES).join("|")}> [--home-dir <dir>] [--host <host>] [--background|--foreground] [--audit-env] [--keep-secret-env]`;
-const VALUE_FLAGS = new Set(["--home-dir", "--host"]);
+const USAGE = `Usage: dev-runner <${Object.keys(MODES).join("|")}> [--home-dir <dir>] [--host <host>] [--memory-limit-gb <n>] [--background|--foreground] [--audit-env] [--keep-secret-env]`;
+const VALUE_FLAGS = new Set(["--home-dir", "--host", "--memory-limit-gb"]);
 const DESKTOP_FLAGS = new Set(["--background", "--foreground"]);
 
 /** Rejects anything unknown, so a typo or `--help` never starts servers by accident. */
@@ -204,10 +218,18 @@ export const parseArgs = (argv: ReadonlyArray<string>) => {
     flags.set(name, value);
     index += 1;
   }
+  const memoryLimitGb = flags.get("--memory-limit-gb");
+  if (
+    memoryLimitGb !== undefined &&
+    !(/^\d+$/.test(memoryLimitGb) && Number.isSafeInteger(Number(memoryLimitGb)))
+  ) {
+    throw new Error(USAGE);
+  }
   return {
     mode: mode as Mode,
     homeDir: flags.get("--home-dir"),
     host: flags.get("--host"),
+    memoryLimitGb: memoryLimitGb === undefined ? undefined : Number(memoryLimitGb),
     desktop,
     auditEnv,
     keepSecretEnv,
@@ -219,6 +241,51 @@ export const undeclaredSecrets = (env: NodeJS.ProcessEnv) =>
   Object.keys(env)
     .filter((name) => isSecretName(name) && !CONFIG_NAMES.has(name))
     .sort();
+
+/** A detached child's process group, as teardown sees it. */
+export interface ProcessGroup {
+  /** The leader has not exited, or another member of its group still runs. */
+  readonly isAlive: () => boolean;
+  readonly signal: (signal: NodeJS.Signals) => void;
+}
+
+export interface TeardownClock {
+  readonly now: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+const realClock: TeardownClock = {
+  now: () => performance.now(),
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+};
+
+const FORCE_KILL_AFTER_MS = 1500;
+const KILL_GRACE_MS = 1000;
+const POLL_MS = 10;
+
+/**
+ * Mirrors Effect's ChildProcess `forceKillAfter`, which T3 Code's dev runner sets: signal the
+ * group, SIGKILL it when a member outlives the wait, then give the kill a moment to land.
+ */
+export const terminateGroup = async (
+  group: ProcessGroup,
+  signal: NodeJS.Signals,
+  clock = realClock,
+) => {
+  const waitForExit = async (ms: number) => {
+    const deadline = clock.now() + ms;
+    while (group.isAlive() && clock.now() < deadline) await clock.sleep(POLL_MS);
+  };
+  group.signal(signal);
+  await waitForExit(FORCE_KILL_AFTER_MS);
+  if (!group.isAlive()) return;
+  group.signal("SIGKILL");
+  await waitForExit(KILL_GRACE_MS);
+};
+
+const platformLayer = Layer.mergeAll(NodeFileSystem.layer, NodePlatformPath.layer);
+const isStateDirInUse = Schema.is(DevRunnerStateDirInUseError);
+const isMemoryLimitHit = Schema.is(DevRunnerMemoryLimitError);
 
 const main = async () => {
   const args = parseArgs(process.argv.slice(2));
@@ -241,6 +308,22 @@ const main = async () => {
     process.exit(1);
   }
   const { serverPort, webPort, cdpPort } = ports;
+
+  // dev:web starts no server, so it shares the home with the runner that does.
+  const lockScope = Scope.makeUnsafe();
+  if (args.mode !== "dev:web") {
+    await Effect.runPromise(
+      acquireDevRunnerLock(
+        homeStateDir(homeDir),
+        `pid ${process.pid}, ${args.mode}, server port ${serverPort}, web port ${webPort}`,
+      ).pipe(Scope.provide(lockScope), Effect.provide(platformLayer)),
+    ).catch((error: unknown) => {
+      if (!isStateDirInUse(error)) throw error;
+      process.stderr.write(`[dev-runner] ${error.message}\n`);
+      process.exit(1);
+    });
+  }
+
   if (args.mode === "dev:web" && running === undefined) {
     process.stdout.write(
       `[dev-runner] no server is running in ${homeDir}; proxying to its default port ${serverPort}\n`,
@@ -306,27 +389,68 @@ const main = async () => {
     stdio: "inherit",
     detached: process.platform !== "win32",
   });
+  const leaderExited = () => child.exitCode !== null || child.signalCode !== null;
+  const group: ProcessGroup = {
+    // A group outlives its leader while a member runs, and its ID stays reserved until then.
+    isAlive: () => !leaderExited() || (child.pid !== undefined && isProcessAlive(-child.pid)),
+    signal: (signal) => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, signal);
+      } catch {
+        if (!leaderExited()) child.kill(signal);
+      }
+    },
+  };
+  let stopping: Promise<void> | undefined;
   const stop = (signal: NodeJS.Signals) => {
-    // An exited leader's PID may already belong to an unrelated process.
-    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
     if (process.platform === "win32") {
+      // An exited leader's PID may already belong to an unrelated process.
+      if (child.pid === undefined || leaderExited()) return;
       NodeChildProcess.spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
         windowsHide: true,
       });
       return;
     }
-    try {
-      process.kill(-child.pid, signal);
-    } catch {
-      // The group already exited.
-    }
+    stopping ??= terminateGroup(group, signal);
   };
-  // SIGBREAK is Ctrl+Break on Windows; elsewhere it never arrives.
+  // SIGBREAK is Ctrl+Break on Windows; elsewhere it never arrives. A closed terminal sends SIGHUP,
+  // which would kill the server in the group without running its finalizers.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const) {
-    process.on(signal, () => stop(signal));
+    process.on(signal, () => stop(signal === "SIGHUP" ? "SIGTERM" : signal));
   }
-  child.on("exit", (code, signal) => {
-    process.exitCode = code ?? (signal ? 1 : 0);
+
+  let memoryLimitHit = false;
+  const childExited = new Promise<void>((resolve) => {
+    child.on("exit", (code, signal) => {
+      process.exitCode = memoryLimitHit ? 1 : (code ?? (signal ? 1 : 0));
+      // What the leader leaves behind in its group goes with it.
+      stop("SIGTERM");
+      void (stopping ?? Promise.resolve()).then(() =>
+        Effect.runFork(Scope.close(lockScope, Exit.void)),
+      );
+      resolve();
+    });
+  });
+  const memoryLimitGb = args.memoryLimitGb ?? devMemoryLimitGbEnv();
+  await Effect.runPromise(
+    Effect.promise(() => childExited).pipe(
+      Effect.raceFirst(
+        enforceDevMemoryLimit(
+          memoryLimitGb === undefined ? defaultDevMemoryLimitBytes() : memoryLimitGb * 1024 ** 3,
+        ),
+      ),
+      Effect.provide(platformLayer),
+    ),
+  ).catch(async (error: unknown) => {
+    if (!isMemoryLimitHit(error)) {
+      stop("SIGTERM");
+      await stopping;
+      throw error;
+    }
+    memoryLimitHit = true;
+    process.stderr.write(`[dev-runner] ${error.message}\n`);
+    stop("SIGTERM");
   });
 };
 

@@ -21,4 +21,7 @@ export const devRunnerEnv = () =>
     }),
   );
 
+// Read only when `--memory-limit-gb` is absent, so a good flag beats a bad setting.
+export const devMemoryLimitGbEnv = () => read(optional(settings.TOOLSPELL_DEV_MEMORY_LIMIT_GB));
+
 export const toolsDir = () => read(optional(settings.TOOLSPELL_TOOLS_DIR));

@@ -13,8 +13,10 @@ const HttpUrl = Schema.URL.check(
 );
 
 const AtLeastOne = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+const NonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 const atLeastOne = (name: string) => Config.schema(AtLeastOne, name);
+const nonNegative = (name: string) => Config.schema(NonNegative, name);
 const httpUrl = (name: string) => Config.schema(HttpUrl, name);
 
 type Definitions = Record<string, (name: string) => Config.Config<unknown>>;
@@ -44,9 +46,9 @@ const SETTINGS = {
   // Collectors take their API key in a header, so the value is a secret even if the name is not.
   TOOLSPELL_OTLP_HEADERS: Config.Redacted,
   TOOLSPELL_OTLP_EXPORT_INTERVAL_MS: atLeastOne,
-  TOOLSPELL_PORT_OFFSET: (name: string) =>
-    Config.schema(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), name),
+  TOOLSPELL_PORT_OFFSET: nonNegative,
   TOOLSPELL_DEV_INSTANCE: Config.String,
+  TOOLSPELL_DEV_MEMORY_LIMIT_GB: nonNegative,
   TOOLSPELL_TOOLS_DIR: Config.String,
 } satisfies Definitions;
 
