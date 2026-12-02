@@ -80,11 +80,15 @@ nothing, so a tab nobody looks at backs off instead of retrying every few second
 [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) holds the probe deadlines.
 
 Views never retry the transport. They follow the supervisor's current session and resubscribe from
-their cursor on each new one. A denial, a server defect, or protocol data the client cannot decode
-would fail the same way again, so it ends the view, and the page shows the failure in place of the
-data or over its last data, with a manual retry. A view's subscription runs while something reads
-it and for a few minutes after the last reader leaves, so a page opened again shows its data at
-once and its subscription carries on, instead of starting over from a snapshot.
+their cursor on each new one and when the app comes back into view. A stream that ends on its own
+session (a dropped stream, a server that found the client too slow) resubscribes after a delay that
+doubles from 250 ms up to 30 seconds and does not reset on the replay, so a busy server is not
+hammered; it starts over with the next session or wakeup. A denial, a server defect, or protocol
+data the client cannot decode would fail the same way again, so it ends the view, and the page
+shows the failure in place of the data or over its last data, with a manual retry. A view's
+subscription runs while something reads it and for a few minutes after the last reader leaves, so
+a page opened again shows its data at once and its subscription carries on, instead of starting
+over from a snapshot.
 
 A socket opening is not evidence that the data is current. Each view has its own state: a snapshot
 or the events after its cursor. Labeling a view's failure "reconnecting" would promise a transport

@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as ConnectionWakeups from "../connection/wakeups.ts";
 import type { RpcProtocolClient } from "./protocol.ts";
 
 /** No live session; `environmentId` is absent while the primary environment has not answered. */
@@ -36,29 +37,37 @@ export const currentClient = Effect.fn("EnvironmentRpc.currentClient")(function*
 });
 
 /**
- * Runs `open` on each session as it goes live, so a read follows the supervisor to a
- * replacement. Nothing is emitted while there is no session.
+ * Runs `open` on each session as it goes live, and again when the app comes back into view, so a
+ * read follows the supervisor to a replacement and catches up on what a sleeping device missed.
+ * Nothing is emitted while there is no session.
  */
 export const followSessions = <A, E>(open: (client: RpcProtocolClient) => Stream.Stream<A, E>) =>
   Stream.unwrap(
-    EnvironmentSupervisor.EnvironmentSupervisor.pipe(
-      Effect.map((supervisor) =>
-        SubscriptionRef.changes(supervisor.session).pipe(
-          Stream.changes,
-          Stream.switchMap(
-            Option.match({
-              onNone: () => Stream.empty,
-              // A lost session interrupts its client's streams before the supervisor clears it;
-              // that ends this session's part, and the next session opens the read again.
-              onSome: (session) =>
-                open(session.client).pipe(
-                  Stream.catchCause((cause) =>
-                    Cause.hasInterruptsOnly(cause) ? Stream.empty : Stream.failCause(cause),
+    Effect.gen(function* () {
+      const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+      const comingBack = wakeups.changes.pipe(
+        Stream.filter((reason) => reason === "application-active"),
+      );
+      return SubscriptionRef.changes(supervisor.session).pipe(
+        Stream.changes,
+        Stream.switchMap(
+          Option.match({
+            onNone: () => Stream.empty,
+            // Inside the session's part, so a wakeup restarts the read on this session only.
+            onSome: (session) =>
+              Stream.merge(Stream.make("live"), comingBack).pipe(
+                Stream.switchMap(() =>
+                  open(session.client).pipe(
+                    // A lost session interrupts its streams first; the next session reopens the read.
+                    Stream.catchCause((cause) =>
+                      Cause.hasInterruptsOnly(cause) ? Stream.empty : Stream.failCause(cause),
+                    ),
                   ),
                 ),
-            }),
-          ),
+              ),
+          }),
         ),
-      ),
-    ),
+      );
+    }),
   );

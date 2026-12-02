@@ -286,6 +286,75 @@ describe("live views over the wire", () => {
     }),
   );
 
+  it.effect("coming back into view resumes each view and reloads the sessions", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
+      yield* client.mount(jobs);
+      yield* client.mount(client.atoms.sessionsAtom);
+      yield* client.view(jobs, (view) => view.jobs.length > 0);
+      const listed = yield* client.view(client.atoms.sessionsAtom, (list) => list.length > 0);
+      // The supervisor, the jobs view and the sessions.
+      yield* Effect.promise(() => environment.wakeupListens(3));
+      environment.issueBearerToken();
+
+      environment.wake("network-changed");
+      const queued = environment.emit({
+        type: "job.queued",
+        jobId: JobId.make("job-sitemap"),
+        workspaceId: DOCS_WORKSPACE_ID,
+        input: "Generate the sitemap",
+      });
+      yield* client.view(jobs, (view) => view.sequence === queued.sequence);
+      assert.strictEqual(environment.record.subscriptions.length, 1);
+
+      environment.wake("network-changed");
+      environment.wake("application-active");
+      yield* client.view(client.atoms.sessionsAtom, (list) => list.length === listed.length + 1);
+      yield* Effect.promise(() => environment.subscriptionsOpened(2));
+      assert.deepStrictEqual(environment.record.subscriptions, [
+        { method: "jobs.subscribe" },
+        { method: "jobs.subscribe", afterSequence: queued.sequence },
+      ]);
+      assert.strictEqual(environment.record.socketUrls.length, 1);
+    }),
+  );
+
+  it.effect("the resubscribe delay starts over on a new session and on coming back into view", () =>
+    Effect.gen(function* () {
+      const environment = makeFakeEnvironment();
+      const client = yield* connect(environment);
+      const jobs = client.atoms.jobsAtom(DOCS_WORKSPACE_ID);
+      yield* client.mount(jobs);
+      yield* client.mount(client.atoms.connectionAtom);
+      yield* client.view(jobs, (view) => view.jobs.length > 0);
+      const opened = (count: number) =>
+        Effect.promise(() => environment.subscriptionsOpened(count));
+      const overflowAndResume = Effect.fn("test.overflowAndResume")(function* (
+        delay: number,
+        count: number,
+      ) {
+        environment.overflowSubscriptions();
+        yield* TestClock.adjust(delay);
+        yield* opened(count);
+      });
+
+      yield* overflowAndResume(250, 2);
+      yield* overflowAndResume(500, 3);
+
+      yield* client.dropAndReconnect;
+      yield* opened(4);
+      yield* overflowAndResume(250, 5);
+
+      // The supervisor once, the jobs view once per session.
+      yield* Effect.promise(() => environment.wakeupListens(3));
+      environment.wake("application-active");
+      yield* opened(6);
+      yield* overflowAndResume(250, 7);
+    }),
+  );
+
   it.effect("a command goes over the socket, and a retried one gets its first answer", () =>
     Effect.gen(function* () {
       const environment = makeFakeEnvironment();
