@@ -60,8 +60,8 @@ async function countOpenThreads(github, variables) {
 
 // Runs are not serialized: a queued run would cancel a pending one, and a cancelled push run would
 // leave the label on new commits. Each run reads the PR's current state instead. Every run that
-// takes the label away does so before it sets its status, so a success is checked once more after
-// it is set.
+// takes the label away does so before it sets its status, so every success or pending is checked
+// against the label once more after it is set.
 async function run({ github, context }) {
   const { owner, repo } = context.repo;
   const target_url = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
@@ -110,31 +110,51 @@ async function run({ github, context }) {
       await notReady(sha);
       return;
     }
-    if (!pull.labels.includes(MERGE_READY_LABEL)) {
-      await notReady(sha);
-      return;
-    }
-
-    const [checkRuns, reviews, openThreads] = await Promise.all([
-      github.paginate(github.rest.checks.listForRef, { owner, repo, ref: sha, per_page: 100 }),
-      github.paginate(github.rest.pulls.listReviews, { owner, repo, pull_number, per_page: 100 }),
-      countOpenThreads(github, { owner, repo, number: pull_number }),
-    ]);
     // A bot's reply in a thread arrives as a review without a body; only a real review counts.
-    const lateReviewer =
+    const eventReviewer =
       action === "submitted" && review?.user?.type === "Bot" && review.body?.trim()
         ? review.user.login
         : undefined;
-    const reason = refusal({ labels: pull.labels, checkRuns, reviews, openThreads, lateReviewer });
-    if (reason) {
-      await unlabel();
-      await setStatus(sha, "failure", reason);
-      return;
-    }
-    await setStatus(sha, "success", `Marked ready with ${MERGE_READY_LABEL}`);
-    const now = await readPull();
-    // A newer push is the push run's to report.
-    if (now.sha === sha && !now.labels.includes(MERGE_READY_LABEL)) await notReady(sha);
+
+    // Returns the label state to settle again when it flipped meanwhile, else undefined.
+    const settle = async (labels, lateReviewer) => {
+      if (labels.includes(MERGE_READY_LABEL)) {
+        const [checkRuns, reviews, openThreads] = await Promise.all([
+          github.paginate(github.rest.checks.listForRef, {
+            owner,
+            repo,
+            ref: sha,
+            per_page: 100,
+          }),
+          github.paginate(github.rest.pulls.listReviews, {
+            owner,
+            repo,
+            pull_number,
+            per_page: 100,
+          }),
+          countOpenThreads(github, { owner, repo, number: pull_number }),
+        ]);
+        const reason = refusal({ labels, checkRuns, reviews, openThreads, lateReviewer });
+        if (reason) {
+          await unlabel();
+          await setStatus(sha, "failure", reason);
+          return undefined;
+        }
+        await setStatus(sha, "success", `Marked ready with ${MERGE_READY_LABEL}`);
+      } else {
+        await notReady(sha);
+      }
+      // Whichever status was written last must match the label now. A newer push is the push
+      // run's to report.
+      const now = await readPull();
+      return now.sha === sha &&
+        now.labels.includes(MERGE_READY_LABEL) !== labels.includes(MERGE_READY_LABEL)
+        ? now.labels
+        : undefined;
+    };
+    // Only the first pass belongs to the event's own review: a label added later is newer.
+    let labels = await settle(pull.labels, eventReviewer);
+    while (labels) labels = await settle(labels);
   } catch (error) {
     // Otherwise an earlier success on this commit would stay in effect.
     await setStatus(sha, "error", "Could not check the PR; rerun this job");
