@@ -357,6 +357,9 @@ Planning, Issue fields; `quick-win.cjs` reads Effort and Watch out by name. To c
    the sync by hand from a branch. The change reaches GitHub only when the PR merges to `main`,
    where `labels.yml` runs by itself.
 
+An issue's status is not a label: set it with `vp run issue:status <number> "<status>"`. GitHub
+moves an issue to "In review" by itself when a PR that closes it opens, so set only "In progress".
+
 ## Production build
 
 `vp run build` builds every app. The server build depends on the web build and copies it to
