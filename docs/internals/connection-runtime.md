@@ -27,11 +27,11 @@ server's answer is timed. Until the target answers who it is, the client asks ag
 supervisor's backoff and attempt timeout, so a server that was down at page load is found without
 a click.
 
-Every connection attempt reads the descriptor again, unless a host check read the same
-environment's there in the last five seconds over HTTPS (a plain-http address can reach another
-machine after a network change). When another environment answers at the target, such as a server reinstalled on a new database, the client registers that one and closes
-the old entry; views keyed by the old id start over from a snapshot, since its cursors mean nothing
-to the new environment.
+Every connection attempt reads the descriptor again, unless a host check read the same environment's
+there in the last five seconds over HTTPS (a plain-http address can reach another machine after a
+network change). When another environment answers at the target, such as a server reinstalled on a
+new database, the client registers that one and closes the old entry; views keyed by the old id
+start over from a snapshot, since its cursors mean nothing to the new environment.
 
 ## Targets and credentials
 
