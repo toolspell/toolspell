@@ -18,8 +18,9 @@ import * as Schema from "effect/Schema";
 const RETRY_INTERVAL = Duration.millis(100);
 const ATTEMPT_TIMEOUT = Duration.seconds(1);
 /**
- * How long a run may take to signal ready; one that is still upgrading its database gets another
- * budget once the upgrade ends. The wait ends at once if the process exits.
+ * How long a run may take to signal ready before the app reports it as slow, and keeps waiting;
+ * one that is still upgrading its database gets another budget once the upgrade ends. Also how
+ * long dev Vite may take to prove itself.
  */
 export const READY_TIMEOUT = Duration.minutes(3);
 

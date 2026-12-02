@@ -57,15 +57,6 @@ const OUTPUT_DRAIN_TIMEOUT = Duration.seconds(5);
 // The server's migration log lines are short; its last few count.
 const MIGRATION_OUTPUT_CHARS = 4_000;
 
-export class DesktopBackendReadyTimeoutError extends Schema.TaggedError<DesktopBackendReadyTimeoutError>()(
-  "DesktopBackendReadyTimeoutError",
-  { timeoutMs: Schema.Number },
-) {
-  override get message(): string {
-    return `It was not ready within ${this.timeoutMs / 60_000} minutes.`;
-  }
-}
-
 export class DesktopBackendHomeInUseError extends Schema.TaggedError<DesktopBackendHomeInUseError>()(
   "DesktopBackendHomeInUseError",
   {},
@@ -85,7 +76,6 @@ export class DesktopBackendSupervisorError extends Schema.TaggedError<DesktopBac
 }
 
 export type DesktopBackendFatalError =
-  | DesktopBackendReadyTimeoutError
   | DesktopBackendReadySignalError
   | DesktopBackendHomeInUseError
   | DesktopBackendSupervisorError;
@@ -105,7 +95,10 @@ export interface DesktopBackendStartInput {
   /** The run that signalled readiness ended, by exiting or by a stop. */
   readonly onExit: Effect.Effect<void>;
   readonly onFatal: (error: DesktopBackendFatalError) => Effect.Effect<void>;
-  /** After repeated failures in a row, before or after ready; restarts go on until a stop. */
+  /**
+   * After repeated failures in a row, before or after ready, or once a run is not ready within its
+   * budget; restarts go on until a stop, and a slow run keeps running.
+   */
   readonly onStartupFailure: (failure: BackendStartupFailure) => Effect.Effect<void>;
   /** The step of the database upgrade a starting run is in, from its output; null when none. */
   readonly onMigrationProgress: (progress: DatabaseMigrationProgress | null) => Effect.Effect<void>;
@@ -357,6 +350,26 @@ const make = Effect.gen(function* () {
       discard: true,
     }).pipe(Effect.timeoutOption(OUTPUT_DRAIN_TIMEOUT));
 
+    // A slow run is reported, not killed: its signal or its exit still settles it.
+    const slowStart = yield* readyBudget.pipe(
+      Effect.andThen(
+        logWarning("The server was not ready in time; still waiting.", {
+          timeoutMs: Duration.toMillis(READY_TIMEOUT),
+          serverLog: output.path,
+        }),
+      ),
+      Effect.andThen(output.tail),
+      Effect.flatMap((tail) =>
+        input.onStartupFailure({
+          afterStart: false,
+          reason: "The server started but did not become ready in time.",
+          output: tail,
+        }),
+      ),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+
     // Ready only on the run's own signal; an answer on the port could be another process.
     const origin = `http://${LOOPBACK}:${input.port}`;
     const signal = yield* readFirstLine(handle.getOutputFd(READY_FD)).pipe(
@@ -364,21 +377,14 @@ const make = Effect.gen(function* () {
       Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
       Effect.map((line) => checkReadySignal(line, origin)),
       Effect.raceFirst(Fiber.await(exited).pipe(Effect.as(undefined))),
-      Effect.asSome,
-      Effect.raceFirst(readyBudget.pipe(Effect.as(Option.none()))),
     );
-    if (Option.isNone(signal)) {
-      return {
-        _tag: "Fatal",
-        error: new DesktopBackendReadyTimeoutError({ timeoutMs: Duration.toMillis(READY_TIMEOUT) }),
-      } satisfies RunOutcome;
-    }
-    if (signal.value === undefined) {
+    yield* Fiber.interrupt(slowStart);
+    if (signal === undefined) {
       const exit = yield* Fiber.join(exited);
       yield* drainOutputs;
       return { _tag: "Exited", ...exit, answeredForMs: undefined } satisfies RunOutcome;
     }
-    if (!signal.value.ok) return { _tag: "Fatal", error: signal.value.error } satisfies RunOutcome;
+    if (!signal.ok) return { _tag: "Fatal", error: signal.error } satisfies RunOutcome;
 
     const readyAt = yield* Clock.currentTimeMillis;
     ready = true;

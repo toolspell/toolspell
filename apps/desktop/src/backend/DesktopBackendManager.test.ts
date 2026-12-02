@@ -355,7 +355,7 @@ describe("DesktopBackendManager", () => {
         const server = yield* Queue.take(recorded.spawned);
         yield* server.signal(line);
         if (reported === undefined) {
-          // Too long to be a signal: the wait goes on until the run exits or times out.
+          // Too long to be a signal: the wait goes on until the run exits.
           yield* server.exit(1);
           yield* TestClock.adjust(Duration.millis(500));
           assert.isTrue(Option.isSome(yield* Queue.poll(recorded.spawned)));
@@ -372,15 +372,36 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
-  it.effect("gives up when no signal comes within three minutes", () =>
+  it.effect.each([
+    { name: "connects once it signals", late: "signal" },
+    { name: "restarts it once it exits", late: "exit" },
+  ] as const)("reports a run not ready within three minutes, keeps it, and $name", ({ late }) =>
     withManager((recorded) =>
       Effect.gen(function* () {
         const server = yield* Queue.take(recorded.spawned);
-        yield* TestClock.adjust(Duration.minutes(3));
-        const error = yield* Deferred.await(recorded.fatal);
-        assert.strictEqual(error._tag, "DesktopBackendReadyTimeoutError");
-        assert.isTrue(yield* Deferred.isDone(server.stdinClosed));
-        yield* noSpawnAfter(recorded, Duration.minutes(1));
+        yield* TestClock.adjust(Duration.minutes(3).pipe(Duration.subtract(Duration.millis(1))));
+        assert.strictEqual(yield* Queue.size(recorded.failures), 0);
+        yield* TestClock.adjust(Duration.millis(1));
+        const slow = {
+          afterStart: false,
+          reason: "The server started but did not become ready in time.",
+          output: "listen EADDRINUSE",
+        };
+        assert.deepStrictEqual(yield* Queue.take(recorded.failures), slow);
+        assert.isFalse(yield* Deferred.isDone(server.stdinClosed));
+        // Like T3 Code, each further budget reports again; the recovery window keeps the first.
+        yield* noSpawnAfter(recorded, Duration.minutes(3));
+        assert.deepStrictEqual(yield* Queue.take(recorded.failures), slow);
+        if (late === "signal") {
+          yield* server.signal(`{"origin":"${ORIGIN}"}\n`);
+          yield* Queue.take(recorded.ready);
+        } else {
+          yield* server.exit(1);
+          yield* TestClock.adjust(Duration.millis(500));
+          yield* Queue.take(recorded.spawned);
+        }
+        assert.strictEqual(yield* Queue.size(recorded.failures), 0);
+        assert.isFalse(yield* Deferred.isDone(recorded.fatal));
       }),
     ),
   );
@@ -394,7 +415,7 @@ describe("DesktopBackendManager", () => {
         );
         assert.deepStrictEqual(yield* Queue.take(recorded.progress), { current: 1, total: 2 });
         yield* TestClock.adjust(Duration.minutes(3));
-        assert.isFalse(yield* Deferred.isDone(recorded.fatal));
+        assert.strictEqual(yield* Queue.size(recorded.failures), 0);
         yield* server.print(`${DATABASE_MIGRATION_PROGRESS_MESSAGE} (2 of 2)\n`);
         assert.deepStrictEqual(yield* Queue.take(recorded.progress), { current: 2, total: 2 });
         yield* server.print(`${DATABASE_MIGRATIONS_FINISHED_MESSAGE}\n`);
@@ -403,7 +424,7 @@ describe("DesktopBackendManager", () => {
         yield* TestClock.adjust(Duration.minutes(2));
         yield* server.signal(`${JSON.stringify({ origin: ORIGIN })}\n`);
         yield* Queue.take(recorded.ready);
-        assert.isFalse(yield* Deferred.isDone(recorded.fatal));
+        assert.strictEqual(yield* Queue.size(recorded.failures), 0);
       }),
     ),
   );

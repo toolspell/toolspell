@@ -190,7 +190,8 @@ The port is chosen once per launch: a server that dies on its own is restarted o
 The page's `connect-src` and the address the bridge hands out rely on that, and the window keeps
 its session while the client reconnects. A recovery window shows the server's output, so a broken
 build still reports itself
-([`DesktopStartupRecovery.ts`](../../apps/desktop/src/app/DesktopStartupRecovery.ts)).
+([`DesktopStartupRecovery.ts`](../../apps/desktop/src/app/DesktopStartupRecovery.ts)). A slow start
+is reported there too but never killed: the window connects once the server signals ready.
 
 ### Stopping, and one home
 
