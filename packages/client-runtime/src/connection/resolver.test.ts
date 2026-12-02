@@ -2,13 +2,14 @@ import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, PROTOCOL_VERSION } from "@toolspell/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
-
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 
 import { BearerCredential, CookieCredential } from "../authorization/credential.ts";
-import { PrimaryConnectionTarget } from "./model.ts";
+import { PrimaryConnectionTarget, type PreparedConnection } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
 
 const target = new PrimaryConnectionTarget({
@@ -223,5 +224,184 @@ describe("access check before the socket", () => {
         "GET /api/auth/session",
       ]);
     }),
+  );
+});
+
+describe("host check", () => {
+  const prepared: PreparedConnection = {
+    environmentId: target.environmentId,
+    httpBaseUrl: target.httpBaseUrl,
+    socketUrl: "ws://toolspell.test:3883/ws",
+    scopes: ["read"],
+    pairable: false,
+    serverVersion: "1.2.3",
+    target: new PrimaryConnectionTarget({
+      ...target,
+      credential: new BearerCredential({
+        provider: {
+          current: Effect.succeed(Redacted.make("secret")),
+          renew: () => Effect.succeed(Redacted.make("secret")),
+        },
+      }),
+    }),
+  };
+
+  /** Runs one host check over fetch, as a browser would, and records what fetch was given. */
+  const checkHost = (respond: (signal: AbortSignal) => Promise<Response>) => {
+    const sent: Array<{ readonly url: string; readonly init: RequestInit | undefined }> = [];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      sent.push({ url: new Request(input).url, init });
+      return respond(init?.signal ?? new AbortController().signal);
+    };
+    const http = FetchHttpClient.layer.pipe(
+      Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch)),
+    );
+    return Effect.gen(function* () {
+      const resolver = Context.get(
+        yield* Layer.build(ConnectionResolver.layer.pipe(Layer.provide(http))),
+        ConnectionResolver.ConnectionResolver,
+      );
+      return yield* Effect.forkScoped(resolver.checkHost(prepared));
+    }).pipe(Effect.map((fiber) => ({ fiber, sent })));
+  };
+
+  const descriptor = (environmentId: string) => () =>
+    Promise.resolve(Response.json({ environmentId, serverVersion: "1.2.3" }));
+
+  it.effect.each([
+    { name: "the same environment", respond: descriptor("environment-test"), check: "answered" },
+    { name: "another environment", respond: descriptor("environment-other"), check: "silent" },
+    {
+      name: "a failed request",
+      respond: () => Promise.reject(new TypeError("Failed to fetch")),
+      check: "silent",
+    },
+    {
+      name: "an error status",
+      respond: () => Promise.resolve(new Response(null, { status: 503 })),
+      check: "silent",
+    },
+  ] as const)("calls $name $check", (row) =>
+    Effect.gen(function* () {
+      const { fiber, sent } = yield* checkHost(row.respond);
+      assert.strictEqual(yield* Fiber.join(fiber), row.check);
+      assert.strictEqual(sent.length, 1);
+      const [request] = sent;
+      assert.strictEqual(request?.url, `http://toolspell.test:3883${DESCRIPTOR}`);
+      // A cached answer would speak for a host that is gone; the public descriptor needs no token.
+      assert.strictEqual(request?.init?.cache, "no-store");
+      assert.isNull(new Headers(request?.init?.headers).get("authorization"));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("calls a host silent that does not answer within 2.5 seconds", () =>
+    Effect.gen(function* () {
+      let aborted = false;
+      const { fiber } = yield* checkHost(
+        (signal) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => {
+              aborted = true;
+              reject(signal.reason);
+            });
+          }),
+      );
+      yield* TestClock.adjust(2499);
+      assert.isUndefined(fiber.pollUnsafe());
+      yield* TestClock.adjust(1);
+      assert.strictEqual(yield* Fiber.join(fiber), "silent");
+      assert.isTrue(aborted);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("descriptor hand-off from a host check", () => {
+  const HEALTH = "/health";
+  const SESSION = "/api/auth/session";
+  const TICKET = "/api/auth/websocket-ticket/rpc";
+  const bearer = new BearerCredential({
+    provider: {
+      current: Effect.succeed(Redacted.make("secret")),
+      renew: () => Effect.succeed(Redacted.make("secret")),
+    },
+  });
+
+  it.effect.each([
+    { name: "reuses it once over HTTPS", url: "https://toolspell.example.com/", reused: true },
+    // A cookie client must see a swapped environment's descriptor, or it reads the refused cookie
+    // as unpaired.
+    {
+      name: "reads again for a cookie client",
+      url: "https://toolspell.example.com/",
+      cookie: true,
+    },
+    // After a network change, a plain-http address can belong to another machine.
+    { name: "reads again over plain http on loopback", url: "http://127.0.0.1:3883/" },
+    { name: "reads again over plain http on the LAN", url: "http://192.168.1.20:3883/" },
+    {
+      name: "reuses it up to five seconds old",
+      url: "https://toolspell.example.com/",
+      after: 5000,
+      reused: true,
+    },
+    { name: "reads again once it is older", url: "https://toolspell.example.com/", after: 5001 },
+    // A host back on the right environment a moment later is not blocked.
+    {
+      name: "reads again after another environment answered",
+      url: "https://toolspell.example.com/",
+      checks: ["environment-other"],
+    },
+    {
+      name: "reads again after a later check failed",
+      url: "https://toolspell.example.com/",
+      checks: ["environment-test", 503],
+    },
+  ] as const)("$name", (row) =>
+    Effect.gen(function* () {
+      const checks = "checks" in row ? row.checks : (["environment-test"] as const);
+      const answers: Array<string | number> = [...checks];
+      const server = fakeServer({
+        [DESCRIPTOR]: () => {
+          const answer = answers.shift() ?? "environment-test";
+          return typeof answer === "number"
+            ? new Response(null, { status: answer })
+            : Response.json({ environmentId: answer, serverVersion: "1.2.3" });
+        },
+        [HEALTH]: () => health(PROTOCOL_VERSION),
+        [SESSION]: () => Response.json({ authenticated: true, scopes: ["read"] }),
+        [TICKET]: () => Response.json({ ticket: "ticket", expiresAt: 0 }),
+      });
+      const resolver = Context.get(
+        yield* Layer.build(ConnectionResolver.layer.pipe(Layer.provide(server.layer))),
+        ConnectionResolver.ConnectionResolver,
+      );
+      const at = new PrimaryConnectionTarget({
+        ...target,
+        httpBaseUrl: row.url,
+        credential: "cookie" in row ? new CookieCredential() : bearer,
+      });
+      const prepared: PreparedConnection = {
+        environmentId: at.environmentId,
+        httpBaseUrl: row.url,
+        socketUrl: "wss://toolspell.test/ws",
+        scopes: ["read"],
+        pairable: true,
+        serverVersion: "1.2.3",
+        target: at,
+      };
+      for (const _ of checks) yield* resolver.checkHost(prepared);
+      server.requests.length = 0;
+
+      if ("after" in row) yield* TestClock.adjust(row.after);
+      for (const _ of [1, 2]) yield* resolver.prepare({ target: at });
+      // A cookie client needs no socket ticket.
+      const connect = "cookie" in row ? [] : [`POST ${TICKET}`];
+      const fetchedAgain = [`GET ${DESCRIPTOR}`, `GET ${HEALTH}`, `GET ${SESSION}`, ...connect];
+      const reused = [`GET ${HEALTH}`, `GET ${SESSION}`, ...connect];
+      assert.deepStrictEqual(server.requests, [
+        ...("reused" in row ? reused : fetchedAgain),
+        ...fetchedAgain,
+      ]);
+    }).pipe(Effect.scoped),
   );
 });

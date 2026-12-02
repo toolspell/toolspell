@@ -38,6 +38,7 @@ const setup = Effect.fn("test.setup")(function* () {
           ConnectionResolver.ConnectionResolver.of({
             prepare: (entry) =>
               Queue.offer(attempts, entry.target.environmentId).pipe(Effect.andThen(Effect.never)),
+            checkHost: () => Effect.succeed("silent"),
           }),
         ),
         Layer.succeed(

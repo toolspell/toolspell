@@ -11,7 +11,7 @@ import {
 
 type Chunk = string | Uint8Array;
 
-const PART_BYTES = 48 * 1024;
+const PART_BYTES = 2 * 1024;
 const PART_PREFIX = "\u001e";
 const PART_RECEIVED = '{"_tag":"Pong"}';
 const utf8Bytes = (text: string) => new TextEncoder().encode(text).byteLength;

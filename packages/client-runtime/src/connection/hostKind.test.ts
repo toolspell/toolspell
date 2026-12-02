@@ -10,6 +10,8 @@ describe("answersQuickly", () => {
     { url: "http://10.0.0.5:3883/", quick: true },
     { url: "http://172.16.4.2:3883/", quick: true },
     { url: "http://192.168.1.20:3883/", quick: true },
+    { url: "http://[::ffff:192.168.1.20]:3883/", quick: true },
+    { url: "http://[::ffff:8.8.8.8]:3883/", quick: false },
     { url: "http://169.254.10.1:3883/", quick: true },
     { url: "http://[fe80::1]:3883/", quick: true },
     { url: "http://[fd12:3456::1]:3883/", quick: true },

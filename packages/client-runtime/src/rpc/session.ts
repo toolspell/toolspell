@@ -35,6 +35,10 @@ export interface RpcSession {
   readonly ready: Effect.Effect<void, SessionProbeError>;
   /** Asks the server for a fresh answer, to tell a live socket from one that died unseen. */
   readonly probe: Effect.Effect<void, SessionProbeError>;
+  /** Frames received so far: proof the socket is alive that needs no reply. */
+  readonly inboundFrames: Effect.Effect<number>;
+  /** Whether a request went out after the last frame came in. */
+  readonly awaitingReply: Effect.Effect<boolean>;
   /** Fails when the socket closes. */
   readonly closed: Effect.Effect<never, ConnectionTransientError>;
 }
@@ -63,6 +67,18 @@ const make = Effect.gen(function* () {
         new ConnectionTransientError({ environmentId, reason: "transport" }),
       ).pipe(Effect.asVoid),
     });
+    // The socket never reopens, so every frame counted here came from this session's one socket.
+    // Counted below the frame-part join: each part of a split frame proves the socket alive.
+    let inboundFrames = 0;
+    let awaitingReply = false;
+    const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
+      const socket = webSocketConstructor(url, options);
+      socket.addEventListener("message", () => {
+        inboundFrames += 1;
+        awaitingReply = false;
+      });
+      return socket;
+    };
     const layerProtocol = Layer.effect(
       RpcClient.Protocol,
       RpcClient.makeProtocolSocket({
@@ -77,7 +93,8 @@ const make = Effect.gen(function* () {
             ...protocol,
             // Untraced: it runs for every message.
             send: Effect.fnUntraced(function* (clientId, request, transferables) {
-              if (request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)) return;
+              if (request._tag === "Request") awaitingReply = true;
+              else if (Deferred.isDoneUnsafe(disconnected)) return;
               return yield* protocol.send(clientId, request, transferables);
             }),
           }),
@@ -93,7 +110,7 @@ const make = Effect.gen(function* () {
             Layer.provide(
               Socket.layerWebSocket(connection.socketUrl, { openTimeout: SOCKET_OPEN_TIMEOUT }),
             ),
-            Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
+            Layer.provide(Layer.succeed(Socket.WebSocketConstructor, countingWebSocketConstructor)),
           ),
           RpcSerialization.layerJson,
           Layer.succeed(RpcClient.ConnectionHooks, hooks),
@@ -127,6 +144,8 @@ const make = Effect.gen(function* () {
       client,
       ready: probe,
       probe,
+      inboundFrames: Effect.sync(() => inboundFrames),
+      awaitingReply: Effect.sync(() => awaitingReply),
       closed: Deferred.await(disconnected),
     } satisfies RpcSession;
   });

@@ -38,12 +38,29 @@ const SESSION_LOSS_RETRY_DELAY_MS = 250;
 export const CONNECTION_ESTABLISHMENT_TIMEOUT = "15 seconds";
 const CONNECTION_PROBE_TIMEOUT = "15 seconds";
 const QUICK_CONNECTION_PROBE_TIMEOUT = "3 seconds";
-const BACKOFF_RESET_AFTER_MS = 30_000;
+// A probe still unanswered this long checks the host with a fresh request. If the host answers
+// while the socket stays silent, the socket is dead.
+const SILENT_SOCKET_CHECK_AFTER = "500 millis";
+const SILENT_SOCKET_RECHECK_EVERY = "1 second";
+const FRAME_CHECK_EVERY = "100 millis";
+// A request no frame has followed for this long checks the socket, which the ping timeout would
+// otherwise leave stalled for 15 seconds or more. Large answers come in parts sized to arrive
+// within it on a slow link (`@toolspell/shared/socketFrameParts`).
+const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
+// Off the LAN one lost packet can stall a live socket for a second, so a remote socket must stay
+// silent this long. It must end before QUICK_CONNECTION_PROBE_TIMEOUT so a probe replaces a
+// silent socket instead of timing out.
+const REMOTE_SILENT_SOCKET_AFTER = "2500 millis";
+const BACKOFF_RESET_AFTER = "30 seconds";
 
 type SupervisorSignal =
   | { readonly _tag: "RetryRequested" }
   | { readonly _tag: "NetworkChanged"; readonly network: NetworkStatus }
   | { readonly _tag: "Wakeup"; readonly reason: ConnectionWakeups.ConnectionWakeup };
+
+// What a live session reacts to: a queued signal, or its own check finding a request that the
+// socket never answered.
+type SessionSignal = SupervisorSignal | { readonly _tag: "RequestUnanswered" };
 
 type AttemptOutcome =
   | {
@@ -139,7 +156,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* SubscriptionRef.set(prepared, Option.some(next));
     const live = yield* sessions.connect(next);
     yield* live.ready;
-    return live;
+    return { connection: next, live };
   });
 
   // An explicit retry restarts a running attempt, which may have stalled, and so does the network
@@ -157,7 +174,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
   });
 
-  const probeTimeoutFor = (next: SupervisorSignal): Duration.Input | undefined => {
+  const probeTimeoutFor = (next: SessionSignal): Duration.Input | undefined => {
     switch (next._tag) {
       case "RetryRequested":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
@@ -169,16 +186,57 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           return nearby ? QUICK_CONNECTION_PROBE_TIMEOUT : CONNECTION_PROBE_TIMEOUT;
         }
         return undefined;
+      case "RequestUnanswered":
+        return CONNECTION_PROBE_TIMEOUT;
     }
   };
 
-  const isForegroundProbe = (next: SupervisorSignal) =>
+  const isForegroundProbe = (next: SessionSignal) =>
     next._tag === "Wakeup" && next.reason === "application-active";
+
+  // Ends "silent" when the host answers a fresh request while the socket delivers nothing, as when
+  // a suspended device's socket dies without a close event, and "alive" once the socket delivers a
+  // frame. A slow or unreachable host never ends it.
+  const awaitSilentSocket = Effect.fn("EnvironmentSupervisor.awaitSilentSocket")(function* (
+    connection: PreparedConnection,
+    live: RpcSession.RpcSession,
+  ) {
+    const startedAt = yield* Clock.monotonicTimeNanos;
+    yield* Effect.sleep(SILENT_SOCKET_CHECK_AFTER);
+    // Frames that queued while the app was suspended have drained by now, so a later frame shows
+    // the path still works.
+    const framesBefore = yield* live.inboundFrames;
+    const socketSilent = live.inboundFrames.pipe(Effect.map((frames) => frames === framesBefore));
+    // The session only counts frames, so a host check slower than the probe deadline would
+    // otherwise hide a frame until after the socket is replaced.
+    const frameArrives = Effect.sleep(FRAME_CHECK_EVERY).pipe(
+      Effect.andThen(socketSilent),
+      Effect.repeat({ while: (silent) => silent }),
+      Effect.as("alive" as const),
+    );
+    const hostAnswersWhileSilent = Effect.gen(function* () {
+      // A radio still waking up or a stale pooled connection can fail one check.
+      while ((yield* resolver.checkHost(connection)) !== "answered") {
+        yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
+      }
+      if (!nearby) {
+        const silentFor = (yield* Clock.monotonicTimeNanos) - startedAt;
+        const remaining = Duration.toNanosUnsafe(REMOTE_SILENT_SOCKET_AFTER) - silentFor;
+        if (remaining > 0n) yield* Effect.sleep(Duration.nanos(remaining));
+      }
+      return (yield* socketSilent) ? ("silent" as const) : ("alive" as const);
+    });
+    return yield* Effect.race(hostAnswersWhileSilent, frameArrives);
+  });
 
   // A retry, a wakeup, or an offline report probes the live session instead of replacing it: a
   // healthy socket stays (the offline report is often wrong, as for a server on this machine).
-  // Only an unanswered probe ends the session. Untraced: it lasts as long as the session.
-  const monitorSession = Effect.fnUntraced(function* (live: RpcSession.RpcSession) {
+  // Only an unanswered probe, or a silent socket whose host answers afresh, ends the session.
+  // Untraced: it lasts as long as the session.
+  const monitorSession = Effect.fnUntraced(function* (
+    connection: PreparedConnection,
+    live: RpcSession.RpcSession,
+  ) {
     // A probe answers an explicit retry here, so the retry must not also reset the backoff of a
     // later, unrelated failure.
     const takeSignal = Queue.take(signals).pipe(
@@ -186,8 +244,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         next._tag === "RetryRequested" ? Ref.set(resetRetryState, false) : Effect.void,
       ),
     );
+    // Ends once a request sent before one check still has no frame after the next, so an idle
+    // socket is never checked.
+    const requestUnanswered = Effect.gen(function* () {
+      let awaitingAtFrames: number | undefined;
+      for (;;) {
+        yield* Effect.sleep(UNANSWERED_REQUEST_CHECK_EVERY);
+        const frames = yield* live.inboundFrames;
+        if (awaitingAtFrames === frames) return { _tag: "RequestUnanswered" } as const;
+        awaitingAtFrames = (yield* live.awaitingReply) ? frames : undefined;
+      }
+    });
     for (;;) {
-      const next = yield* takeSignal;
+      const next: SessionSignal = yield* Effect.raceFirst(takeSignal, requestUnanswered);
       const probeTimeout = probeTimeoutFor(next);
       if (probeTimeout === undefined) continue;
       yield* Ref.set(probeUnanswered, true);
@@ -195,27 +264,74 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // A busy server can miss one foreground probe while the socket is healthy, so the first
       // miss asks again and only the follow-up's miss replaces the session.
       let toleratesMiss = isForegroundProbe(next);
-      let deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(probeTimeout);
+      let silentSocket: Fiber.Fiber<"silent" | "alive"> | undefined;
+      // A signal during a running check, such as a network change that kills the socket, needs a
+      // fresh check only if the running one sees a frame.
+      let recheck = false;
+      const startSilentSocketCheck = Effect.gen(function* () {
+        silentSocket = yield* Effect.forkChild(awaitSilentSocket(connection, live));
+        recheck = false;
+      });
+      // The foreground probe allows a busy host 15 seconds, and a busy host can answer a fresh
+      // request before a queued probe.
+      const armSilentSocketCheck = Effect.fnUntraced(function* (signal: SessionSignal) {
+        if (isForegroundProbe(signal)) return;
+        if (silentSocket !== undefined) {
+          recheck = true;
+          return;
+        }
+        yield* startSilentSocketCheck;
+      });
+      yield* armSilentSocketCheck(next);
+      const stopProbe = Effect.suspend(() =>
+        Effect.all(
+          [Fiber.interrupt(probe), silentSocket ? Fiber.interrupt(silentSocket) : Effect.void],
+          { discard: true },
+        ),
+      );
+      let deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(probeTimeout);
       for (;;) {
-        const remaining = Math.max(0, deadline - (yield* Clock.currentTimeMillis));
+        const remaining = deadline - (yield* Clock.monotonicTimeNanos);
         const event = yield* Effect.raceAllFirst([
           Fiber.await(probe).pipe(
             Effect.map((exit) => ({ _tag: "ProbeCompleted" as const, exit })),
           ),
           takeSignal.pipe(Effect.map((signal) => ({ _tag: "Signal" as const, signal }))),
-          Effect.sleep(remaining).pipe(Effect.as({ _tag: "TimedOut" as const })),
+          Effect.sleep(Duration.nanos(remaining > 0n ? remaining : 0n)).pipe(
+            Effect.as({ _tag: "TimedOut" as const }),
+          ),
+          (silentSocket ? Fiber.join(silentSocket) : Effect.never).pipe(
+            Effect.map((check) =>
+              check === "silent"
+                ? { _tag: "SocketSilent" as const }
+                : { _tag: "SocketAlive" as const },
+            ),
+          ),
         ]);
+        if (event._tag === "SocketAlive") {
+          silentSocket = undefined;
+          if (recheck) yield* startSilentSocketCheck;
+          continue;
+        }
+        if (event._tag === "SocketSilent") {
+          // The host is reachable, so the socket is replaced at once, even while the network
+          // reports offline: `probeUnanswered` skips the backoff.
+          yield* stopProbe;
+          return yield* new ConnectionTransientError({ environmentId, reason: "timeout" });
+        }
         if (event._tag === "TimedOut") {
-          yield* Fiber.interrupt(probe);
           if (toleratesMiss) {
             toleratesMiss = false;
+            yield* Fiber.interrupt(probe);
             probe = yield* Effect.forkChild(live.probe);
-            deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(probeTimeout);
+            deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(probeTimeout);
             continue;
           }
+          yield* stopProbe;
           return yield* new ConnectionTransientError({ environmentId, reason: "timeout" });
         }
         if (event._tag === "ProbeCompleted") {
+          if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(event.exit)) yield* Ref.set(probeUnanswered, false);
           yield* event.exit;
           break;
@@ -224,7 +340,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const signalTimeout = probeTimeoutFor(event.signal);
         if (signalTimeout === undefined) continue;
         if (!isForegroundProbe(event.signal)) toleratesMiss = false;
-        const signalDeadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(signalTimeout);
+        yield* armSilentSocketCheck(event.signal);
+        const signalDeadline =
+          (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(signalTimeout);
         if (signalDeadline < deadline) deadline = signalDeadline;
       }
     }
@@ -267,7 +385,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       } satisfies AttemptOutcome;
     }
 
-    const live = establishment.exit.value;
+    const { connection, live } = establishment.exit.value;
     generation += 1;
     yield* SubscriptionRef.set(session, Option.some(live));
     yield* SubscriptionRef.set(state, {
@@ -277,9 +395,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       lastFailure: null,
       retryAt: null,
     });
-    const connectedAt = yield* Clock.currentTimeMillis;
-    const ended = yield* Effect.raceFirst(live.closed, monitorSession(live)).pipe(Effect.exit);
-    const stable = (yield* Clock.currentTimeMillis) - connectedAt >= BACKOFF_RESET_AFTER_MS;
+    const connectedAt = yield* Clock.monotonicTimeNanos;
+    const ended = yield* Effect.raceFirst(live.closed, monitorSession(connection, live)).pipe(
+      Effect.exit,
+    );
+    const stable =
+      (yield* Clock.monotonicTimeNanos) - connectedAt >=
+      Duration.toNanosUnsafe(BACKOFF_RESET_AFTER);
     return {
       _tag: "Failure",
       established: true,
