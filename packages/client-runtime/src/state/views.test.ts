@@ -145,6 +145,37 @@ describe("applyJobsItem", () => {
     );
     // Held only until its job shows up, so nothing stays behind.
     assert.strictEqual(snapshot.earlyProgress.size, 0);
+
+    // A snapshot behind the cursor is another history (a replaced database): nothing carries over.
+    const ghost = JobId.make("ghost");
+    const rewound = applyJobsItem(applyJobsItem(snapshot, progress([[ghost, 70, "Ghost"]])), {
+      type: "snapshot",
+      sequence: EventSequence.make(2),
+      workspaceId,
+      jobs: [projected(jobId, "running"), projected(done, "running"), projected(ghost, "running")],
+    });
+    assert.deepStrictEqual(
+      rewound.jobs.map((job) => [job.id, job.progress, job.message]),
+      [
+        [jobId, 0, null],
+        [done, 0, null],
+        [ghost, 0, null],
+      ],
+    );
+    assert.strictEqual(rewound.earlyProgress.size, 0);
+  });
+
+  it("holds the newest progress of unknown jobs, up to a bound", () => {
+    const updates = Array.from({ length: 300 }, (_, index) => ({
+      jobId: JobId.make(`held-${index}`),
+      progress: 1,
+      message: null,
+    }));
+    const held = applyJobsItem(emptyJobsView(workspaceId), { type: "progress", updates });
+    assert.strictEqual(held.earlyProgress.size, 256);
+    assert.isFalse(held.earlyProgress.has(JobId.make("held-43")));
+    assert.isTrue(held.earlyProgress.has(JobId.make("held-44")));
+    assert.isTrue(held.earlyProgress.has(JobId.make("held-299")));
   });
 });
 

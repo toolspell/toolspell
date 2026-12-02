@@ -115,10 +115,29 @@ const applyProgress = (view: JobsView, frame: JobProgressFrame): JobsView => {
     return {
       ...view,
       jobs: changed ? jobs : view.jobs,
-      earlyProgress: new Map([...view.earlyProgress, ...updates]),
+      earlyProgress: holdProgress(view.earlyProgress, updates.values()),
     };
   }
   return changed ? { ...view, jobs } : view;
+};
+
+// Progress for a job that never shows up would otherwise pile up for the life of the view.
+const MAX_EARLY_PROGRESS = 256;
+
+const holdProgress = (
+  held: ReadonlyMap<JobId, JobProgressUpdate>,
+  updates: Iterable<JobProgressUpdate>,
+) => {
+  const next = new Map(held);
+  for (const update of updates) {
+    next.delete(update.jobId);
+    next.set(update.jobId, update);
+  }
+  for (const id of next.keys()) {
+    if (next.size <= MAX_EARLY_PROGRESS) break;
+    next.delete(id);
+  }
+  return next;
 };
 
 /** Applies held progress to the jobs that arrived; a settled job's progress is final already. */
@@ -139,9 +158,16 @@ export const applyJobsItem = (
 ): JobsView => {
   if (item.type === "progress") return applyProgress(view, item);
   if (item.type === "snapshot") {
-    // The snapshot holds the projection's progress, which frames never update.
+    // A snapshot behind the cursor is another history, so nothing carries over. Otherwise it holds
+    // the projection's progress, which frames never update.
+    if (view.sequence !== undefined && item.sequence < view.sequence) {
+      return { ...view, sequence: item.sequence, jobs: item.jobs, earlyProgress: new Map() };
+    }
     const known = new Map(view.jobs.map((job) => [job.id, job]));
-    const jobs = item.jobs.map((job) => withProgress(job, known.get(job.id)));
+    const jobs = item.jobs.map((job) => {
+      const before = known.get(job.id);
+      return withProgress(job, before && !isJobSettled(before.status) ? before : undefined);
+    });
     return takeEarlyProgress({ ...view, sequence: item.sequence, jobs });
   }
   const next = applyEvents(view.jobs, view.sequence, item.events, applyJobEvent, ({ event }) =>
