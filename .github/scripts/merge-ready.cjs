@@ -118,7 +118,8 @@ async function run({ github, context }) {
 
     // Returns the label state to settle again when it flipped meanwhile, else undefined.
     const settle = async (labels, lateReviewer) => {
-      if (labels.includes(MERGE_READY_LABEL)) {
+      let labelled = labels.includes(MERGE_READY_LABEL);
+      if (labelled) {
         const [checkRuns, reviews, openThreads] = await Promise.all([
           github.paginate(github.rest.checks.listForRef, {
             owner,
@@ -137,18 +138,18 @@ async function run({ github, context }) {
         const reason = refusal({ labels, checkRuns, reviews, openThreads, lateReviewer });
         if (reason) {
           await unlabel();
+          labelled = false;
           await setStatus(sha, "failure", reason);
-          return undefined;
+        } else {
+          await setStatus(sha, "success", `Marked ready with ${MERGE_READY_LABEL}`);
         }
-        await setStatus(sha, "success", `Marked ready with ${MERGE_READY_LABEL}`);
       } else {
         await notReady(sha);
       }
       // Whichever status was written last must match the label now. A newer push is the push
       // run's to report.
       const now = await readPull();
-      return now.sha === sha &&
-        now.labels.includes(MERGE_READY_LABEL) !== labels.includes(MERGE_READY_LABEL)
+      return now.sha === sha && now.labels.includes(MERGE_READY_LABEL) !== labelled
         ? now.labels
         : undefined;
     };

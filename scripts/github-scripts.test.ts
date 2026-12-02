@@ -638,6 +638,7 @@ describe("merge-ready", () => {
   ) => {
     const calls: Array<string> = [];
     let reads = 0;
+    let lastRemoval = -1;
     const github = {
       paginate: async (method: () => unknown) => method(),
       graphql: async () => ({
@@ -655,15 +656,22 @@ describe("merge-ready", () => {
             return [];
           },
           get: async () => {
-            const pull = pulls[Math.min(reads++, pulls.length - 1)]!;
+            const index = Math.min(reads++, pulls.length - 1);
+            const pull = pulls[index]!;
+            const names =
+              index === lastRemoval
+                ? pull.labels.filter((name) => name !== MERGE_READY_LABEL)
+                : pull.labels;
             return {
-              data: { head: { sha: pull.sha }, labels: pull.labels.map((name) => ({ name })) },
+              data: { head: { sha: pull.sha }, labels: names.map((name) => ({ name })) },
             };
           },
         },
         issues: {
           removeLabel: async ({ name }: { name: string }) => {
             calls.push(`-${name}`);
+            // The next read of the same snapshot no longer shows the label.
+            lastRemoval = Math.min(reads - 1, pulls.length - 1);
           },
         },
         repos: {
@@ -739,6 +747,17 @@ describe("merge-ready", () => {
       { action: "unlabeled" },
       [unlabelled, { sha: head, labels: [MERGE_READY_LABEL, PR_TRIAGE_LABEL] }],
       ["pending", removed, "failure"],
+    ],
+    [
+      "a label added again while a refusal is written is judged again",
+      "pull_request_target",
+      { action: "unlabeled" },
+      [
+        unlabelled,
+        { sha: head, labels: [MERGE_READY_LABEL, PR_TRIAGE_LABEL] },
+        { sha: head, labels: [MERGE_READY_LABEL] },
+      ],
+      ["pending", removed, "failure", "success"],
     ],
     [
       "a push while pending is written leaves the new head to the push run",
