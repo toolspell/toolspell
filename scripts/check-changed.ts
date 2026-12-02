@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { affectedPackages, readWorkspace, type WorkspacePackage } from "./lib/affected.ts";
 import {
   bodyProblems,
+  failedRules,
   budgetNote,
   multiCommitNote,
   openPr,
@@ -108,25 +109,25 @@ const run = (step: Step) =>
 
 /** Fails on a title or body the PR has or would get that `PR title` rejects. Branches only. */
 const checkTitles = (mergeBase: string, onBase: boolean) => {
-  if (onBase || git(root, ["branch", "--show-current"]).trim() === "") return true;
+  if (onBase || git(root, ["branch", "--show-current"]).trim() === "") return [];
   const pr = openPr(root);
   const prTitle = pr?.title;
   const problems = [...titleProblems(root, mergeBase, prTitle), ...bodyProblems(pr?.body)];
   for (const problem of problems) process.stdout.write(`check:changed: ${problem}\n`);
   const note = prTitle === undefined ? multiCommitNote(root, mergeBase) : undefined;
   if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
-  return problems.length === 0;
+  return failedRules(problems);
 };
 
 const main = async () => {
   const args = process.argv.slice(2);
   const { mergeBase, files, notice } = changedFiles(args.find((arg) => !arg.startsWith("--")));
   if (args.includes("--title-only")) {
-    if (!checkTitles(mergeBase, notice !== undefined)) process.exitCode = 1;
+    if (checkTitles(mergeBase, notice !== undefined).length > 0) process.exitCode = 1;
     return;
   }
   if (notice !== undefined) process.stdout.write(`check:changed: ${notice}.\n`);
-  const titlesOk = checkTitles(mergeBase, notice !== undefined);
+  const failedPrRules = checkTitles(mergeBase, notice !== undefined);
   const note = budgetNote(root, mergeBase, files);
   if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
   // Commits only: uncommitted changes are scanned by the commit hook, and gitleaks scans one
@@ -142,7 +143,7 @@ const main = async () => {
       process.exitCode = 1;
       return;
     }
-    if (!titlesOk) process.exitCode = 1;
+    if (failedPrRules.length > 0) process.exitCode = 1;
     process.stdout.write("check:changed: no changes.\n");
     return;
   }
@@ -224,8 +225,8 @@ const main = async () => {
       `${result.ok ? "pass" : "FAIL"}  ${result.seconds.toFixed(1).padStart(5)}s  ${result.name}\n`,
     );
   }
-  if (!titlesOk) process.stdout.write("FAIL         PR title\n");
-  if (!titlesOk || results.some((result) => !result.ok)) process.exitCode = 1;
+  for (const rule of failedPrRules) process.stdout.write(`FAIL         ${rule}\n`);
+  if (failedPrRules.length > 0 || results.some((result) => !result.ok)) process.exitCode = 1;
   const lines = reminders(files);
   if (lines.length > 0)
     process.stdout.write(`\n${lines.map((line) => `remember: ${line}`).join("\n")}\n`);

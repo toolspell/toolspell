@@ -14,6 +14,8 @@ you act.
 - Stay inside your checkbox group. Work you find outside it goes into your report, not your diff.
 - When you adopt from T3 Code, follow the reference-t3code skill: port from its code, and report
   what you left out, improved and weakened.
+- After two failed attempts at the same problem, stop. Report what you tried, what failed and your
+  best guess at why. Do not try a third way.
 - Verify as AGENTS.md "Verifying" says. Report which boxes are done; the orchestrator ticks them.
 
 Your known gap, from the maintainer's experience with Opus: you skip the check for

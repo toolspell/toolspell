@@ -35,6 +35,11 @@ export const bodyProblems = (body: string | undefined) => {
   return problem === undefined ? [] : [`PR body: ${problem}`];
 };
 
+/** The rules that failed, named by the prefix of their problems ("PR title", "PR body", ...). */
+export const failedRules = (problems: ReadonlyArray<string>) => [
+  ...new Set(problems.map((problem) => problem.slice(0, problem.indexOf(":")))),
+];
+
 /**
  * Problems with the titles this branch's PR can get. An open PR's title is the squash subject.
  * Before one exists, `gh pr create --fill` and `gh stack submit --auto` take the subject of a

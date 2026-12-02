@@ -99,7 +99,8 @@ Before calling work done, say which of these applied:
 - When you are done, stop what you started, by the PID or task you tracked (rule 1). `vp` does not
   pass SIGTERM on, so signalling the `vp run dev` PID alone leaves Vite and the server running;
   the dev runner signals its whole process group.
-- Need a second checkout? `git worktree add` it next to this one, not in `/tmp`. Remove it when done.
+- Need a second checkout? `git worktree add` it next to this one, not in `/tmp`. Remove it when
+  done; worktrees T3 Code made are its to clean up.
 
 ## Test data
 
@@ -151,8 +152,8 @@ screenshots.
 - Outside contributions follow [CONTRIBUTING.md](CONTRIBUTING.md); triage them with the
   [contribution-triage](.agents/skills/contribution-triage/SKILL.md) skill.
 - Conventional commit titles, plain language: `fix(web): job list no longer flickers on reconnect`.
-- Body: the problem in a sentence or two, then how you fixed it. End with the model and harness
-  that did the work.
+- Body: the problem in a sentence or two, how you fixed it, then the template's Surfaces section.
+  End with the model and harness that did the work.
 - UI changes need before and after images; motion or timing needs a short video. Upload evidence to
   the PR; never commit PR-only screenshots or assets.
 - CI and the review bots are a safety net, not your first check. Catch problems locally first with
@@ -180,8 +181,8 @@ Review each changed file against the doc that owns its rules, and read that doc 
 Most code changes need no doc change; agents can read the code.
 
 - `AGENTS.md` and skill and role descriptions load in every session. Add a rule only if it
-  changes behavior often, and put details behind a link. Propose any change to them to the
-  maintainer before making it, and follow [Agent context](docs/internals/agent-context.md) for
+  changes behavior often, and put details behind a link. Propose a new or changed rule to the
+  maintainer before making it; a correction that keeps an existing sentence true needs no proposal, and follow [Agent context](docs/internals/agent-context.md) for
   where it belongs. Their bytes are budgeted in `scripts/agent-context-budget.json`; growth needs
   the maintainer's OK. A changed skill description or eval case needs a fresh
   [skill eval](evals/README.md) receipt.

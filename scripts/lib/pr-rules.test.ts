@@ -10,6 +10,7 @@ import {
   bodyProblems,
   budgetGrowth,
   budgetNote,
+  failedRules,
   multiCommitNote,
   titleProblems,
 } from "./pr-rules.ts";
@@ -83,5 +84,15 @@ describe("bodyProblems", () => {
   it("skips a branch without a PR and flags a body without Surfaces", () => {
     assert.deepStrictEqual(bodyProblems(undefined), []);
     assert.include(bodyProblems("## Problem\nx")[0], "PR body");
+  });
+});
+
+describe("failedRules", () => {
+  it("names each failed rule once", () => {
+    assert.deepStrictEqual(failedRules([]), []);
+    assert.deepStrictEqual(
+      failedRules(["PR body: no Surfaces", "PR title: bad", "PR body: other"]),
+      ["PR body", "PR title"],
+    );
   });
 });
