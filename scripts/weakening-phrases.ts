@@ -5,12 +5,13 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+// `\s+` between words: wrapped Markdown puts a line break inside a phrase.
 const PHRASES: ReadonlyArray<RegExp> = [
-  /\bkeep(?:s|ing)?\s+(?:the\s+)?(?:behaviou?r|api|semantics)\s+(?:identical|unchanged|the same)\b/i,
-  /\bkeep(?:s|ing)?\s+(?:today['’]s|the current|the existing)\s+behaviou?r\b/i,
-  /\bas before\b/i,
-  /\bno (?:current |known )?(?:consumers?|callers?)\b/i,
-  /\bnot (?:yet )?adopt(?:ed|ing)?\b/i,
+  /\bkeep(?:s|ing)?\s+(?:the\s+)?(?:behaviou?r|api|semantics)\s+(?:identical|unchanged|the\s+same)\b/gi,
+  /\bkeep(?:s|ing)?\s+(?:today['’]s|the\s+current|the\s+existing)\s+behaviou?r\b/gi,
+  /\bas\s+before\b/gi,
+  /\bno\s+(?:current\s+|known\s+)?(?:consumers?|callers?)\b/gi,
+  /\bnot\s+(?:yet\s+)?adopt(?:ed|ing)?\b/gi,
 ];
 
 const TEXT_FILE = /\.(?:md|txt)$/i;
@@ -23,13 +24,20 @@ export interface Hit {
   readonly text: string;
 }
 
-export const findHits = (file: string, content: string): ReadonlyArray<Hit> =>
-  content.split("\n").flatMap((text, index) =>
-    PHRASES.flatMap((pattern) => {
-      const match = pattern.exec(text);
-      return match === null ? [] : [{ file, line: index + 1, phrase: match[0], text: text.trim() }];
+export const findHits = (file: string, content: string): ReadonlyArray<Hit> => {
+  const lines = content.split("\n");
+  return PHRASES.flatMap((pattern) =>
+    [...content.matchAll(pattern)].map((match) => {
+      const line = content.slice(0, match.index).split("\n").length;
+      return {
+        file,
+        line,
+        phrase: match[0].replace(/\s+/g, " "),
+        text: (lines[line - 1] ?? "").trim(),
+      };
     }),
-  );
+  ).toSorted((a, b) => a.line - b.line);
+};
 
 export const collectFiles = (path: string): ReadonlyArray<string> => {
   const stat = NodeFS.statSync(path);

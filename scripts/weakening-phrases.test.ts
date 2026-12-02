@@ -25,6 +25,12 @@ describe("findHits", () => {
     },
   );
 
+  it("finds a phrase that wraps over a line break and reports its first line", () => {
+    expect(findHits("a.md", "ok\nKeeping behavior\nidentical to today.")).toEqual([
+      { file: "a.md", line: 2, phrase: "Keeping behavior identical", text: "Keeping behavior" },
+    ]);
+  });
+
   it("reports the file, the 1-based line and the matched phrase", () => {
     expect(findHits("brief.md", "ok\nBehaves as before.\n")).toEqual([
       { file: "brief.md", line: 2, phrase: "as before", text: "Behaves as before." },
