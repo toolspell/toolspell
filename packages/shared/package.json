@@ -69,6 +69,10 @@
       "types": "./src/semver.ts",
       "import": "./src/semver.ts"
     },
+    "./socketFrameParts": {
+      "types": "./src/socketFrameParts.ts",
+      "import": "./src/socketFrameParts.ts"
+    },
     "./webClientHeaders": {
       "types": "./src/webClientHeaders.ts",
       "import": "./src/webClientHeaders.ts"

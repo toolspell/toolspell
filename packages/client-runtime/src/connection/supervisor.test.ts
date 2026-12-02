@@ -40,7 +40,7 @@ const target = new PrimaryConnectionTarget({
 const prepared: PreparedConnection = {
   environmentId,
   httpBaseUrl: target.httpBaseUrl,
-  socketUrl: `ws://toolspell.test/ws?protocol=${PROTOCOL_VERSION}`,
+  socketUrl: `ws://toolspell.test/ws?protocol=${PROTOCOL_VERSION}&frameParts=1`,
   scopes: ["read"],
   pairable: true,
   serverVersion: "0.0.0-test",

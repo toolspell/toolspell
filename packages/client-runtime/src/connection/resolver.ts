@@ -7,6 +7,7 @@ import {
   WS_TICKET_QUERY_PARAM,
   type SessionStatus,
 } from "@toolspell/contracts";
+import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@toolspell/shared/socketFrameParts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -43,6 +44,7 @@ export class ConnectionResolver extends Context.Service<
 const socketUrl = (wsBaseUrl: string, ticket?: Redacted.Redacted<string>) => {
   const url = new URL(environmentEndpointUrl(wsBaseUrl, WS_PATH));
   url.searchParams.set(PROTOCOL_QUERY_PARAM, String(PROTOCOL_VERSION));
+  url.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
   if (ticket !== undefined) url.searchParams.set(WS_TICKET_QUERY_PARAM, Redacted.value(ticket));
   return url.toString();
 };

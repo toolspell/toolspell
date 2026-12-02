@@ -78,6 +78,7 @@ const browserTestProject = {
       "class-variance-authority",
       "cn",
       "lucide-react",
+      "effect/Array",
       "effect/Cause",
       "effect/Clock",
       "effect/Config",
