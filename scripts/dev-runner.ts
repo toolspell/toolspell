@@ -292,6 +292,10 @@ const main = async () => {
   const isDesktop = args.mode === "dev:desktop";
   const homeDir = NodePath.resolve(args.homeDir ?? NodePath.join(checkout, ".toolspell"));
   const running = args.mode === "dev:web" ? runningServerPort(homeDir) : undefined;
+  // Read before any child exists: a bad setting must not leave a stack behind.
+  const memoryLimitGb = args.memoryLimitGb ?? devMemoryLimitGbEnv();
+  const memoryLimitBytes =
+    memoryLimitGb === undefined ? defaultDevMemoryLimitBytes() : memoryLimitGb * 1024 ** 3;
   const ports = await resolvePorts(
     args.mode,
     offsetFor(devRunnerEnv(), checkout),
@@ -432,14 +436,9 @@ const main = async () => {
       resolve();
     });
   });
-  const memoryLimitGb = args.memoryLimitGb ?? devMemoryLimitGbEnv();
   await Effect.runPromise(
     Effect.promise(() => childExited).pipe(
-      Effect.raceFirst(
-        enforceDevMemoryLimit(
-          memoryLimitGb === undefined ? defaultDevMemoryLimitBytes() : memoryLimitGb * 1024 ** 3,
-        ),
-      ),
+      Effect.raceFirst(enforceDevMemoryLimit(memoryLimitBytes)),
       Effect.provide(platformLayer),
     ),
   ).catch(async (error: unknown) => {
