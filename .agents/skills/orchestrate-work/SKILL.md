@@ -91,6 +91,8 @@ builders only once they ask for the work.
   only when the change touches auth, stored formats or the wire protocol.
 - Findings beyond the task follow AGENTS.md "Pull requests". Bot reviews follow
   [GitHub workflows](../../../docs/operations/development.md#github-workflows).
+- The thread that talks with the maintainer never watches a PR: a run gets its own orchestrator,
+  and each PR its own owner, who follows [own-pr](../own-pr/SKILL.md).
 
 ## Facts about external tools
 

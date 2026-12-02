@@ -281,13 +281,18 @@ Every review thread must be resolved before merging.
 Queue a PR with `gh pr merge <number>`, the `enqueuePullRequest` GraphQL mutation or GitHub's merge
 box. Before the required checks pass, `gh pr merge` turns on auto-merge, which queues the PR once
 they do; while the repository does not allow auto-merge, it fails with "Auto merge is not allowed
-for this repository". Merging is the maintainer's, or an agent's whose task says to merge.
+for this repository". Merging is the maintainer's, or the owner's of that PR (the thread that opened it
+and was told to take it to merge). An agent that opens its own PR switches auto-merge on at once, so `pr:merge-ready` is the single act that
+merges it; the [own-pr](../../.agents/skills/own-pr/SKILL.md) skill takes a PR from open to merge.
+Dependabot and outside PRs never get auto-merge from an agent.
 
 CodeRabbit reviews a PR when it opens and then only when asked, so a review loop ends after one
 round unless someone asks again:
 
 - After the push that fixes a round's findings, ask for the next round with a `@coderabbitai review`
-  comment. It reviews only what changed since its last review.
+  comment. It reviews only what changed since its last review. An owner following the
+  [own-pr](../../.agents/skills/own-pr/SKILL.md) skill asks once, on the final head, and only when
+  a fix push changed behavior or its verdict still requests changes.
 - Answer each finding in its own thread: fixed in `<sha>`, declined with the reason, or moved to
   `#<issue>`. A summary comment does not replace the thread replies. When CodeRabbit groups several
   findings in one thread, answer each finding by its title in that one thread.
@@ -319,7 +324,8 @@ Green checks and resolved threads do not show that anyone read the reviews: a bo
 running, and CodeRabbit approves with valid findings in its review body. The `pr:merge-ready` label
 says someone did; [`merge-ready.yml`](../../.github/workflows/merge-ready.yml) turns it into the
 `Merge ready` status. The agent that answered the reviews adds the label, unless its task leaves
-that to the maintainer, once all of these hold:
+that to the maintainer, once all of these hold (with auto-merge on, adding it is the whole merge;
+otherwise its owner also enqueues the PR):
 
 - Every review of the head commit has arrived, Codex's included, unless Codex replied that its
   usage limit is reached.

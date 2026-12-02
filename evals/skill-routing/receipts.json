@@ -130,6 +130,28 @@
       }
     }
   },
+  "own-pr": {
+    "inputHash": "sha256:30cd8be280a6e435e4be919f614060988be26e003d3d0f36570ba95efe85eed1",
+    "providers": {
+      "claude": {
+        "status": "ran",
+        "model": "opus",
+        "harness": "claude 2.1.333",
+        "date": "2026-12-02",
+        "cases": {
+          "own-opened-pr": "3/3",
+          "own-pr-finish": "3/3",
+          "own-pr-watch": "3/3",
+          "control-review-other": "3/3",
+          "control-read-pr": "3/3"
+        }
+      },
+      "codex": {
+        "status": "skipped",
+        "reason": "Set TOOLSPELL_EVAL_CODEX_PROXY_URL and TOOLSPELL_EVAL_CODEX_PROXY_KEY, or TOOLSPELL_EVAL_CODEX_API_KEY, in .env."
+      }
+    }
+  },
   "reference-t3code": {
     "inputHash": "sha256:0165809dbabefa848cf062bdf18edf53de5d110fc543938a03264790cad07f33",
     "providers": {

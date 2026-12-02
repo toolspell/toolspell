@@ -1,0 +1,33 @@
+[
+  {
+    "id": "own-opened-pr",
+    "prompt": "You opened PR 87 for issue 80. CodeRabbit and Codex have commented. Take it to merge and report back to me when it is done.",
+    "expect": "own-pr",
+    "source": "#135: a ten-line fix took four review rounds, and review summary bodies were missed."
+  },
+  {
+    "id": "own-pr-finish",
+    "prompt": "Your PR is open and the checks are green. Handle the review comments, resolve the threads, and get it merged.",
+    "expect": "own-pr",
+    "source": "The skill's scope: answering reviews and starting the merge, which gets forgotten."
+  },
+  {
+    "id": "own-pr-watch",
+    "prompt": "Keep an eye on the pull request you just pushed until it lands in main, and tell the thread that started you.",
+    "expect": "own-pr",
+    "source": "The skill's scope: a PR owner watches its own PR, not the maintainer's thread.",
+    "holdout": true
+  },
+  {
+    "id": "control-review-other",
+    "prompt": "Review PR 91 from a contributor and tell me whether it has any bugs.",
+    "expect": null,
+    "source": "Control: reviewing someone else's PR is not owning one."
+  },
+  {
+    "id": "control-read-pr",
+    "prompt": "What does PR 64 change? Summarize it in three bullets.",
+    "expect": null,
+    "source": "Control: reading a PR."
+  }
+]
