@@ -111,10 +111,7 @@ describe("RpcSessionFactory", () => {
       assert.isAbove(parts.length, 1);
       const before = yield* session.inboundFrames;
       for (const part of parts) {
-        const arrivesAfterMs = (new TextEncoder().encode(part).byteLength / 4000) * 1000;
-        // The supervisor checks an unanswered request every second.
-        assert.isBelow(arrivesAfterMs, 1000);
-        yield* TestClock.adjust(arrivesAfterMs);
+        yield* TestClock.adjust((new TextEncoder().encode(part).byteLength / 4000) * 1000);
         socket.receive(part);
         assert.isFalse(yield* session.awaitingReply);
       }

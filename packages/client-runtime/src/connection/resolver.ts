@@ -170,7 +170,7 @@ const make = Effect.gen(function* () {
     Effect.provideService(HttpClient.HttpClient, httpClient),
   );
 
-  // The descriptor is public, so this sends no credential to whatever answers at the address.
+  // The descriptor is public, so this sends no bearer token to whatever answers at the address.
   const checkHost = Effect.fn("ConnectionResolver.checkHost")(
     function* (connection: PreparedConnection) {
       const client = yield* makeEnvironmentHttpApiClient(connection.httpBaseUrl);
@@ -178,8 +178,14 @@ const make = Effect.gen(function* () {
         .descriptor()
         .pipe(Effect.timeout(HOST_CHECK_TIMEOUT), Effect.option);
       // Every answer, even a failure, replaces what an older check remembered.
-      // Only over HTTPS: a plain http address can belong to another machine after a network change.
-      if (Option.isSome(descriptor) && connection.httpBaseUrl.startsWith("https:")) {
+      // Only for a bearer client over HTTPS, as T3: a plain http address can belong to another
+      // machine after a network change, and a cookie client must see a swapped environment's
+      // descriptor to switch to it instead of reading the refused cookie as unpaired.
+      if (
+        Option.isSome(descriptor) &&
+        connection.httpBaseUrl.startsWith("https:") &&
+        connection.target.credential._tag === "BearerCredential"
+      ) {
         checkedDescriptors.set(connection.httpBaseUrl, {
           descriptor: descriptor.value,
           at: yield* Clock.monotonicTimeNanos,

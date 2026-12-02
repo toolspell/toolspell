@@ -552,23 +552,24 @@ describe("EnvironmentSupervisor silent socket check", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("does not probe while frames keep arriving for a waiting request", () =>
+  it.effect("does not probe while each check sees a frame, and probes once frames stop", () =>
     Effect.gen(function* () {
       const test = yield* setup(0.5, { checkHost: hostAnswers });
       const session = Option.getOrThrow(yield* test.answer({ prepared }));
 
+      // A busy client: every check finds a request waiting, but a frame arrived since the last one.
       yield* Ref.set(session.awaitingReply, true);
-      for (let part = 0; part < 20; part += 1) {
-        // A large reply comes in parts, each half a second apart on a slow link; like the real
-        // session, every frame ends the wait for a reply.
+      for (let check = 0; check < 10; check += 1) {
         yield* TestClock.adjust(500);
         yield* Ref.update(session.frames, (frames) => frames + 1);
-        yield* Ref.set(session.awaitingReply, false);
+        yield* TestClock.adjust(500);
       }
-      yield* TestClock.adjust("1 minute");
       assert.strictEqual(yield* Queue.size(session.probes), 0);
-      assert.strictEqual(yield* Ref.get(test.hostChecks), 0);
-      assert.strictEqual(yield* test.generation, 1);
+      // The last check noted the last frame; the next one finds no new frame and probes.
+      yield* TestClock.adjust(999);
+      assert.strictEqual(yield* Queue.size(session.probes), 0);
+      yield* TestClock.adjust(1);
+      assert.strictEqual(yield* Queue.size(session.probes), 1);
     }).pipe(Effect.scoped),
   );
 

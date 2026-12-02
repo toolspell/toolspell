@@ -15,6 +15,19 @@ const parseIpv4Address = (host: string): ReadonlyArray<number> | null => {
     : null;
 };
 
+// `URL` writes an IPv4-mapped IPv6 address in hex (`::ffff:c0a8:114`), so both forms parse.
+const parseIpv4MappedIpv6Address = (host: string): ReadonlyArray<number> | null => {
+  if (!host.startsWith("::ffff:")) return null;
+  const suffix = host.slice("::ffff:".length);
+  const dotted = parseIpv4Address(suffix);
+  if (dotted) return dotted;
+  const hextets = suffix.split(":");
+  if (hextets.length !== 2 || hextets.some((part) => !/^[\da-f]{1,4}$/u.test(part))) return null;
+  const high = Number.parseInt(hextets[0]!, 16);
+  const low = Number.parseInt(hextets[1]!, 16);
+  return [high >>> 8, high & 0xff, low >>> 8, low & 0xff];
+};
+
 const isPrivateIpv4Address = ([a, b]: ReadonlyArray<number>) =>
   a === 0 ||
   a === 10 ||
@@ -39,7 +52,7 @@ const isPrivateNetworkHost = (host: string) => {
   ) {
     return true;
   }
-  const ipv4 = parseIpv4Address(host.startsWith("::ffff:") ? host.slice(7) : host);
+  const ipv4 = parseIpv4MappedIpv6Address(host) ?? parseIpv4Address(host);
   if (ipv4 !== null) return isPrivateIpv4Address(ipv4);
   const firstToken = host.split(":", 1)[0] ?? "";
   if (!host.includes(":") || !/^[\da-f]{1,4}$/u.test(firstToken)) return false;

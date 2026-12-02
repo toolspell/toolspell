@@ -318,11 +318,23 @@ describe("host check", () => {
 describe("descriptor hand-off from a host check", () => {
   const HEALTH = "/health";
   const SESSION = "/api/auth/session";
-  const fetchedAgain = [`GET ${DESCRIPTOR}`, `GET ${HEALTH}`, `GET ${SESSION}`];
-  const reused = [`GET ${HEALTH}`, `GET ${SESSION}`];
+  const TICKET = "/api/auth/websocket-ticket/rpc";
+  const bearer = new BearerCredential({
+    provider: {
+      current: Effect.succeed(Redacted.make("secret")),
+      renew: () => Effect.succeed(Redacted.make("secret")),
+    },
+  });
 
   it.effect.each([
     { name: "reuses it once over HTTPS", url: "https://toolspell.example.com/", reused: true },
+    // A cookie client must see a swapped environment's descriptor, or it reads the refused cookie
+    // as unpaired.
+    {
+      name: "reads again for a cookie client",
+      url: "https://toolspell.example.com/",
+      cookie: true,
+    },
     // After a network change, a plain-http address can belong to another machine.
     { name: "reads again over plain http on loopback", url: "http://127.0.0.1:3883/" },
     { name: "reads again over plain http on the LAN", url: "http://192.168.1.20:3883/" },
@@ -357,12 +369,17 @@ describe("descriptor hand-off from a host check", () => {
         },
         [HEALTH]: () => health(PROTOCOL_VERSION),
         [SESSION]: () => Response.json({ authenticated: true, scopes: ["read"] }),
+        [TICKET]: () => Response.json({ ticket: "ticket", expiresAt: 0 }),
       });
       const resolver = Context.get(
         yield* Layer.build(ConnectionResolver.layer.pipe(Layer.provide(server.layer))),
         ConnectionResolver.ConnectionResolver,
       );
-      const at = new PrimaryConnectionTarget({ ...target, httpBaseUrl: row.url });
+      const at = new PrimaryConnectionTarget({
+        ...target,
+        httpBaseUrl: row.url,
+        credential: "cookie" in row ? new CookieCredential() : bearer,
+      });
       const prepared: PreparedConnection = {
         environmentId: at.environmentId,
         httpBaseUrl: row.url,
@@ -377,6 +394,10 @@ describe("descriptor hand-off from a host check", () => {
 
       if ("after" in row) yield* TestClock.adjust(row.after);
       for (const _ of [1, 2]) yield* resolver.prepare({ target: at });
+      // A cookie client needs no socket ticket.
+      const connect = "cookie" in row ? [] : [`POST ${TICKET}`];
+      const fetchedAgain = [`GET ${DESCRIPTOR}`, `GET ${HEALTH}`, `GET ${SESSION}`, ...connect];
+      const reused = [`GET ${HEALTH}`, `GET ${SESSION}`, ...connect];
       assert.deepStrictEqual(server.requests, [
         ...("reused" in row ? reused : fetchedAgain),
         ...fetchedAgain,
