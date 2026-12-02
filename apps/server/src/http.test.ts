@@ -478,6 +478,22 @@ describe("transport guards", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("the socket reports the environment the descriptor does", () =>
+      Effect.gen(function* () {
+        const descriptor = yield* send("GET", "/.well-known/toolspell/environment", {}).pipe(
+          Effect.flatMap((response) => response.json),
+        );
+        const client = yield* rpcClient({
+          headers: { cookie: (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie },
+        });
+        const info = yield* client("server.getInfo", undefined);
+        assert.strictEqual(
+          info.environmentId,
+          (descriptor as { environmentId: string }).environmentId,
+        );
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("revoking a session closes its open socket", () =>
       Effect.gen(function* () {
         const auth = yield* EnvironmentAuth.EnvironmentAuth;

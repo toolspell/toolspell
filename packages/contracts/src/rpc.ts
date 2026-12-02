@@ -14,6 +14,7 @@ import {
   type AuthScope as AuthScopeType,
 } from "./auth.ts";
 import {
+  EnvironmentId,
   EpochMillis,
   EventSequence,
   ForwardCompatibleArray,
@@ -34,6 +35,8 @@ export const PROTOCOL_QUERY_PARAM = "protocol";
 export const WS_PATH = "/ws";
 
 const ServerInfo = Schema.Struct({
+  /** Absent from a server older than this field. */
+  environmentId: Schema.optionalKey(EnvironmentId),
   version: Schema.String,
   protocolVersion: Schema.Int,
   scopes: ResponseScopes,

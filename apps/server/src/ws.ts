@@ -23,6 +23,7 @@ import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import { ServerConfig } from "./config.ts";
 import { EffectOutbox } from "./core/EffectOutbox.ts";
 import { JobProgressHub } from "./core/JobProgressHub.ts";
+import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import { Orchestrator } from "./core/Orchestrator.ts";
 import { Subscriptions } from "./core/Subscriptions.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -41,9 +42,11 @@ const handlersFor = (session: EnvironmentAuth.AuthenticatedSession) =>
       const progress = yield* JobProgressHub;
       const outbox = yield* EffectOutbox;
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const { environmentId } = yield* ServerEnvironment.ServerEnvironment;
       return ServerRpcs.of({
         "server.getInfo": () =>
           Effect.succeed({
+            environmentId,
             version: config.version,
             protocolVersion: PROTOCOL_VERSION,
             scopes: session.scopes,

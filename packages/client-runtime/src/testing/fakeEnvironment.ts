@@ -161,6 +161,8 @@ export interface FakeEnvironmentOptions {
   readonly protocolVersion?: number;
   /** The version the server reports. */
   readonly serverVersion?: string;
+  /** Answers `server.getInfo` as a server older than its environment id, without one. */
+  readonly withoutEnvironmentIdInInfo?: boolean;
   /** The scopes of the client's sessions. Defaults to all of them. */
   readonly scopes?: ReadonlyArray<AuthScope>;
   /** Replaces the default workspaces and jobs. */
@@ -624,7 +626,12 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     Layer.mergeAll(
       ToolspellRpcs.toLayer({
         "server.getInfo": () =>
-          Effect.succeed({ version: serverVersion, protocolVersion, scopes: session.scopes }),
+          Effect.sync(() => ({
+            ...(options.withoutEnvironmentIdInInfo ? {} : { environmentId }),
+            version: serverVersion,
+            protocolVersion,
+            scopes: session.scopes,
+          })),
         "commands.dispatch": (command) =>
           Effect.suspend(() => {
             const known = receipts.get(command.commandId);
