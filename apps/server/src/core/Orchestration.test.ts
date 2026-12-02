@@ -259,7 +259,7 @@ describe("orchestration", () => {
       const startFailed = Deferred.makeUnsafe<void>();
       return Effect.gen(function* () {
         const orchestrator = yield* Orchestrator;
-        const events = yield* (yield* EventSink).live(() => true);
+        const { stream: events } = yield* (yield* EventSink).live(() => true);
         yield* orchestrator.dispatch(createWorkspace);
         yield* orchestrator.dispatch(startJob);
         yield* Deferred.await(startFailed);
@@ -346,6 +346,43 @@ describe("orchestration", () => {
       assert.strictEqual(job.error, INTERRUPTED_BY_RESTART);
     }).pipe(Effect.provide(layerServicesTest(completingRunner))),
   );
+});
+
+const queued = (id: string): DomainEvent => ({
+  type: "job.queued",
+  jobId: JobId.make(id),
+  workspaceId,
+  input: "go",
+});
+const queuedIds = (prefix: string, count: number) =>
+  Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+const itemJobIds = (item: JobsStreamItem) =>
+  item.type === "events"
+    ? item.events.flatMap(({ event }) => ("jobId" in event ? [event.jobId as string] : []))
+    : [];
+/** Pulls one item at a time, so a test can commit or prune between two pages. */
+const pullJobs = Effect.fn("test.pullJobs")(function* (cursor: EventSequence | undefined) {
+  const pull = yield* Stream.toPull((yield* Subscriptions).jobs(workspaceId, cursor));
+  return {
+    next: Effect.map(pull, (items) => items[0]),
+    through: (jobId: string) =>
+      Stream.fromPull(Effect.succeed(pull)).pipe(
+        Stream.takeUntil((item) => itemJobIds(item).includes(jobId)),
+        Stream.runCollect,
+      ),
+  };
+});
+/** On a file, pages run on the reader worker beside the writer, as in production. */
+const fileDatabase = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-resume-" });
+  return {
+    homeDir: stateDir,
+    stateDir,
+    secretsDir: path.join(stateDir, "secrets"),
+    databasePath: path.join(stateDir, "state.sqlite"),
+  };
 });
 
 describe("subscriptions", () => {
@@ -487,75 +524,85 @@ describe("subscriptions", () => {
     }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
   );
 
-  const queued = (id: string): DomainEvent => ({
-    type: "job.queued",
-    jobId: JobId.make(id),
-    workspaceId,
-    input: "go",
-  });
-  const queuedIds = (prefix: string, count: number) =>
-    Array.from({ length: count }, (_, index) => `${prefix}${index}`);
-  const itemJobIds = (item: JobsStreamItem) =>
-    item.type === "events"
-      ? item.events.flatMap(({ event }) => ("jobId" in event ? [event.jobId as string] : []))
-      : [];
-  /** Pulls one item at a time, so a test can commit or prune between two pages. */
-  const pullJobs = Effect.fn("test.pullJobs")(function* (cursor: EventSequence) {
-    const pull = yield* Stream.toPull((yield* Subscriptions).jobs(workspaceId, cursor));
-    return {
-      next: Effect.map(pull, (items) => items[0]),
-      through: (jobId: string) =>
-        Stream.fromPull(Effect.succeed(pull)).pipe(
-          Stream.takeUntil((item) => itemJobIds(item).includes(jobId)),
-          Stream.runCollect,
-        ),
-    };
-  });
-
-  it.effect("a resume streams what it missed in pages, through rows this build cannot read", () =>
-    Effect.gen(function* () {
-      const sink = yield* EventSink;
-      const sql = yield* SqlClient.SqlClient;
-      const commit = (events: ReadonlyArray<DomainEvent>) =>
-        sink.commit({ receipt: Option.none(), events, effects: [] });
-      const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
-      // A newer build's events: skipped, yet a page counts them, so they cannot end it early.
-      yield* Effect.forEach(
-        Array.from({ length: 5 }),
-        () =>
+  it.effect(
+    "a resume streams what it missed in pages of rows and bytes, past unreadable rows",
+    () =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink;
+        const sql = yield* SqlClient.SqlClient;
+        const commit = (events: ReadonlyArray<DomainEvent>) =>
+          sink.commit({ receipt: Option.none(), events, effects: [] });
+        // A newer build's event: skipped, yet a page counts its row and bytes, so neither ends it.
+        const insertUnreadable = (payload: string) =>
           sql`
           INSERT INTO events (occurred_at, type, workspace_id, payload)
-          VALUES (0, 'job.paused', ${workspaceId}, '{"type":"job.paused"}')
-        `,
-      );
-      yield* commit(queuedIds("a", 600).map(queued));
-      const jobs = yield* pullJobs(cursor);
-      const first = yield* jobs.next;
-      // Past the head the resume read, so only the live tail may send it.
-      yield* commit([queued("raced")]);
-      const rest = yield* jobs.through("raced");
+          VALUES (0, 'job.paused', ${workspaceId}, ${payload})
+        `;
+        const large = (id: string, bytes: number): DomainEvent => ({
+          type: "job.queued",
+          jobId: JobId.make(id),
+          workspaceId,
+          input: "x".repeat(bytes),
+        });
+        const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
+        yield* Effect.forEach(Array.from({ length: 5 }), () =>
+          insertUnreadable('{"type":"job.paused"}'),
+        );
+        yield* commit(queuedIds("a", 600).map(queued));
+        // Three 0.4-cap events: the third does not fit beside the small ones and two others.
+        yield* commit(["b0", "b1", "b2"].map((id) => large(id, 26_000)));
+        yield* insertUnreadable(JSON.stringify({ type: "job.paused", note: "x".repeat(46_000) }));
+        // Larger than the cap on its own, so it goes out alone.
+        yield* commit([large("b3", 26_000), large("h0", 100_000)]);
+        const pageBytes = 65_536;
+        // A smaller cap than production's, so the test stores kilobytes, not megabytes.
+        const smallPages = EventSink.of({
+          ...sink,
+          readAfter: (sequence, options) =>
+            sink.readAfter(sequence, { ...options, maxBytes: pageBytes }),
+        });
+        const jobs = yield* pullJobs(cursor).pipe(
+          Effect.provide(
+            Layer.fresh(subscriptionsLayer).pipe(
+              Layer.provide(Layer.succeed(EventSink, smallPages)),
+            ),
+          ),
+        );
+        const first = yield* jobs.next;
+        // Past the head the resume read, so only the live tail may send it.
+        yield* commit([queued("raced")]);
+        const rest = yield* jobs.through("raced");
 
-      const items = [first!, ...rest];
-      assert.deepStrictEqual(
-        items.map((item) => itemJobIds(item).length),
-        [251, 256, 93, 1],
-      );
-      assert.deepStrictEqual(items.flatMap(itemJobIds), [...queuedIds("a", 600), "raced"]);
-    }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
+        const items = [first!, ...rest];
+        assert.deepStrictEqual(
+          items.map((item) => itemJobIds(item).length),
+          [251, 256, 95, 1, 1, 1, 1],
+        );
+        assert.deepStrictEqual(items.flatMap(itemJobIds), [
+          ...queuedIds("a", 600),
+          "b0",
+          "b1",
+          "b2",
+          "b3",
+          "h0",
+          "raced",
+        ]);
+        const sizes = new Map(
+          (yield* sql<{ readonly sequence: number; readonly size: number }>`
+          SELECT sequence, octet_length(payload) AS size FROM events
+        `).map((row) => [row.sequence, row.size]),
+        );
+        for (const item of items) {
+          const events = item.type === "events" ? item.events : [];
+          const bytes = events.reduce((total, { sequence }) => total + sizes.get(sequence)!, 0);
+          if (events.length > 1) assert.isAtMost(bytes, pageBytes);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
   );
 
   it.effect("a resume whose next page was pruned sends a snapshot instead, then live", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      // On a file, pages run on the reader worker beside the writer, as in production.
-      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-resume-" });
-      const database = {
-        homeDir: stateDir,
-        stateDir,
-        secretsDir: path.join(stateDir, "secrets"),
-        databasePath: path.join(stateDir, "state.sqlite"),
-      };
+      const database = yield* fileDatabase;
       yield* Effect.gen(function* () {
         const sink = yield* EventSink;
         const commit = (events: ReadonlyArray<DomainEvent>) =>
@@ -1097,5 +1144,161 @@ describe("live buffer", () => {
         "LiveStreamBufferError",
       );
     }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
+  );
+
+  it.effect(
+    "a reader that falls a full buffer behind mid-resume gets the error before the rest",
+    () =>
+      Effect.gen(function* () {
+        const database = yield* fileDatabase;
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink;
+          const commit = (events: ReadonlyArray<DomainEvent>) =>
+            sink.commit({ receipt: Option.none(), events, effects: [] });
+          const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
+          yield* commit(queuedIds("a", 5).map(queued));
+          // One event per page. The third read runs ahead while the client holds the second page
+          // unread, and waits inside its read transaction until something cancels it.
+          const thirdRead = yield* Deferred.make<void>();
+          const cancelled = yield* Deferred.make<void>();
+          let reads = 0;
+          const onePerPage = EventSink.of({
+            ...sink,
+            readAfter: (sequence, options) =>
+              Effect.suspend(() =>
+                ++reads === 3
+                  ? Deferred.succeed(thirdRead, undefined).pipe(
+                      Effect.andThen(Effect.never),
+                      Effect.onInterrupt(() => Deferred.succeed(cancelled, undefined)),
+                    )
+                  : sink.readAfter(sequence, { ...options, maxBytes: 1 }),
+              ),
+          });
+          const jobs = yield* pullJobs(cursor).pipe(
+            Effect.provide(
+              Layer.fresh(subscriptionsLayer).pipe(
+                Layer.provide(Layer.succeed(EventSink, onePerPage)),
+              ),
+            ),
+          );
+          const first = yield* jobs.next;
+          yield* Deferred.await(thirdRead);
+          // The client reads nothing while the events arrive.
+          yield* commit(queuedIds("live", LIVE_STREAM_MAX_ITEMS + 1).map(queued));
+          // The read ahead ends before the client pulls again, and nothing reads further pages.
+          yield* Deferred.await(cancelled);
+          const error = yield* Effect.flip(jobs.next);
+
+          assert.deepStrictEqual(itemJobIds(first!), ["a0"]);
+          assert.strictEqual(error._tag, "LiveStreamBufferError");
+          assert.strictEqual(reads, 3);
+        }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner, database)));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("live events a resume already replays do not count against its buffer", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink;
+      const sql = yield* SqlClient.SqlClient;
+      const commit = (events: ReadonlyArray<DomainEvent>) =>
+        sink.commit({ receipt: Option.none(), events, effects: [] });
+      const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
+      // Committed before the resume reads the head, published only after it.
+      const committed = yield* Deferred.make<void>();
+      const publish = yield* Deferred.make<void>();
+      const late = yield* sql
+        .withTransaction(
+          Effect.andThen(
+            sql.afterCommit(
+              Deferred.succeed(committed, undefined).pipe(Effect.andThen(Deferred.await(publish))),
+            ),
+            commit(queuedIds("a", 3).map(queued)),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(committed);
+      const smallBuffer = EventSink.of({
+        ...sink,
+        live: (matches) => sink.live(matches, { maxItems: 2 }),
+      });
+      const jobs = yield* pullJobs(cursor).pipe(
+        Effect.provide(
+          Layer.fresh(subscriptionsLayer).pipe(
+            Layer.provide(Layer.succeed(EventSink, smallBuffer)),
+          ),
+        ),
+      );
+      const replayed = yield* jobs.next;
+      yield* Deferred.succeed(publish, undefined);
+      yield* Fiber.join(late);
+      yield* commit([queued("live")]);
+      const live = yield* jobs.next;
+
+      assert.deepStrictEqual([replayed!, live!].map(itemJobIds), [queuedIds("a", 3), ["live"]]);
+    }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
+  );
+
+  // One event per page: "big" serializes to about 4.1 kB, then "small"; "live" to about 1.6 kB.
+  it.effect.each([
+    {
+      reader: "holds a resume page",
+      resume: true,
+      maxBytes: 5_000,
+      pulls: 1,
+      outcome: "LiveStreamBufferError",
+    },
+    {
+      reader: "pulled past a resume page",
+      resume: true,
+      maxBytes: 5_000,
+      pulls: 2,
+      outcome: "live",
+    },
+    { reader: "holds a snapshot", resume: false, maxBytes: 5_000, pulls: 1, outcome: "live" },
+    {
+      reader: "holds an event larger than the whole buffer",
+      resume: true,
+      maxBytes: 2_500,
+      pulls: 1,
+      outcome: "small,live",
+    },
+  ])(
+    "what a reader holds unread counts against its live buffer, a snapshot aside: $reader",
+    ({ resume, maxBytes, pulls, outcome }) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink;
+        const commit = (events: ReadonlyArray<DomainEvent>) =>
+          sink.commit({ receipt: Option.none(), events, effects: [] });
+        const withInput = (id: string, length: number): DomainEvent => ({
+          type: "job.queued",
+          jobId: JobId.make(id),
+          workspaceId,
+          input: "x".repeat(length),
+        });
+        const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
+        yield* commit([withInput("big", 4_000), queued("small")]);
+        const smallBuffer = EventSink.of({
+          ...sink,
+          readAfter: (sequence, options) => sink.readAfter(sequence, { ...options, maxBytes: 1 }),
+          live: (matches) => sink.live(matches, { maxBytes }),
+        });
+        const jobs = yield* pullJobs(resume ? cursor : undefined).pipe(
+          Effect.provide(
+            Layer.fresh(subscriptionsLayer).pipe(
+              Layer.provide(Layer.succeed(EventSink, smallBuffer)),
+            ),
+          ),
+        );
+        for (let pull = 0; pull < pulls; pull += 1) yield* jobs.next;
+        yield* commit([withInput("live", 1_500)]);
+        const result = yield* Effect.result(jobs.through("live"));
+
+        assert.strictEqual(
+          result._tag === "Failure"
+            ? result.failure._tag
+            : result.success.flatMap(itemJobIds).join(","),
+          outcome,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
   );
 });
