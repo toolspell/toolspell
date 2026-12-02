@@ -18,7 +18,16 @@ export const reminders = (files: ReadonlyArray<string>) => {
         file.startsWith(".claude/agents/"),
     )
   ) {
-    lines.push("agent instructions changed: fresh eval receipt (evals/README.md) and budget?");
+    lines.push("agent instructions changed: still inside the agent-context budget?");
+  }
+  if (
+    files.some(
+      (file) => file.startsWith(".agents/skills/") || file.startsWith("evals/skill-routing/cases/"),
+    )
+  ) {
+    lines.push(
+      "skill or eval case changed: if a description or case did, fresh eval receipt (evals/README.md)?",
+    );
   }
   if (files.some((file) => file.startsWith("packages/contracts/src/"))) {
     lines.push("contracts changed: every client updated, older clients still decode (wire)?");

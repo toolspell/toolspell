@@ -290,7 +290,8 @@ round unless someone asks again:
 - After the push that fixes a round's findings, ask for the next round with a `@coderabbitai review`
   comment. It reviews only what changed since its last review.
 - Answer each finding in its own thread: fixed in `<sha>`, declined with the reason, or moved to
-  `#<issue>`. A summary comment does not replace the thread replies.
+  `#<issue>`. A summary comment does not replace the thread replies. When CodeRabbit groups several
+  findings in one thread, answer each finding by its title in that one thread.
 - Close an answered thread that stays open (a decline, a move, or a fix CodeRabbit did not pick
   up) with `@coderabbitai resolve` alone as a reply in that thread. Never post it as a top-level PR
   comment: there it resolves every CodeRabbit thread, answered or not.
