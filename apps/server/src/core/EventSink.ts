@@ -1,10 +1,10 @@
-// Adapted from T3 Code (MIT): apps/server/src/persistence/OrchestrationEventStore.ts (paged reads).
+// Adapted from T3 Code (MIT): apps/server/src/persistence/OrchestrationEventStore.ts (paged reads,
+// and payload bytes summed in SQL as in getReplayStats).
 import {
   CommandId,
   DomainEvent,
   EventSequence,
   type EventEnvelope,
-  type LiveStreamBufferError,
   type WorkspaceId,
 } from "@toolspell/contracts";
 import * as Clock from "effect/Clock";
@@ -18,12 +18,11 @@ import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
-import type * as Stream from "effect/Stream";
 
 import { deleteInBatches, PRUNE_BATCH_SIZE, settledCutoff } from "../persistence/retention.ts";
 import type { OutboxEffect } from "./Decider.ts";
 import { EffectOutbox } from "./EffectOutbox.ts";
-import { makeLiveBuffer, type LiveStreamLimits } from "./LiveStreamBudget.ts";
+import { makeLiveBuffer, type LiveFeed, type LiveStreamLimits } from "./LiveStreamBudget.ts";
 import { ProjectionStore } from "./ProjectionStore.ts";
 
 const DomainEventJson = Schema.fromJsonString(DomainEvent);
@@ -72,6 +71,11 @@ export interface ReadOptions extends EventFilter {
   readonly through?: EventSequence;
   /** Reads at most this many rows, counting rows that no longer decode. */
   readonly limit?: number;
+  /**
+   * Stops before the row whose stored payload would take the read past this many bytes, counting
+   * rows that no longer decode too. The first row is always read, however large.
+   */
+  readonly maxBytes?: number;
 }
 
 /**
@@ -82,6 +86,8 @@ export interface EventsRead {
   readonly events: ReadonlyArray<EventEnvelope>;
   readonly rows: number;
   readonly lastSequence: EventSequence | undefined;
+  /** Whether `maxBytes` left out rows `limit` allowed, so fewer rows do not mean the end. */
+  readonly cutByBytes: boolean;
 }
 
 export interface EventSinkShape {
@@ -125,12 +131,13 @@ export interface EventSinkShape {
   >;
   /**
    * Committed events that `matches` accepts, from now on, buffered for a reader that may stall.
-   * Subscribe before reading a snapshot so nothing falls in between.
+   * Subscribe before reading a snapshot so nothing falls in between. `failed` fires on overflow,
+   * so a reader can end other work, such as a replay, before it reaches the stream's error.
    */
   readonly live: (
     matches: (envelope: EventEnvelope) => boolean,
     limits?: LiveStreamLimits,
-  ) => Effect.Effect<Stream.Stream<EventEnvelope, LiveStreamBufferError>, never, Scope.Scope>;
+  ) => Effect.Effect<LiveFeed<EventEnvelope>, never, Scope.Scope>;
 }
 
 export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
@@ -327,15 +334,35 @@ const make = Effect.gen(function* () {
     }
     if (options.types !== undefined) conditions.push(sql`type IN ${sql.in(options.types)}`);
     const limit = options.limit === undefined ? sql`` : sql`LIMIT ${options.limit}`;
-    const rows = yield* sql<EventRow>`
-      SELECT sequence, occurred_at, payload FROM events WHERE ${sql.and(conditions)}
-      ORDER BY sequence ${limit}
+    const budget =
+      options.maxBytes === undefined
+        ? sql``
+        : sql`WHERE page.position = 1 OR page.running <= ${options.maxBytes}`;
+    // Sizes come from the row headers; only the rows within the budget load their payloads.
+    const rows = yield* sql<EventRow & { readonly available: number }>`
+      WITH sized AS (
+        SELECT sequence, octet_length(payload) AS size FROM events
+        WHERE ${sql.and(conditions)} ORDER BY sequence ${limit}
+      ),
+      page AS (
+        SELECT
+          sequence,
+          ROW_NUMBER() OVER (ORDER BY sequence) AS position,
+          SUM(size) OVER (ORDER BY sequence) AS running,
+          COUNT(*) OVER () AS available
+        FROM sized
+      )
+      SELECT events.sequence, events.occurred_at, events.payload, page.available
+      FROM page JOIN events ON events.sequence = page.sequence
+      ${budget}
+      ORDER BY page.sequence
     `;
     const last = rows.at(-1);
     return {
       events: toEnvelopes(rows),
       rows: rows.length,
       lastSequence: last === undefined ? undefined : toSequence(last.sequence),
+      cutByBytes: rows.length < (rows[0]?.available ?? 0),
     };
   });
 
@@ -354,7 +381,7 @@ const make = Effect.gen(function* () {
       Effect.sync(() => listeners.add(listener)),
       () => Effect.sync(() => listeners.delete(listener)),
     );
-    return buffer.stream;
+    return { stream: buffer.stream, failed: buffer.failed } satisfies LiveFeed<EventEnvelope>;
   });
 
   return EventSink.of({

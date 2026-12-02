@@ -1,5 +1,7 @@
-// Adapted from T3 Code (MIT): apps/server/src/orchestration-v2/EventSink.ts (catchUp) and
-// apps/server/src/persistence/OrchestrationEventStore.ts (paged reads).
+// Adapted from T3 Code (MIT): apps/server/src/orchestration-v2/EventSink.ts (catchUp),
+// apps/server/src/persistence/OrchestrationEventStore.ts (paged reads),
+// apps/server/src/orchestration-v2/ThreadStream.ts (resume byte budget) and
+// apps/server/src/orchestration-v2/LiveStreamBudget.ts (replayAndBufferProjectedLiveEvents).
 import {
   isWorkspaceEvent,
   WORKSPACE_EVENT_TYPES,
@@ -21,6 +23,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import { EventSink, type EventFilter } from "./EventSink.ts";
+import { endWhenFailed } from "./LiveStreamBudget.ts";
 import { ProjectionStore } from "./ProjectionStore.ts";
 
 export interface SubscriptionsShape {
@@ -37,8 +40,14 @@ export class Subscriptions extends Context.Service<Subscriptions, SubscriptionsS
   "toolspell/core/Subscriptions",
 ) {}
 
-/** Events per resume page. Byte size is the socket's to bound: it sends large frames in parts. */
+/** Rows per resume page, counting rows this build cannot decode. */
 const RESUME_PAGE_SIZE = 256;
+/**
+ * Stored payload bytes per resume page, T3 Code's `THREAD_RESUME_MAX_RAW_PAYLOAD_BYTES`: decoded
+ * events take more memory than their JSON, and a client applies a page only once all of it
+ * arrived. A larger event goes out alone.
+ */
+const RESUME_PAGE_MAX_BYTES = 1_048_576;
 
 interface Page {
   readonly after: EventSequence | undefined;
@@ -56,7 +65,8 @@ const make = Effect.gen(function* () {
   /**
    * A snapshot (or the events after the client's cursor, in pages), then matching live events. It
    * subscribes before reading, so no commit falls in between, and drops live events the catch-up
-   * covered. Only live events count against the buffer, so a large snapshot still goes out.
+   * covers. Only live events count against the buffer, so a large snapshot still goes out; once
+   * the buffer overflows, the catch-up ends with its error at once.
    */
   const scoped = <Snapshot>(options: {
     readonly afterSequence: EventSequence | undefined;
@@ -67,9 +77,12 @@ const make = Effect.gen(function* () {
   }) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        const live = yield* sink.live(options.matches);
-        // Every matching event at or below it was sent, so live events up to it are duplicates.
+        // The catch-up sends every matching event at or below it, so live events up to it are
+        // duplicates. Known once the first page or the snapshot reads the head.
         let covered = EventSequence.make(0);
+        const live = yield* sink.live(
+          (envelope) => envelope.sequence > covered && options.matches(envelope),
+        );
         const readPage = (page: Page) =>
           sql
             .withTransaction(
@@ -90,15 +103,19 @@ const make = Effect.gen(function* () {
                 }
                 // The first page fixes the head: later commits arrive live.
                 const through = page.through ?? head;
+                covered = through;
                 const read = yield* sink.readAfter(after, {
                   ...options.filter,
                   through,
                   limit: RESUME_PAGE_SIZE,
+                  maxBytes: RESUME_PAGE_MAX_BYTES,
                 });
                 const last = read.lastSequence;
-                const done = last === undefined || read.rows < RESUME_PAGE_SIZE || last >= through;
+                const done =
+                  last === undefined ||
+                  last >= through ||
+                  (read.rows < RESUME_PAGE_SIZE && !read.cutByBytes);
                 const events = read.events.filter(options.matches);
-                if (done) covered = through;
                 // A client waits for the first item, so a resume that missed nothing gets one empty
                 // batch; any other page without events sends nothing.
                 const batch: EventsBatch = { type: "events", events };
@@ -113,14 +130,17 @@ const make = Effect.gen(function* () {
             // A reader worker serves each page in a short transaction of its own, so neither a
             // large snapshot nor a slow client holds up commits or pins old database pages.
             .pipe(NodeSqliteClient.readOnly);
-        return Stream.paginate<Page, Snapshot | EventsBatch, SqlError.SqlError>(
+        const catchUp = Stream.paginate<Page, Snapshot | EventsBatch, SqlError.SqlError>(
           { after: options.afterSequence, through: undefined, sent: false },
           readPage,
         ).pipe(
           // Reads the next page while this one goes out.
           Stream.bufferArray({ capacity: 1 }),
+        );
+        return endWhenFailed(catchUp, live.failed).pipe(
           Stream.concat(
-            live.pipe(
+            live.stream.pipe(
+              // Buffered before the catch-up read the head.
               Stream.filter((envelope) => envelope.sequence > covered),
               Stream.map((envelope): EventsBatch => ({ type: "events", events: [envelope] })),
             ),

@@ -38,6 +38,9 @@ const BUDGETS = {
   liveProgressBytes: { observed: 134, ceiling: 150 },
   // An empty batch, however many events another workspace had.
   foreignResume: { observed: 71, ceiling: 80 },
+  // The first page of 200 events with 8 KiB of input each: a page stops at 1 MiB of stored
+  // payload, so the client applies it before the rest arrives.
+  largeResumePage: { observed: 1_045_906, ceiling: 1_150_000 },
   workspacesSnapshot: { observed: 6_691, ceiling: 7_300 },
 };
 
@@ -197,6 +200,31 @@ describe("transport budgets", () => {
         .pipe(Stream.take(1), Stream.runCollect);
       assert.deepStrictEqual(first, { type: "events", events: [] });
       assertBudget(chunkBytes(encodeJobsItem(first!)), BUDGETS.foreignResume);
+    }).pipe(Effect.provide(layerServicesTest(scriptedRunner([])))),
+  );
+
+  it.effect("the first page of a jobs resume after 200 large events", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink;
+      const subscriptions = yield* Subscriptions;
+      yield* createWorkspace(workspaceId, "Main");
+      const cursor = yield* sink.headSequence;
+      // Queued without outbox rows, so the worker leaves them alone.
+      yield* sink.commit({
+        receipt: Option.none(),
+        events: Array.from({ length: 200 }, (_, index) => ({
+          type: "job.queued" as const,
+          jobId: JobId.make(`job-${index}`),
+          workspaceId,
+          input: OUTPUT,
+        })),
+        effects: [],
+      });
+      const [first] = yield* subscriptions
+        .jobs(workspaceId, cursor)
+        .pipe(Stream.take(1), Stream.runCollect);
+      assert.isBelow(first?.type === "events" ? first.events.length : 0, 200);
+      assertBudget(chunkBytes(encodeJobsItem(first!)), BUDGETS.largeResumePage);
     }).pipe(Effect.provide(layerServicesTest(scriptedRunner([])))),
   );
 
