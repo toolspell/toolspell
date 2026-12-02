@@ -1,3 +1,4 @@
+// Adapted from T3 Code (MIT): apps/server/src/persistence/OrchestrationEventStore.ts (paged reads).
 import {
   CommandId,
   DomainEvent,
@@ -66,6 +67,23 @@ export interface EventFilter {
   readonly types?: ReadonlyArray<DomainEvent["type"]>;
 }
 
+export interface ReadOptions extends EventFilter {
+  /** Reads no event above this sequence. */
+  readonly through?: EventSequence;
+  /** Reads at most this many rows, counting rows that no longer decode. */
+  readonly limit?: number;
+}
+
+/**
+ * The decoded events of a read. A page cursor follows `rows` and `lastSequence`, which count
+ * the rows this build skips as undecodable too, so skipped rows never end paging early.
+ */
+export interface EventsRead {
+  readonly events: ReadonlyArray<EventEnvelope>;
+  readonly rows: number;
+  readonly lastSequence: EventSequence | undefined;
+}
+
 export interface EventSinkShape {
   /**
    * Appends events, applies projections, records the command receipt and queues outbox effects
@@ -94,8 +112,8 @@ export interface EventSinkShape {
   >;
   readonly readAfter: (
     sequence: EventSequence,
-    filter?: EventFilter,
-  ) => Effect.Effect<ReadonlyArray<EventEnvelope>, SqlError.SqlError>;
+    options?: ReadOptions,
+  ) => Effect.Effect<EventsRead, SqlError.SqlError>;
   /**
    * Deletes events that left the replay window, and receipts older than the retention. A pass
    * prunes through the head the previous pass marked, once that mark is a replay window old, so
@@ -300,17 +318,25 @@ const make = Effect.gen(function* () {
 
   const readAfter = Effect.fn("EventSink.readAfter")(function* (
     sequence: EventSequence,
-    filter: EventFilter = {},
+    options: ReadOptions = {},
   ) {
     const conditions = [sql`sequence > ${sequence}`];
-    if (filter.workspaceId !== undefined) {
-      conditions.push(sql`workspace_id = ${filter.workspaceId}`);
+    if (options.through !== undefined) conditions.push(sql`sequence <= ${options.through}`);
+    if (options.workspaceId !== undefined) {
+      conditions.push(sql`workspace_id = ${options.workspaceId}`);
     }
-    if (filter.types !== undefined) conditions.push(sql`type IN ${sql.in(filter.types)}`);
+    if (options.types !== undefined) conditions.push(sql`type IN ${sql.in(options.types)}`);
+    const limit = options.limit === undefined ? sql`` : sql`LIMIT ${options.limit}`;
     const rows = yield* sql<EventRow>`
-      SELECT sequence, occurred_at, payload FROM events WHERE ${sql.and(conditions)} ORDER BY sequence
+      SELECT sequence, occurred_at, payload FROM events WHERE ${sql.and(conditions)}
+      ORDER BY sequence ${limit}
     `;
-    return toEnvelopes(rows);
+    const last = rows.at(-1);
+    return {
+      events: toEnvelopes(rows),
+      rows: rows.length,
+      lastSequence: last === undefined ? undefined : toSequence(last.sequence),
+    };
   });
 
   const live = Effect.fn("EventSink.live")(function* (

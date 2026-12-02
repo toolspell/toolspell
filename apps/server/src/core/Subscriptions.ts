@@ -1,9 +1,11 @@
+// Adapted from T3 Code (MIT): apps/server/src/orchestration-v2/EventSink.ts (catchUp) and
+// apps/server/src/persistence/OrchestrationEventStore.ts (paged reads).
 import {
   isWorkspaceEvent,
   WORKSPACE_EVENT_TYPES,
   type EventEnvelope,
+  EventSequence,
   type EventsBatch,
-  type EventSequence,
   type JobsStreamItem,
   type LiveStreamBufferError,
   type WorkspaceId,
@@ -13,6 +15,7 @@ import * as NodeSqliteClient from "@toolspell/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
@@ -34,14 +37,25 @@ export class Subscriptions extends Context.Service<Subscriptions, SubscriptionsS
   "toolspell/core/Subscriptions",
 ) {}
 
+/** Events per resume page. Byte size is the socket's to bound: it sends large frames in parts. */
+const RESUME_PAGE_SIZE = 256;
+
+interface Page {
+  readonly after: EventSequence | undefined;
+  /** The head the first page read; undefined until then. */
+  readonly through: EventSequence | undefined;
+  /** Whether an earlier page sent events. */
+  readonly sent: boolean;
+}
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const sink = yield* EventSink;
   const projections = yield* ProjectionStore;
 
   /**
-   * A snapshot (or the events after the client's cursor), then matching live events. It
-   * subscribes before reading, so no commit falls in between, and drops live events the read
+   * A snapshot (or the events after the client's cursor, in pages), then matching live events. It
+   * subscribes before reading, so no commit falls in between, and drops live events the catch-up
    * covered. Only live events count against the buffer, so a large snapshot still goes out.
    */
   const scoped = <Snapshot>(options: {
@@ -54,36 +68,57 @@ const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const live = yield* sink.live(options.matches);
-        const cursor = options.afterSequence;
-        // Head and read share a transaction: every matching event at or below the head is in
-        // the read, so live events at or below it are duplicates and later ones are new.
-        const [first, covered] = yield* (
+        // Every matching event at or below it was sent, so live events up to it are duplicates.
+        let covered = EventSequence.make(0);
+        const readPage = (page: Page) =>
           sql
             .withTransaction(
               Effect.gen(function* () {
+                // Read with each page: pruning may pass the page cursor while a slow client reads.
                 const { head, prunedThrough } = yield* sink.replayBounds;
-                // A cursor past the head means the server's database was replaced, and one below the
-                // pruned boundary may have missed deleted events; both start over. A cursor at the
-                // head missed nothing.
+                const after = page.after;
+                // A cursor past the head means the server's database was replaced, and one below
+                // the pruned boundary may have missed deleted events; both start over. A cursor at
+                // the head missed nothing.
                 if (
-                  cursor === undefined ||
-                  cursor > head ||
-                  (cursor < head && cursor < prunedThrough)
+                  after === undefined ||
+                  after > head ||
+                  (after < head && after < prunedThrough)
                 ) {
-                  return [yield* options.snapshot(head), head] as const;
+                  covered = head;
+                  return [[yield* options.snapshot(head)], Option.none<Page>()] as const;
                 }
-                const missed = yield* sink.readAfter(cursor, options.filter);
-                const batch: EventsBatch = {
-                  type: "events",
-                  events: missed.filter(options.matches),
-                };
-                return [batch, head] as const;
+                // The first page fixes the head: later commits arrive live.
+                const through = page.through ?? head;
+                const read = yield* sink.readAfter(after, {
+                  ...options.filter,
+                  through,
+                  limit: RESUME_PAGE_SIZE,
+                });
+                const last = read.lastSequence;
+                const done = last === undefined || read.rows < RESUME_PAGE_SIZE || last >= through;
+                const events = read.events.filter(options.matches);
+                if (done) covered = through;
+                // A client waits for the first item, so a resume that missed nothing gets one empty
+                // batch; any other page without events sends nothing.
+                const batch: EventsBatch = { type: "events", events };
+                return [
+                  events.length > 0 || (done && !page.sent) ? [batch] : [],
+                  done
+                    ? Option.none<Page>()
+                    : Option.some({ after: last, through, sent: page.sent || events.length > 0 }),
+                ] as const;
               }),
             )
-            // A reader worker serves it, so a large snapshot never holds up commits.
-            .pipe(NodeSqliteClient.readOnly)
-        );
-        return Stream.make(first).pipe(
+            // A reader worker serves each page in a short transaction of its own, so neither a
+            // large snapshot nor a slow client holds up commits or pins old database pages.
+            .pipe(NodeSqliteClient.readOnly);
+        return Stream.paginate<Page, Snapshot | EventsBatch, SqlError.SqlError>(
+          { after: options.afterSequence, through: undefined, sent: false },
+          readPage,
+        ).pipe(
+          // Reads the next page while this one goes out.
+          Stream.bufferArray({ capacity: 1 }),
           Stream.concat(
             live.pipe(
               Stream.filter((envelope) => envelope.sequence > covered),

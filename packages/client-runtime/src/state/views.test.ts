@@ -71,6 +71,112 @@ describe("applyJobsItem", () => {
     });
     assert.strictEqual(again, progressed);
   });
+
+  // A paged resume can deliver a job's events after its progress, and a snapshot carries the
+  // projection's progress, which frames never reach.
+  it("keeps progress that arrives before its job, and across a snapshot", () => {
+    const early = JobId.make("early");
+    const done = JobId.make("done");
+    const cancelled = JobId.make("cancelled");
+    const progress = (updates: ReadonlyArray<[JobId, number, string | null]>) => ({
+      type: "progress" as const,
+      updates: updates.map(([id, value, message]) => ({ jobId: id, progress: value, message })),
+    });
+    const projected = (id: JobId, status: "running" | "succeeded") => ({
+      id,
+      workspaceId,
+      input: "go",
+      status,
+      progress: status === "running" ? 0 : 100,
+      message: null,
+      output: null,
+      error: null,
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    const ahead = applyJobsItem(
+      emptyJobsView(workspaceId),
+      progress([
+        [jobId, 40, "Half"],
+        [cancelled, 10, null],
+      ]),
+    );
+    const paged = applyJobsItem(ahead, {
+      type: "events",
+      events: [
+        at(1, { type: "job.queued", jobId, workspaceId, input: "go" }),
+        at(2, { type: "job.started", jobId, workspaceId }),
+        at(3, { type: "job.queued", jobId: cancelled, workspaceId, input: "go" }),
+        at(4, { type: "job.cancelled", jobId: cancelled, workspaceId }),
+      ],
+    });
+    assert.deepStrictEqual(
+      paged.jobs.map((job) => [job.id, job.progress, job.message]),
+      [
+        [jobId, 40, "Half"],
+        ["cancelled", 0, null],
+      ],
+    );
+
+    const beforeSnapshot = applyJobsItem(
+      paged,
+      progress([
+        [early, 20, "Early"],
+        [done, 50, null],
+      ]),
+    );
+    const snapshot = applyJobsItem(beforeSnapshot, {
+      type: "snapshot",
+      sequence: EventSequence.make(9),
+      workspaceId,
+      jobs: [
+        projected(jobId, "running"),
+        projected(early, "running"),
+        projected(done, "succeeded"),
+      ],
+    });
+    assert.deepStrictEqual(
+      snapshot.jobs.map((job) => [job.id, job.progress, job.message]),
+      [
+        [jobId, 40, "Half"],
+        [early, 20, "Early"],
+        [done, 100, null],
+      ],
+    );
+    // Held only until its job shows up, so nothing stays behind.
+    assert.strictEqual(snapshot.earlyProgress.size, 0);
+
+    // A snapshot behind the cursor is another history (a replaced database): nothing carries over.
+    const ghost = JobId.make("ghost");
+    const rewound = applyJobsItem(applyJobsItem(snapshot, progress([[ghost, 70, "Ghost"]])), {
+      type: "snapshot",
+      sequence: EventSequence.make(2),
+      workspaceId,
+      jobs: [projected(jobId, "running"), projected(done, "running"), projected(ghost, "running")],
+    });
+    assert.deepStrictEqual(
+      rewound.jobs.map((job) => [job.id, job.progress, job.message]),
+      [
+        [jobId, 0, null],
+        [done, 0, null],
+        [ghost, 0, null],
+      ],
+    );
+    assert.strictEqual(rewound.earlyProgress.size, 0);
+  });
+
+  it("holds the newest progress of unknown jobs, up to a bound", () => {
+    const updates = Array.from({ length: 300 }, (_, index) => ({
+      jobId: JobId.make(`held-${index}`),
+      progress: 1,
+      message: null,
+    }));
+    const held = applyJobsItem(emptyJobsView(workspaceId), { type: "progress", updates });
+    assert.strictEqual(held.earlyProgress.size, 256);
+    assert.isFalse(held.earlyProgress.has(JobId.make("held-43")));
+    assert.isTrue(held.earlyProgress.has(JobId.make("held-44")));
+    assert.isTrue(held.earlyProgress.has(JobId.make("held-299")));
+  });
 });
 
 describe("applyWorkspacesItem", () => {

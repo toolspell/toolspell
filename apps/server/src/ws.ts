@@ -1,4 +1,5 @@
-// Socket keepalive adapted from T3 Code (MIT): apps/server/src/socketHeartbeat.ts.
+// Socket keepalive and frame parts adapted from T3 Code (MIT):
+// apps/server/src/socketHeartbeat.ts and apps/server/src/ws.ts.
 import {
   PROTOCOL_QUERY_PARAM,
   PROTOCOL_VERSION,
@@ -6,6 +7,10 @@ import {
   WS_PATH,
   WS_TICKET_QUERY_PARAM,
 } from "@toolspell/contracts";
+import {
+  SOCKET_FRAME_PARTS_QUERY_PARAM,
+  splitLargeSocketFrames,
+} from "@toolspell/shared/socketFrameParts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -94,7 +99,8 @@ const incompatibleProtocol = HttpServerResponse.jsonUnsafe(
 // A proxy closes a socket after about 60 s without bytes from the server (nginx, AWS ALB), and a
 // hidden tab or a sleeping machine stops the client's pings.
 export const KEEPALIVE_INTERVAL = Duration.seconds(20);
-// The RPC client counts any frame as a sign of life and drops a pong it did not ask for.
+// The RPC client counts a frame that decodes to a message as a sign of life and drops a pong it
+// did not ask for.
 const KEEPALIVE_FRAME = JSON.stringify(RpcMessage.constPong);
 
 const keepAlive = (socket: Socket.Socket) =>
@@ -153,11 +159,18 @@ export const route = HttpRouter.add(
       ),
       Effect.forkScoped,
     );
+    const splitFrames = url.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
     // The RPC server upgrades the request itself, so its socket is wrapped through the request.
     const keptAlive = httpEffect.pipe(
       Effect.provideService(
         HttpServerRequest.HttpServerRequest,
-        Object.create(request, { upgrade: { value: Effect.map(request.upgrade, keepAlive) } }),
+        Object.create(request, {
+          upgrade: {
+            value: Effect.map(request.upgrade, (socket) =>
+              keepAlive(splitFrames ? splitLargeSocketFrames(socket) : socket),
+            ),
+          },
+        }),
       ),
     );
     // Revoking the session, or its expiry, closes its open sockets too, not only future ones.
