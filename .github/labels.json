@@ -9,33 +9,33 @@
     "name": "issue:needs-more-info",
     "from": "needs-more-info",
     "color": "d4c5f9",
-    "description": "Open questions or decisions for the reporter."
+    "description": "Waiting for the reporter. Goes stale after 7 days without activity, closes 7 days later."
   },
   {
     "name": "issue:triage:stale",
     "from": "stale",
     "color": "cfd3d7",
-    "description": "No activity for 7 days. Closes after 7 more days unless exempt."
+    "description": "A needs-more-info issue with no activity for 7 days. Closes after 7 more days unless exempt."
   },
   {
     "name": "issue:triage:accepted",
     "color": "1f883d",
-    "description": "Maintainers accepted the issue and approved working on it. Blocks auto-close."
+    "description": "Maintainers accepted the issue and approved working on it. Never auto-closes."
   },
   {
     "name": "issue:triage:keep-open",
     "color": "0e8a16",
-    "description": "A maintainer keeps this open. Blocks auto-close."
+    "description": "A maintainer keeps this open. Exempt from the stale workflow."
   },
   {
     "name": "issue:triage:snoozed",
     "color": "c5def5",
-    "description": "Not now, relevant later. Blocks auto-close. Goes back to triage after 30 days."
+    "description": "Not now, relevant later. Exempt from the stale workflow. Back to triage after 30 days."
   },
   {
     "name": "issue:auto-closed",
     "color": "cfd3d7",
-    "description": "Closed by the stale workflow after 14 days without activity."
+    "description": "Closed by the stale workflow: 14 days without a reply from the reporter."
   },
   {
     "name": "issue:agent-follow-up",

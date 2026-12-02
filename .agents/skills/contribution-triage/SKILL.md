@@ -11,7 +11,8 @@ Enforce [CONTRIBUTING.md](../../../CONTRIBUTING.md), the authoritative eligibili
 PRs with established violations and mark eligible PRs ready for maintainer review. Carry out
 authorized moderation through completion, without per-PR approval requests. This skill does not
 close issues: [vouch.yml](../../../.github/workflows/vouch.yml) closes those of denounced authors,
-and [stale.yml](../../../.github/workflows/stale.yml) closes those without activity.
+and [stale.yml](../../../.github/workflows/stale.yml) closes those waiting for a reporter
+without activity.
 
 ## Determine invocation mode and scope
 

@@ -71,6 +71,7 @@ describe("labels.json", () => {
         /(?:exempt-issue-labels|stale-issue-label|close-issue-label): (.+)/g,
       ),
     ].flatMap((m) => m[1]!.split(","));
+    const onlyStale = /only-issue-labels: (.+)/.exec(read(".github/workflows/stale.yml"))?.[1];
     const budget = /labels\.\*\.name, '([\w:-]+)'\)/.exec(
       read(".github/workflows/agent-context-budget.yml"),
     );
@@ -104,6 +105,7 @@ describe("labels.json", () => {
       TRIAGE_LABEL,
       ...templates,
       ...stale,
+      onlyStale,
       budget?.[1],
       ...dependabot,
       ...docs,
@@ -116,6 +118,7 @@ describe("labels.json", () => {
       "issue:triage:stale",
       "issue:auto-closed",
     ]);
+    expect(onlyStale).toBe("issue:needs-more-info");
     expect(budget?.[1]).toBe("pr:agent-context-increase");
     expect(dependabot).toContain("pr:dependencies");
     expect(dependabot).toContain(PR_TRIAGE_LABEL);

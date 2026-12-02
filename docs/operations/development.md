@@ -357,6 +357,9 @@ Planning, Issue fields; `quick-win.cjs` reads Effort and Watch out by name. To c
    the sync by hand from a branch. The change reaches GitHub only when the PR merges to `main`,
    where `labels.yml` runs by itself.
 
+Only issues labelled `issue:needs-more-info` can go stale and close ([`stale.yml`](../../.github/workflows/stale.yml)
+`only-issue-labels`); the maintainers' and agents' own issues never close by themselves.
+
 An issue's status is not a label: set it with `vp run issue:status <number> "<status>"`. GitHub
 moves an issue to "In review" by itself when a PR that closes it opens, so set only "In progress".
 
