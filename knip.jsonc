@@ -40,7 +40,7 @@
       "entry": ["*/run.ts", "**/*.test.ts"],
     },
     "scripts": {
-      "entry": ["*.ts", "lib/*.test.ts"],
+      "entry": ["*.ts", "lib/*.test.ts", "retro/cli.ts", "retro/*.test.ts"],
     },
   },
 }
