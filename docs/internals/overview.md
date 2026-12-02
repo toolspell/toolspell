@@ -84,8 +84,8 @@ literal row of each.
 
 ## Retention and the replay window
 
-Retention bounds every history except failed outbox rows that a retry could still run, which
-stay until an admin retries or discards them. Each hour the server's
+Retention bounds every history except failed outbox rows, which stay until an admin retries or
+discards them (the start of a finished job excepted, below). Each hour the server's
 [database storage](../../apps/server/src/persistence/DatabaseStorage.ts) deletes what outlived its
 use: outbox rows a week after they succeeded or failed to start a job that has since finished,
 command receipts after a week (retries come within minutes), and sessions and pairing links a week

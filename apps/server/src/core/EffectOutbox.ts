@@ -260,7 +260,7 @@ const make = Effect.gen(function* () {
     Effect.withSpan("EffectOutbox.listFailed"),
   );
 
-  // A failed start of a job that has finished; `retryFailed` refuses it, so no admin clears it.
+  // A failed start of a job that has finished; `retryFailed` refuses it, so retention clears it.
   const unretryable = sql`
     status = 'failed' AND type = 'job.run' AND NOT EXISTS (
       SELECT 1 FROM jobs

@@ -129,7 +129,8 @@ server running, all three go through it, so a retry runs at once; without one, t
 home's storage, and the next start runs it. A retry of the start of a job that already failed, or
 of an effect this build cannot decode (one a newer server wrote), is refused, since it would not
 run. Retention removes the start of a finished job a week after it failed, and no failed row
-otherwise: an effect this build cannot decode stays for a newer build to retry, until you discard it.
+otherwise: an effect this build cannot decode stays for a newer build to retry, until you discard it. A discard
+only deletes the row: a job left queued by an unreadable start stays queued until you cancel it.
 
 ## Damaged database
 

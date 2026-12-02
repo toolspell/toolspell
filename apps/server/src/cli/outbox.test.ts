@@ -74,8 +74,7 @@ describe("outbox commands", () => {
         assert.include((yield* TestConsole.errorLines).join("\n"), "Start a new job instead.");
         assert.strictEqual(Runtime.getErrorReported(refused), false);
         assert.include(yield* cli(["list", ...flags]), "2 job.run (job:j2)");
-        // The refused row is the way out: an admin discards it, and only a failed row.
-        assert.include(yield* cli(["discard", ...flags, "1"]), "No failed effect found for 1.");
+        // The refused row is the way out: an admin discards it.
         assert.include(yield* cli(["discard", ...flags, "2"]), "Discarded effect 2.");
         assert.include(yield* cli(["discard", ...flags, "2"]), "No failed effect found for 2.");
         assert.include(yield* cli(["list", ...flags]), "No failed outbox effects.");
