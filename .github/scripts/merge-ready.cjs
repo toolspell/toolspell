@@ -97,10 +97,12 @@ async function run({ github, context }) {
   const notReady = (sha) =>
     setStatus(sha, "pending", `Add ${MERGE_READY_LABEL} once every review is read`);
 
-  let sha = context.payload.pull_request.head.sha;
+  const sha = context.payload.pull_request.head.sha;
   try {
     const pull = await readPull();
-    sha = pull.sha;
+    // A run for an older head would carry its label or review over to unread commits, or strip a
+    // label set for the new head. Every new head brings its own synchronize run.
+    if (pull.sha !== sha) return;
     const { action, review } = context.payload;
     // A reopened PR may carry commits pushed while it was closed.
     if (["opened", "reopened", "synchronize"].includes(action)) {

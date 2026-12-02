@@ -737,6 +737,20 @@ describe("merge-ready", () => {
       [labelled],
       ["success"],
     ],
+    [
+      "a label event for an older head leaves the new head to its push run",
+      "pull_request_target",
+      { action: "labeled" },
+      [{ sha: "9".repeat(40), labels: [MERGE_READY_LABEL] }],
+      [],
+    ],
+    [
+      "a push event for an older head keeps a label set for the new head",
+      "pull_request_target",
+      { action: "synchronize" },
+      [{ sha: "9".repeat(40), labels: [MERGE_READY_LABEL] }],
+      [],
+    ],
     ["no label waits", "pull_request_target", { action: "unlabeled" }, [unlabelled], ["pending"]],
   ])("%s", async (_, eventName, payload, pulls, expected) => {
     const { github, calls } = fakeGitHub(pulls);
