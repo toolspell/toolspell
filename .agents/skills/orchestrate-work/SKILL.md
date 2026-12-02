@@ -72,6 +72,9 @@ builders only once they ask for the work.
    below, scoped to what the group changed, before you tick the group. Work adopted from T3 Code also gets the gap check
    of the reference-t3code skill.
 5. You integrate, verify as AGENTS.md "Verifying" says, and tick the group in the plan.
+6. Before you report to the maintainer, run `vp run report:weakenings <plan folder>` (briefs and
+   child reports belong there) and put its "possible weakenings" block in the report. A hit is only
+   a candidate: check it against T3 Code.
 
 ## Escalation
 
