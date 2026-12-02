@@ -44,7 +44,8 @@ const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the ping timeout would
-// otherwise leave stalled for 15 seconds or more.
+// otherwise leave stalled for 15 seconds or more. Large answers come in parts sized to arrive
+// within it on a slow link (`@toolspell/shared/socketFrameParts`).
 const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
 // Off the LAN one lost packet can stall a live socket for a second, so a remote socket must stay
 // silent this long. It must end before QUICK_CONNECTION_PROBE_TIMEOUT so a probe replaces a

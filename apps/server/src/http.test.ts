@@ -1058,7 +1058,7 @@ describe("socket keepalive", () => {
       }).pipe(Effect.scoped),
     );
 
-    // Over one 48 KiB part: 150 workspaces named in 400 UTF-8 bytes each. A command id answers the
+    // Over many frame parts: 150 workspaces named in 400 UTF-8 bytes each. A command id answers the
     // same way every time, so each row sees the same 150.
     const createLargeSnapshot = Effect.flatMap(Orchestrator, (orchestrator) =>
       Effect.forEach(

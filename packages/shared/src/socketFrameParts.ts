@@ -6,9 +6,10 @@ import * as Socket from "effect/socket/Socket";
 // Old clients omit this; old servers ignore it.
 export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 
-// WebSocket messages arrive whole. At 4,000 bytes/s each part takes about
-// 12 seconds, leaving margin before the client's 15-second liveness timeout.
-const SOCKET_FRAME_PART_BYTES = 48 * 1024;
+// WebSocket messages arrive whole. At 4,000 bytes/s each part takes about half a second, inside
+// the client's 1-second check for an unanswered request. T3's 48 KiB parts take 12 seconds there,
+// so its silent socket check replaces a live socket that is still receiving a large answer.
+const SOCKET_FRAME_PART_BYTES = 2 * 1024;
 
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";

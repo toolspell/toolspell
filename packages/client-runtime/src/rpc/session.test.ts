@@ -111,8 +111,12 @@ describe("RpcSessionFactory", () => {
       assert.isAbove(parts.length, 1);
       const before = yield* session.inboundFrames;
       for (const part of parts) {
-        yield* TestClock.adjust((new TextEncoder().encode(part).byteLength / 4000) * 1000);
+        const arrivesAfterMs = (new TextEncoder().encode(part).byteLength / 4000) * 1000;
+        // The supervisor checks an unanswered request every second.
+        assert.isBelow(arrivesAfterMs, 1000);
+        yield* TestClock.adjust(arrivesAfterMs);
         socket.receive(part);
+        assert.isFalse(yield* session.awaitingReply);
       }
       yield* Fiber.join(ready);
       // Each part proves the socket alive, though only the joined frame answers.
@@ -120,34 +124,27 @@ describe("RpcSessionFactory", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("counts every inbound frame, including ones that answer no request", () =>
-    Effect.gen(function* () {
-      const { session, socket } = yield* connectReady();
-      const before = yield* session.inboundFrames;
+  it.effect(
+    "counts every inbound frame and awaits a reply only after a request, until the next frame",
+    () =>
+      Effect.gen(function* () {
+        const { session, socket, requests, pings } = yield* connectReady();
+        assert.isFalse(yield* session.awaitingReply);
 
-      socket.receive(JSON.stringify({ _tag: "Pong" }));
+        // RpcClient's default ping interval.
+        yield* TestClock.adjust("5 seconds");
+        yield* Queue.take(pings);
+        assert.isFalse(yield* session.awaitingReply);
 
-      assert.strictEqual(yield* session.inboundFrames, before + 1);
-    }).pipe(Effect.scoped),
-  );
+        yield* Effect.forkChild(session.probe);
+        yield* Queue.take(requests);
+        assert.isTrue(yield* session.awaitingReply);
 
-  it.effect("awaits a reply after a request, not after a ping, until the next inbound frame", () =>
-    Effect.gen(function* () {
-      const { session, socket, requests, pings } = yield* connectReady();
-      assert.isFalse(yield* session.awaitingReply);
-
-      // RpcClient's default ping interval.
-      yield* TestClock.adjust("5 seconds");
-      yield* Queue.take(pings);
-      assert.isFalse(yield* session.awaitingReply);
-
-      yield* Effect.forkChild(session.probe);
-      yield* Queue.take(requests);
-      assert.isTrue(yield* session.awaitingReply);
-
-      socket.receive(JSON.stringify({ _tag: "Pong" }));
-      assert.isFalse(yield* session.awaitingReply);
-    }).pipe(Effect.scoped),
+        const before = yield* session.inboundFrames;
+        socket.receive(JSON.stringify({ _tag: "Pong" }));
+        assert.isFalse(yield* session.awaitingReply);
+        assert.strictEqual(yield* session.inboundFrames, before + 1);
+      }).pipe(Effect.scoped),
   );
 });
 

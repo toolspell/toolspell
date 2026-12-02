@@ -558,16 +558,17 @@ describe("EnvironmentSupervisor silent socket check", () => {
       const session = Option.getOrThrow(yield* test.answer({ prepared }));
 
       yield* Ref.set(session.awaitingReply, true);
-      for (let tick = 0; tick < 10; tick += 1) {
-        yield* TestClock.adjust(999);
-        // A large reply comes in parts, and each part counts.
-        yield* Ref.update(session.frames, (frames) => frames + 3);
-        yield* TestClock.adjust(1);
+      for (let part = 0; part < 20; part += 1) {
+        // A large reply comes in parts, each half a second apart on a slow link; like the real
+        // session, every frame ends the wait for a reply.
+        yield* TestClock.adjust(500);
+        yield* Ref.update(session.frames, (frames) => frames + 1);
+        yield* Ref.set(session.awaitingReply, false);
       }
-      yield* TestClock.adjust(999);
+      yield* TestClock.adjust("1 minute");
       assert.strictEqual(yield* Queue.size(session.probes), 0);
-      yield* TestClock.adjust(1);
-      assert.strictEqual(yield* Queue.size(session.probes), 1);
+      assert.strictEqual(yield* Ref.get(test.hostChecks), 0);
+      assert.strictEqual(yield* test.generation, 1);
     }).pipe(Effect.scoped),
   );
 
