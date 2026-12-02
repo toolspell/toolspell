@@ -28,6 +28,7 @@ import { loadPrimaryConnectionRegistration } from "../connection/catalog.ts";
 import type { PreparedConnection, SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import { currentClient, EnvironmentRpcUnavailableError, followSessions } from "../rpc/client.ts";
 import { makeEnvironmentHttpApiClient } from "../rpc/http.ts";
@@ -197,6 +198,7 @@ export const pairWithToken = Effect.fn("Toolspell.pair")(function* (
 export const makeToolspellAtoms = <ER>(
   runtime: Atom.AtomRuntime<
     | EnvironmentRegistry.EnvironmentRegistry
+    | ConnectionWakeups.ConnectionWakeups
     | PlatformConnectionSource.PlatformConnectionSource
     | HttpClient.HttpClient,
     ER
@@ -539,7 +541,7 @@ export const makeToolspellAtoms = <ER>(
   );
 
   /**
-   * Loaded again on each session, so it is current after a reconnect, and on each visit: unlike a
+   * Loaded again on each session, when the app comes back into view, and on each visit: unlike a
    * live view it has no events to stay current with.
    */
   const sessionsAtom = runtime

@@ -197,6 +197,27 @@ const defaultProgress: ReadonlyArray<JobProgressUpdate> = [
   { jobId: RUNNING_JOB_ID, progress: 40, message: "Tokenized 160 of 400 pages" },
 ];
 
+/** A running total a test can wait on, without polling. */
+const makeTally = () => {
+  let total = 0;
+  const waiters = new Set<{ readonly count: number; readonly resolve: () => void }>();
+  return {
+    add: () => {
+      total += 1;
+      for (const waiter of waiters) {
+        if (total < waiter.count) continue;
+        waiters.delete(waiter);
+        waiter.resolve();
+      }
+    },
+    reached: (count: number) =>
+      new Promise<void>((resolve) => {
+        if (total >= count) resolve();
+        else waiters.add({ count, resolve });
+      }),
+  };
+};
+
 export type FakeEnvironment = ReturnType<typeof makeFakeEnvironment>;
 
 /**
@@ -217,6 +238,9 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   const listeners = new Set<(envelope: EventEnvelope) => void>();
   /** Ends each open subscription, as the server does when its buffer for a client fills up. */
   const overflowHandlers = new Set<() => void>();
+  const subscriptionsOpened = makeTally();
+  const wakeupListeners = new Set<(reason: ConnectionWakeups.ConnectionWakeup) => void>();
+  const wakeupListens = makeTally();
   const progress = new Map<string, JobProgressUpdate>();
   const progressListeners = new Set<(update: JobProgressUpdate) => void>();
   const log: Array<EventEnvelope> = [];
@@ -544,6 +568,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     events: (envelopes: ReadonlyArray<EventEnvelope>) => Item,
   ) => {
     record.subscriptions.push(afterSequence === undefined ? { method } : { method, afterSequence });
+    subscriptionsOpened.add();
     if (brokenMethods.has(method)) return Stream.die(DEFECT);
     return Stream.callback<Item, LiveStreamBufferError>((queue) =>
       Effect.gen(function* () {
@@ -785,7 +810,17 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     KeyValueStoreChanges.layer({ changes: Stream.never }),
     PlatformConnectionSource.layer({ primary: Effect.succeed(target) }),
     Connectivity.layer({ status: Effect.succeed("online"), changes: Stream.never }),
-    ConnectionWakeups.layer({ changes: Stream.never }),
+    ConnectionWakeups.layer({
+      changes: Stream.callback<ConnectionWakeups.ConnectionWakeup>((queue) =>
+        Effect.gen(function* () {
+          const listener = (reason: ConnectionWakeups.ConnectionWakeup) =>
+            void Queue.offerUnsafe(queue, reason);
+          wakeupListeners.add(listener);
+          wakeupListens.add();
+          yield* Effect.addFinalizer(() => Effect.sync(() => wakeupListeners.delete(listener)));
+        }),
+      ),
+    }),
   );
 
   return {
@@ -802,6 +837,20 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     dropConnections: () => {
       for (const connection of connections) closeConnection(connection, 1006);
     },
+    /**
+     * Signals a wakeup, as the platform does when the app comes back into view. Like a DOM event,
+     * it reaches only readers listening now: await `wakeupListens` first.
+     */
+    wake: (reason: ConnectionWakeups.ConnectionWakeup) => {
+      for (const listener of wakeupListeners) listener(reason);
+    },
+    /**
+     * Resolves once readers started listening for wakeups `count` times in all: the supervisor
+     * once, and each followed read once per session.
+     */
+    wakeupListens: wakeupListens.reached,
+    /** Resolves once the server has opened `count` subscriptions in all. */
+    subscriptionsOpened: subscriptionsOpened.reached,
     /** Stops answering, as a server that went down. */
     goOffline: () => {
       reachable = false;

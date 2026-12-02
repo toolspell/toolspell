@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { AuthorizationError, LiveStreamBufferError } from "@toolspell/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -19,15 +20,27 @@ const undecodable = new RpcClientError({
 });
 const denied = new AuthorizationError({ message: "Not allowed", requiredScope: "read" });
 
-/** Opens fail with `first` once, then emit one item; returns how many opens ran and the exit. */
-const subscribeAfter = (first: Exit.Exit<never, unknown>) =>
+/**
+ * The first `failures` opens end with `failure`, each after an item when `itemFirst`; the next
+ * emits one item. Returns when each open ran and the exit.
+ */
+const subscribeAfter = (
+  failure: Exit.Exit<never, unknown>,
+  { failures = 1, itemFirst = false } = {},
+) =>
   Effect.gen(function* () {
-    let opens = 0;
-    const fiber = yield* Stream.suspend(() => {
-      opens++;
-      return opens === 1 ? Stream.fromEffect(first) : Stream.make("item");
-    }).pipe(resubscribeOnTransientFailure, Stream.runCollect, Effect.exit, Effect.forkChild);
-    yield* TestClock.adjust("1 second");
+    const opens: Array<number> = [];
+    const fiber = yield* Stream.unwrap(
+      Effect.gen(function* () {
+        opens.push(yield* Clock.currentTimeMillis);
+        if (opens.length > failures) return Stream.make("item");
+        return Stream.concat(
+          itemFirst ? Stream.make("item") : Stream.empty,
+          Stream.fromEffect(failure),
+        );
+      }),
+    ).pipe(resubscribeOnTransientFailure, Stream.runCollect, Effect.exit, Effect.forkChild);
+    yield* TestClock.adjust("2 minutes");
     const exit = yield* Fiber.join(fiber);
     return { opens, exit };
   });
@@ -42,8 +55,21 @@ describe("resubscribeOnTransientFailure", () => {
   ] as const)("resubscribes after %s", ([, first]) =>
     Effect.gen(function* () {
       const { opens, exit } = yield* subscribeAfter(first);
-      assert.strictEqual(opens, 2);
+      assert.deepStrictEqual(opens, [0, 250]);
       assert.deepStrictEqual(exit, Exit.succeed(["item"]));
+    }),
+  );
+
+  it.effect.each([
+    ["fail at once", false],
+    ["fail after an item", true],
+  ] as const)("doubles the delay up to 30 seconds while opens %s", ([, itemFirst]) =>
+    Effect.gen(function* () {
+      const { opens } = yield* subscribeAfter(Exit.fail(dropped), { failures: 8, itemFirst });
+      assert.deepStrictEqual(
+        opens.slice(1).map((at, index) => at - opens[index]!),
+        [250, 500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000],
+      );
     }),
   );
 
@@ -62,7 +88,7 @@ describe("resubscribeOnTransientFailure", () => {
   ] as const)("ends the view on %s", ([, first, isExpected]) =>
     Effect.gen(function* () {
       const { opens, exit } = yield* subscribeAfter(first);
-      assert.strictEqual(opens, 1);
+      assert.strictEqual(opens.length, 1);
       assert.isTrue(Exit.isFailure(exit) && isExpected(exit.cause));
     }),
   );
