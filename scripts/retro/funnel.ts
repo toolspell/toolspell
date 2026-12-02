@@ -211,7 +211,7 @@ const countReport = (
   for (const tag of tags) byCat.set(tag.cat, (byCat.get(tag.cat) ?? 0) + 1);
   const rank = (cat: string) => CATEGORIES.indexOf(cat as (typeof CATEGORIES)[number]);
   const rows = [...byCat].toSorted((a, b) => b[1] - a[1] || rank(a[0]) - rank(b[0]));
-  const missing = chunkNames.filter((name) => (tagsByChunk.get(name) ?? []).length === 0);
+  const missing = chunkNames.filter((name) => !tagsByChunk.has(name));
   const unknown = rows.filter(([cat]) => rank(cat) === -1).map(([cat]) => cat);
   return [
     `Messages: ${days.size}. Tagged messages: ${tagged.size} (${pct(tagged.size, days.size)}). Tags: ${tags.length}.`,

@@ -56,8 +56,9 @@ export const resolveFolders = (
 ): ReadonlyArray<string> => {
   const names = NodeFS.existsSync(root) ? NodeFS.readdirSync(root) : [];
   const folders = entries.flatMap((entry) => {
-    if (!entry.endsWith("*")) return [NodePath.join(root, folderName(entry))];
-    const prefix = folderName(entry.slice(0, -1));
+    if (!entry.endsWith("*")) return [NodePath.join(root, folderName(NodePath.resolve(entry)))];
+    const base = entry.slice(0, -1);
+    const prefix = folderName(NodePath.resolve(base)) + (base.endsWith("/") ? "-" : "");
     return names
       .filter(
         (name) => name.startsWith(prefix) && !EXCLUDED_PREFIX_MATCH.test(name.slice(prefix.length)),

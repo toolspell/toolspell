@@ -89,6 +89,9 @@ describe("countDir", () => {
         header("M0001", "05.01.") + header("M0002", "05.01.") + header("M0003", "06.01."),
       );
       NodeFS.writeFileSync(NodePath.join(dir, "chunks", "chunk-02.md"), header("M0004", "06.01."));
+      // A tagger that found nothing to tag saves an empty file: done, not missing.
+      NodeFS.writeFileSync(NodePath.join(dir, "chunks", "chunk-03.md"), header("M0005", "07.01."));
+      NodeFS.writeFileSync(NodePath.join(dir, "tags", "chunk-03.jsonl"), "");
       NodeFS.writeFileSync(
         NodePath.join(dir, "tags", "chunk-01.jsonl"),
         [
@@ -102,11 +105,11 @@ describe("countDir", () => {
           .join("\n") + "\nbroken line\n",
       );
       const report = countDir(dir);
-      expect(report).toContain("Messages: 4. Tagged messages: 3 (75 %). Tags: 4.");
+      expect(report).toContain("Messages: 5. Tagged messages: 3 (60 %). Tags: 4.");
       expect(report).toContain("WARNING: 1 tags name unknown message ids and are not counted.");
-      expect(report).toContain("WARNING: no tags for chunk-02");
+      expect(report).toContain("WARNING: no tags for chunk-02;");
       expect(report).toContain("WARNING: categories outside the brief: INVENTED");
-      expect(report).toContain("| SCOPE_DOWN | 2 | 50 % |");
+      expect(report).toContain("| SCOPE_DOWN | 2 | 40 % |");
       expect(report).toContain("| 05.01. | 2 | 3 |");
       expect(report).toContain("| 06.01. | 2 | 1 |");
     });
@@ -130,6 +133,13 @@ describe("resolveFolders", () => {
       expect(names(["/w/a"])).toEqual(["-w-a"]);
       expect(names(["/w/a*"])).toEqual(["-w-a", "-w-a-b"]);
       expect(names(["/w/missing"])).toEqual([]);
+    });
+  });
+
+  it("resolves a relative checkout path before encoding it", () => {
+    withDir((root) => {
+      NodeFS.mkdirSync(NodePath.join(root, process.cwd().replaceAll(/[^A-Za-z0-9]/g, "-")));
+      expect(resolveFolders(["."], root)).toHaveLength(1);
     });
   });
 
