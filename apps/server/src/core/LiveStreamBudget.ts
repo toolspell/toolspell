@@ -35,8 +35,16 @@ interface Retained<A> {
 
 export interface LiveFeed<A> {
   readonly stream: Stream.Stream<A, LiveStreamBufferError>;
-  /** Fails with the stream's error once the buffer overflows; never succeeds. */
-  readonly failed: Effect.Effect<never, LiveStreamBufferError>;
+  /**
+   * Delivers `source`, such as a catch-up sent before `stream`, under the same budget, as T3 Code's
+   * `deliver` does. Each `charged` item counts from its pull until the next one. Once the buffer
+   * overflows, a pull fails at once, even with items read ahead, and the source's scope closes
+   * without waiting for the reader, so its read-ahead stops and releases what it holds.
+   */
+  readonly deliver: <B extends object, E>(
+    source: Stream.Stream<B, E>,
+    options: { readonly charged: (item: B) => boolean },
+  ) => Stream.Stream<B, E | LiveStreamBufferError>;
 }
 
 export interface LiveBuffer<A> extends LiveFeed<A> {
@@ -45,9 +53,9 @@ export interface LiveBuffer<A> extends LiveFeed<A> {
 }
 
 /**
- * A live feed for one reader that may stall. An item counts against the budget from `offer` until
- * the reader pulls the batch after the one that carried it: the RPC server pulls only once the
- * client acknowledged the last batch. Past the budget the stream fails with
+ * A live feed for one reader that may stall. An item counts against the budget from `offer` (or
+ * its delivery) until the reader pulls the batch after the one that carried it: the RPC server
+ * pulls only once the client acknowledged the last batch. Past the budget the stream fails with
  * `LiveStreamBufferError` and drops what it held, and the client resumes from its cursor.
  */
 export const makeLiveBuffer = Effect.fn("LiveStreamBudget.makeLiveBuffer")(function* <
@@ -78,13 +86,28 @@ export const makeLiveBuffer = Effect.fn("LiveStreamBudget.makeLiveBuffer")(funct
     yield* Queue.fail(queue, error);
   });
 
+  /** Counts one item; false when it does not fit. */
+  const retain = (bytes: number) => {
+    if (retainedItems + 1 > maxItems || retainedBytes + bytes > maxBytes) return false;
+    retainedItems += 1;
+    retainedBytes += bytes;
+    return true;
+  };
+
+  /** Overflow reset the counters, so nothing delivered before it is released again. */
+  const release = (bytes: ReadonlyArray<number>) => {
+    if (Deferred.isDoneUnsafe(failed)) return;
+    for (const size of bytes) {
+      retainedItems -= 1;
+      retainedBytes -= size;
+    }
+  };
+
   const offer = (value: A) =>
     Effect.suspend(() => {
       if (Deferred.isDoneUnsafe(failed)) return Effect.void;
       const bytes = serializedSize(value);
-      if (retainedItems + 1 > maxItems || retainedBytes + bytes > maxBytes) return overflow(bytes);
-      retainedItems += 1;
-      retainedBytes += bytes;
+      if (!retain(bytes)) return overflow(bytes);
       return Queue.offer(queue, { value, bytes }).pipe(Effect.asVoid);
     });
 
@@ -92,12 +115,7 @@ export const makeLiveBuffer = Effect.fn("LiveStreamBudget.makeLiveBuffer")(funct
     Effect.sync(() => {
       let inFlight: ReadonlyArray<Retained<A>> = [];
       return Effect.suspend(() => {
-        if (!Deferred.isDoneUnsafe(failed)) {
-          for (const item of inFlight) {
-            retainedItems -= 1;
-            retainedBytes -= item.bytes;
-          }
-        }
+        release(Arr.map(inFlight, (item) => item.bytes));
         inFlight = [];
         return Queue.takeAll(queue);
       }).pipe(
@@ -109,27 +127,45 @@ export const makeLiveBuffer = Effect.fn("LiveStreamBudget.makeLiveBuffer")(funct
     }),
   );
 
-  return { offer, stream, failed: Deferred.await(failed) } satisfies LiveBuffer<A>;
-});
+  const deliver = <B extends object, E>(
+    source: Stream.Stream<B, E>,
+    options: { readonly charged: (item: B) => boolean },
+  ) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const sourceScope = yield* Scope.fork(yield* Effect.scope);
+        const pull = yield* Stream.toPull(source).pipe(Scope.provide(sourceScope));
+        yield* Deferred.await(failed).pipe(
+          Effect.catch((error) => Scope.close(sourceScope, Exit.fail(error))),
+          Effect.forkScoped,
+        );
+        let inFlight: Array<number> = [];
+        const charge = (chunk: Arr.NonEmptyReadonlyArray<B>) =>
+          Effect.suspend(() => {
+            if (Deferred.isDoneUnsafe(failed)) return Deferred.await(failed);
+            for (const item of chunk) {
+              if (!options.charged(item)) continue;
+              const bytes = serializedSize(item);
+              // Alone past the whole budget, it could never go out charged, and every resume that
+              // reaches it would fail again.
+              if (bytes > maxBytes) continue;
+              if (!retain(bytes)) return Effect.andThen(overflow(bytes), Deferred.await(failed));
+              inFlight.push(bytes);
+            }
+            return Effect.succeed(chunk);
+          });
+        return Stream.fromPull(
+          Effect.succeed(
+            Effect.suspend(() => {
+              release(inFlight);
+              inFlight = [];
+              // `raceFirst` starts `failed` first, so a failure that already happened always wins.
+              return Effect.raceFirst(Deferred.await(failed), pull);
+            }).pipe(Effect.flatMap(charge)),
+          ),
+        );
+      }),
+    );
 
-/**
- * Ends `source` as soon as `failed` fails, as T3 Code's `deliver` does: a pull fails with the
- * error at once, even with items read ahead, and the source's scope closes without waiting for
- * the reader, so its read-ahead stops and releases what it holds.
- */
-export const endWhenFailed = <A, E>(
-  source: Stream.Stream<A, E>,
-  failed: Effect.Effect<never, LiveStreamBufferError>,
-) =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const sourceScope = yield* Scope.fork(yield* Effect.scope);
-      const pull = yield* Stream.toPull(source).pipe(Scope.provide(sourceScope));
-      yield* failed.pipe(
-        Effect.catch((error) => Scope.close(sourceScope, Exit.fail(error))),
-        Effect.forkScoped,
-      );
-      // `raceFirst` starts `failed` first, so a failure that already happened always wins.
-      return Stream.fromPull(Effect.succeed(Effect.raceFirst(failed, pull)));
-    }),
-  );
+  return { offer, stream, deliver } satisfies LiveBuffer<A>;
+});

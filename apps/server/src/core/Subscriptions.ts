@@ -23,7 +23,6 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import { EventSink, type EventFilter } from "./EventSink.ts";
-import { endWhenFailed } from "./LiveStreamBudget.ts";
 import { ProjectionStore } from "./ProjectionStore.ts";
 
 export interface SubscriptionsShape {
@@ -65,10 +64,10 @@ const make = Effect.gen(function* () {
   /**
    * A snapshot (or the events after the client's cursor, in pages), then matching live events. It
    * subscribes before reading, so no commit falls in between, and drops live events the catch-up
-   * covers. Only live events count against the buffer, so a large snapshot still goes out; once
-   * the buffer overflows, the catch-up ends with its error at once.
+   * covers. The resume page the client holds counts against the live buffer, a snapshot does not,
+   * so a large snapshot still goes out. An overflow ends the catch-up at once.
    */
-  const scoped = <Snapshot>(options: {
+  const scoped = <Snapshot extends { readonly type: "snapshot" }>(options: {
     readonly afterSequence: EventSequence | undefined;
     readonly snapshot: (head: EventSequence) => Effect.Effect<Snapshot, SqlError.SqlError>;
     /** Narrows the resume read in SQL; it must keep every event `matches` accepts. */
@@ -137,7 +136,7 @@ const make = Effect.gen(function* () {
           // Reads the next page while this one goes out.
           Stream.bufferArray({ capacity: 1 }),
         );
-        return endWhenFailed(catchUp, live.failed).pipe(
+        return live.deliver(catchUp, { charged: (item) => item.type === "events" }).pipe(
           Stream.concat(
             live.stream.pipe(
               // Buffered before the catch-up read the head.

@@ -131,8 +131,8 @@ export interface EventSinkShape {
   >;
   /**
    * Committed events that `matches` accepts, from now on, buffered for a reader that may stall.
-   * Subscribe before reading a snapshot so nothing falls in between. `failed` fires on overflow,
-   * so a reader can end other work, such as a replay, before it reaches the stream's error.
+   * Subscribe before reading a snapshot so nothing falls in between. `deliver` sends a replay
+   * ahead of them under the same budget and ends it as soon as the buffer overflows.
    */
   readonly live: (
     matches: (envelope: EventEnvelope) => boolean,
@@ -381,7 +381,7 @@ const make = Effect.gen(function* () {
       Effect.sync(() => listeners.add(listener)),
       () => Effect.sync(() => listeners.delete(listener)),
     );
-    return { stream: buffer.stream, failed: buffer.failed } satisfies LiveFeed<EventEnvelope>;
+    return { stream: buffer.stream, deliver: buffer.deliver } satisfies LiveFeed<EventEnvelope>;
   });
 
   return EventSink.of({

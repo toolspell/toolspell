@@ -361,7 +361,7 @@ const itemJobIds = (item: JobsStreamItem) =>
     ? item.events.flatMap(({ event }) => ("jobId" in event ? [event.jobId as string] : []))
     : [];
 /** Pulls one item at a time, so a test can commit or prune between two pages. */
-const pullJobs = Effect.fn("test.pullJobs")(function* (cursor: EventSequence) {
+const pullJobs = Effect.fn("test.pullJobs")(function* (cursor: EventSequence | undefined) {
   const pull = yield* Stream.toPull((yield* Subscriptions).jobs(workspaceId, cursor));
   return {
     next: Effect.map(pull, (items) => items[0]),
@@ -1196,7 +1196,7 @@ describe("live buffer", () => {
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("events a resume replays do not count against its live buffer", () =>
+  it.effect("live events a resume already replays do not count against its buffer", () =>
     Effect.gen(function* () {
       const sink = yield* EventSink;
       const sql = yield* SqlClient.SqlClient;
@@ -1236,5 +1236,69 @@ describe("live buffer", () => {
 
       assert.deepStrictEqual([replayed!, live!].map(itemJobIds), [queuedIds("a", 3), ["live"]]);
     }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
+  );
+
+  // One event per page: "big" serializes to about 4.1 kB, then "small"; "live" to about 1.6 kB.
+  it.effect.each([
+    {
+      reader: "holds a resume page",
+      resume: true,
+      maxBytes: 5_000,
+      pulls: 1,
+      outcome: "LiveStreamBufferError",
+    },
+    {
+      reader: "pulled past a resume page",
+      resume: true,
+      maxBytes: 5_000,
+      pulls: 2,
+      outcome: "live",
+    },
+    { reader: "holds a snapshot", resume: false, maxBytes: 5_000, pulls: 1, outcome: "live" },
+    {
+      reader: "holds an event larger than the whole buffer",
+      resume: true,
+      maxBytes: 2_500,
+      pulls: 1,
+      outcome: "small,live",
+    },
+  ])(
+    "what a reader holds unread counts against its live buffer, a snapshot aside: $reader",
+    ({ resume, maxBytes, pulls, outcome }) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink;
+        const commit = (events: ReadonlyArray<DomainEvent>) =>
+          sink.commit({ receipt: Option.none(), events, effects: [] });
+        const withInput = (id: string, length: number): DomainEvent => ({
+          type: "job.queued",
+          jobId: JobId.make(id),
+          workspaceId,
+          input: "x".repeat(length),
+        });
+        const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
+        yield* commit([withInput("big", 4_000), queued("small")]);
+        const smallBuffer = EventSink.of({
+          ...sink,
+          readAfter: (sequence, options) => sink.readAfter(sequence, { ...options, maxBytes: 1 }),
+          live: (matches) => sink.live(matches, { maxBytes }),
+        });
+        const jobs = yield* pullJobs(resume ? cursor : undefined).pipe(
+          Effect.provide(
+            Layer.fresh(subscriptionsLayer).pipe(
+              Layer.provide(Layer.succeed(EventSink, smallBuffer)),
+            ),
+          ),
+        );
+        for (let pull = 0; pull < pulls; pull += 1) yield* jobs.next;
+        yield* commit([withInput("live", 1_500)]);
+        const result = yield* Effect.result(jobs.through("live"));
+
+        assert.strictEqual(
+          result._tag === "Failure"
+            ? result.failure._tag
+            : result.success.flatMap(itemJobIds).join(","),
+          outcome,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
   );
 });
