@@ -38,6 +38,16 @@
     "description": "Closed by the stale workflow after 14 days without activity."
   },
   {
+    "name": "issue:agent-follow-up",
+    "color": "bfdadc",
+    "description": "Filed by an agent as a follow-up of its own session, instead of widening that session."
+  },
+  {
+    "name": "issue:needs-decision",
+    "color": "d93f0b",
+    "description": "Triage found an open decision only the maintainer can make; see Decisions needed."
+  },
+  {
     "name": "issue:plan:complete",
     "color": "0e8a16",
     "description": "The issue contains a complete plan for implementation."

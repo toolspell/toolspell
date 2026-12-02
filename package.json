@@ -19,6 +19,7 @@
     "check:pinned": "node scripts/check-pinned.ts",
     "check:secrets": "node scripts/check-secrets.ts",
     "eval:skills": "node --env-file-if-exists=.env evals/skill-routing/run.ts",
+    "issue:status": "node scripts/issue-status.ts",
     "fix:agent-docs": "node scripts/fix-agent-docs.ts",
     "profile:startup": "node scripts/profile-startup.mjs",
     "report:renders": "node scripts/render-metrics.ts run",
