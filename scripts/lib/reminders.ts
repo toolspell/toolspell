@@ -1,9 +1,9 @@
-// What `check:changed` ends with: a short reminder for the agent, chosen by what changed, never a
-// fixed banner. One line per kind of change; never more than five.
+// What `check:changed` ends with: a short reminder for the agent, chosen by what changed and by
+// whether the branch has an open PR, never a fixed banner. One line per kind; never more than five.
 const CODE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
 
-export const reminders = (files: ReadonlyArray<string>) => {
+export const reminders = (files: ReadonlyArray<string>, hasOpenPr = false) => {
   const lines: Array<string> = [];
   const code = files.filter((file) => CODE.test(file) && !TEST.test(file));
   const docsTouched = files.some((file) => file.endsWith(".md") && !file.startsWith(".github/"));
@@ -31,6 +31,11 @@ export const reminders = (files: ReadonlyArray<string>) => {
   }
   if (files.some((file) => file.startsWith("packages/contracts/src/"))) {
     lines.push("contracts changed: every client updated, older clients still decode (wire)?");
+  }
+  if (hasOpenPr) {
+    lines.push(
+      "this push removes pr:merge-ready: read every review, bodies included, then set it again",
+    );
   }
   return lines;
 };

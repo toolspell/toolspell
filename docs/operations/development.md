@@ -236,7 +236,8 @@ must have a `## Surfaces` section (the PR template has it) that says what you ch
 needed"; the `PR title` check enforces it too, except for bot PRs. When the change grows
 `scripts/agent-context-budget.json`, it notes that the PR needs the `pr:agent-context-increase`
 label. It ends with at most five `remember:` lines chosen by what changed (docs, agent
-instructions, contracts); no line means nothing to recall.
+instructions, contracts) and by an open PR, which the push takes `pr:merge-ready` from; no line
+means nothing to recall.
 
 The pre-commit hook formats and lints staged files. The pre-push hook runs only that title and body check
 (`node scripts/check-changed.ts --title-only`) when the push includes the checked-out branch, not
@@ -257,10 +258,10 @@ Codex reviews each PR on its own when it opens and on every push, and every revi
 small usage limit. Collect review fixes into one push instead of pushing after each finding; once
 Codex replies that the limit is reached, stop waiting for its review. `@codex review` asks again,
 and text after it steers that one review (`@codex review for the reconnect race`); other
-instructions, such as approving, are not supported. Codex never approves, so
-[`codex-review.yml`](../../.github/workflows/codex-review.yml) would set a `Codex review` commit
-status from its summary comment and its open threads. It is disabled for now. CodeRabbit approves
-once its major and critical findings are resolved; minor ones do not block its approval.
+instructions, such as approving, are not supported. Codex never approves and sets no status; its
+findings arrive as review threads. CodeRabbit approves once its major and critical findings are
+resolved; minor ones do not block its approval, and an approval can carry a valid finding in its
+review body.
 Claude reviews only when asked: a PR comment starting with `@claude review`, from the account in the
 repository variable `CLAUDE_ALLOWED_ACTOR`, runs
 [`claude-review.yml`](../../.github/workflows/claude-review.yml), which sets a `Claude review`
@@ -269,20 +270,16 @@ review leaves no verdict, so ask again.
 
 ## GitHub workflows
 
-`main` accepts only squash-merged PRs that pass `Check`, `PR title` and `Agent context budget`, and
-they land through the merge queue: the queue runs the checks again on the PR combined with `main` and the PRs ahead of it. Every required check must
-therefore also run on `merge_group`; a check that judges only the PR itself skips its job there,
-which counts as passing. Every review thread must be resolved before merging.
+`main` accepts only squash-merged PRs that pass `Check`, `PR title`, `Agent context budget` and
+`Merge ready`, and they land through the merge queue: the queue runs the checks again on the PR
+combined with `main` and the PRs ahead of it. Every required check must therefore also run on
+`merge_group`; a check that judges only the PR itself skips its job there, which counts as passing.
+Every review thread must be resolved before merging.
 
-Queue a PR with the `enqueuePullRequest` GraphQL mutation or GitHub's merge box. `gh pr merge`
-queues a PR only when its required checks have already passed; before that it turns on auto-merge,
-which this repository does not allow, so it fails with "Auto merge is not allowed for this
-repository". The same holds for T3 Code's merge tool.
-
-Queue a PR only once the review bots have reviewed its head commit: GitHub does not wait for them,
-since they are not required checks. Codex reviews every push, so wait for any review still running
-on the head, unless Codex has replied that its usage limit is reached. A review that lands after
-queueing means pulling the PR out of the queue again.
+Queue a PR with `gh pr merge <number>`, the `enqueuePullRequest` GraphQL mutation or GitHub's merge
+box. Before the required checks pass, `gh pr merge` turns on auto-merge, which queues the PR once
+they do; while the repository does not allow auto-merge, it fails with "Auto merge is not allowed
+for this repository". Merging is the maintainer's, or an agent's whose task says to merge.
 
 CodeRabbit reviews a PR when it opens and then only when asked, so a review loop ends after one
 round unless someone asks again:
@@ -313,6 +310,34 @@ runs on PRs must also work for
 A `pr:fast-lane` PR may jump to the front of the merge queue: through GitHub's merge box, or the
 `enqueuePullRequest` GraphQL mutation with `jump: true` (`gh pr merge` cannot). A jump restarts the
 checks of every queued PR, so keep it rare.
+
+### Merge ready
+
+Green checks and resolved threads do not show that anyone read the reviews: a bot may still be
+running, and CodeRabbit approves with valid findings in its review body. The `pr:merge-ready` label
+says someone did; [`merge-ready.yml`](../../.github/workflows/merge-ready.yml) turns it into the
+`Merge ready` status. The agent that answered the reviews adds the label, unless its task leaves
+that to the maintainer, once all of these hold:
+
+- Every review of the head commit has arrived, Codex's included, unless Codex replied that its
+  usage limit is reached.
+- You read every review, its body and summary comments included, not only the threads.
+- Each finding is fixed, declined with a reason, or moved to an issue, answered in its own thread.
+
+The workflow removes the label and says why in the status while CodeRabbit's check still runs, a
+reviewer's latest verdict requests changes, a thread is unresolved, a bot posted a review (not a
+thread reply) after the label, or the PR carries `pr:triage:needed`. Resolving a thread triggers
+nothing, so add the label again. Every push removes it too, an update from `main` and a rebased
+stack layer included; add it only once `Merge ready` shows pending for the new head. A queued PR
+that loses its label stays in the queue, so take it out again.
+
+CodeRabbit's "changes requested" outlives the fix until it reviews again: answer the findings and
+ask for the next round as above, and it approves once nothing blocking is left. Only the maintainer
+dismisses a review or posts `@coderabbitai approve`, which approves without checking the findings.
+
+Dependabot PRs carry `pr:triage:needed`, because a dependency update can reach far. The maintainer
+removes it after looking at the update. A labelled fork PR is not checked again on a new review,
+because that event's token cannot write there.
 
 ### Labels
 
