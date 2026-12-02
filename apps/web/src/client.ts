@@ -1,7 +1,6 @@
 import { isProtocolDefect, isTransportError } from "@toolspell/client-runtime/errors/transport";
 import { makeToolspellAtoms } from "@toolspell/client-runtime/state/atoms";
 import { makeDevicePreferences } from "@toolspell/client-runtime/state/preferences";
-import * as Atom from "effect/reactivity/Atom";
 
 import { atomRuntime } from "./lib/runtime.ts";
 import { randomUUID } from "./lib/randomUUID.ts";
@@ -10,12 +9,6 @@ import { THEME_IDS } from "./theme.ts";
 export const atoms = makeToolspellAtoms(atomRuntime);
 
 export const preferences = makeDevicePreferences({ runtime: atomRuntime, themeIds: THEME_IDS });
-
-/** Set when a pairing link failed, so the pairing screen can say why. */
-export const pairingErrorAtom = Atom.make<string | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("toolspell:pairing-error"),
-);
 
 export const newId = (): string => randomUUID();
 
