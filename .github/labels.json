@@ -87,6 +87,16 @@
     "description": "Passed the contribution checks and waits for maintainer review."
   },
   {
+    "name": "pr:merge-ready",
+    "color": "2da44e",
+    "description": "Every review is read and answered. A push removes it; see the Merge ready status."
+  },
+  {
+    "name": "pr:triage:needed",
+    "color": "fbca04",
+    "description": "A maintainer looks at it before it may be marked merge-ready. Dependabot PRs get it."
+  },
+  {
     "name": "pr:needs-more-info",
     "color": "d4c5f9",
     "description": "Open questions or decisions block this PR."

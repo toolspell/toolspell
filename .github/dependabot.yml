@@ -18,7 +18,8 @@ updates:
       prefix: chore
       include: scope
     # Replaces the default labels Dependabot creates outside .github/labels.json; it ignores `[]`.
-    labels: ["pr:dependencies"]
+    # pr:triage:needed keeps a dependency update from being marked merge-ready before a maintainer looks.
+    labels: ["pr:dependencies", "pr:triage:needed"]
 
   # "npm" covers pnpm, catalogs included; one entry at the root updates the whole workspace.
   - package-ecosystem: npm
@@ -40,4 +41,4 @@ updates:
     commit-message:
       prefix: chore
       include: scope
-    labels: ["pr:dependencies"]
+    labels: ["pr:dependencies", "pr:triage:needed"]

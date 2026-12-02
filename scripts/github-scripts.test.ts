@@ -4,8 +4,14 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { CODEX_BOT, readReviewState, verdict } from "../.github/scripts/codex-review.cjs";
 import { readLabels, sync } from "../.github/scripts/labels.cjs";
+import {
+  MERGE_READY_LABEL,
+  PR_TRIAGE_LABEL,
+  STATUS_CONTEXT,
+  refusal,
+  run as setMergeReady,
+} from "../.github/scripts/merge-ready.cjs";
 import {
   CLOSING_LABEL,
   KEEP_OPEN_LABEL,
@@ -91,6 +97,8 @@ describe("labels.json", () => {
       KEEP_OPEN_LABEL,
       REBASE_LABEL,
       ...SIZES.map((size) => size.label),
+      MERGE_READY_LABEL,
+      PR_TRIAGE_LABEL,
       QUICK_WIN_LABEL,
       SNOOZED_LABEL,
       TRIAGE_LABEL,
@@ -110,6 +118,7 @@ describe("labels.json", () => {
     ]);
     expect(budget?.[1]).toBe("pr:agent-context-increase");
     expect(dependabot).toContain("pr:dependencies");
+    expect(dependabot).toContain(PR_TRIAGE_LABEL);
     expect(applied.filter((name) => !defined.includes(name!))).toEqual([]);
   });
 });
@@ -569,37 +578,188 @@ describe("snooze", () => {
   });
 });
 
-describe("codex-review", () => {
+describe("merge-ready", () => {
   const head = "2564207fd6487a18a11227301a96f963006f733d";
-  const summary = (review: object) =>
-    `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({
-      code_review: review,
-      security_review: { commit_sha: null, status: null },
-    })} -->\n<details>…</details>`;
-  const reviewed = { commit_sha: head, status: "completed", has_unresolved_findings: true };
+  const ready = {
+    labels: [MERGE_READY_LABEL],
+    checkRuns: [{ app: { slug: "coderabbitai" }, status: "completed" }],
+    reviews: [],
+    openThreads: 0,
+    lateReviewer: undefined,
+  };
+  const review = (login: string, state: string) => ({ user: { login }, state });
+  const coderabbit = "coderabbitai[bot]";
 
-  it("runs only for the bot the script reads", () => {
-    const workflow = read(".github/workflows/codex-review.yml");
-    expect(workflow.match(/user\.login == '([^']+)'/g)).toEqual([
-      `user.login == '${CODEX_BOT}'`,
-      `user.login == '${CODEX_BOT}'`,
-    ]);
+  it("names its job apart from the status, which a same-named check run would satisfy", () => {
+    const workflow = read(".github/workflows/merge-ready.yml");
+    expect(workflow).toContain("merge_group:");
+    expect(workflow.match(/^ {4}name: (.+)$/m)?.[1]).not.toBe(STATUS_CONTEXT);
+    expect(workflow).toContain(`'${MERGE_READY_LABEL}'`);
   });
 
   it.each([
-    ["a review of the head with all threads resolved", reviewed, 0, "success"],
-    ["open Codex threads", { ...reviewed, has_unresolved_findings: false }, 2, "failure"],
-    ["a review in progress", { ...reviewed, status: "in_progress" }, 0, "pending"],
-    ["a review of an older commit", { ...reviewed, commit_sha: "0".repeat(40) }, 0, "pending"],
-  ])("%s sets %s", (_, review, openThreads, state) => {
-    expect(verdict(readReviewState(summary(review)), head, openThreads).state).toBe(state);
+    ["nothing in the way", {}, undefined],
+    ["a triage label", { labels: [MERGE_READY_LABEL, PR_TRIAGE_LABEL] }, /triages/],
+    [
+      "CodeRabbit still reviewing",
+      { checkRuns: [{ app: { slug: "coderabbitai" }, status: "in_progress" }] },
+      /still reviewing/,
+    ],
+    [
+      "a rejection a later approval replaced",
+      { reviews: [review(coderabbit, "CHANGES_REQUESTED"), review(coderabbit, "APPROVED")] },
+      undefined,
+    ],
+    [
+      "a rejection a comment did not replace",
+      { reviews: [review(coderabbit, "CHANGES_REQUESTED"), review(coderabbit, "COMMENTED")] },
+      /Changes requested by coderabbitai\[bot\]/,
+    ],
+    [
+      "a rejection after an approval",
+      { reviews: [review("maintainer", "APPROVED"), review("maintainer", "CHANGES_REQUESTED")] },
+      /maintainer/,
+    ],
+    ["a dismissed rejection", { reviews: [review(coderabbit, "DISMISSED")] }, undefined],
+    ["unresolved threads", { openThreads: 2 }, /2 unresolved/],
+    ["a bot review after the label", { lateReviewer: coderabbit }, /New review by/],
+  ])("%s", (_, change, reason) => {
+    const result = refusal({ ...ready, ...change });
+    if (reason) expect(result).toMatch(reason);
+    else expect(result).toBeUndefined();
   });
 
+  const fakeGitHub = (
+    pulls: ReadonlyArray<{ sha: string; labels: ReadonlyArray<string> }>,
+    failReviews = false,
+  ) => {
+    const calls: Array<string> = [];
+    let reads = 0;
+    const github = {
+      paginate: async (method: () => unknown) => method(),
+      graphql: async () => ({
+        repository: {
+          pullRequest: {
+            reviewThreads: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+          },
+        },
+      }),
+      rest: {
+        checks: { listForRef: () => [] },
+        pulls: {
+          listReviews: () => {
+            if (failReviews) throw Object.assign(new Error("Bad Gateway"), { status: 502 });
+            return [];
+          },
+          get: async () => {
+            const pull = pulls[Math.min(reads++, pulls.length - 1)]!;
+            return {
+              data: { head: { sha: pull.sha }, labels: pull.labels.map((name) => ({ name })) },
+            };
+          },
+        },
+        issues: {
+          removeLabel: async ({ name }: { name: string }) => {
+            calls.push(`-${name}`);
+          },
+        },
+        repos: {
+          createCommitStatus: async (status: { sha: string; state: string; context: string }) => {
+            calls.push(`${status.context}@${status.sha.slice(0, 4)}: ${status.state}`);
+          },
+        },
+      },
+    };
+    return { github, calls };
+  };
+  const event = (eventName: string, payload: object) => ({
+    ...context,
+    serverUrl: "https://github.com",
+    runId: 1,
+    eventName,
+    payload: { pull_request: { number: 7, head: { sha: head } }, ...payload },
+  });
+  const labelled = { sha: head, labels: [MERGE_READY_LABEL] };
+  const unlabelled = { sha: head, labels: [] };
+  const botReview = (body: string) => ({
+    action: "submitted",
+    review: { user: { login: coderabbit, type: "Bot" }, body },
+  });
+  const removed = `-${MERGE_READY_LABEL}`;
+
   it.each([
-    ["no metadata", "<!-- codex-pull-request-review-summary -->"],
-    ["broken JSON", "<!-- codex-review-state:v1 {nope} -->"],
-    ["no code review", '<!-- codex-review-state:v1 {"security_review":{}} -->'],
-  ])("fails on %s", (_, body) => {
-    expect(verdict(readReviewState(body), head, 0).state).toBe("failure");
+    [
+      "a push removes the label",
+      "pull_request_target",
+      { action: "synchronize" },
+      [labelled],
+      [removed, "pending"],
+    ],
+    [
+      "a reopen removes the label",
+      "pull_request_target",
+      { action: "reopened" },
+      [labelled],
+      [removed, "pending"],
+    ],
+    [
+      "the label sets success",
+      "pull_request_target",
+      { action: "labeled" },
+      [labelled],
+      ["success"],
+    ],
+    [
+      "a label removed during the check takes the success back",
+      "pull_request_target",
+      { action: "labeled" },
+      [labelled, unlabelled],
+      ["success", "pending"],
+    ],
+    [
+      "a push during the check leaves the new head to the push run",
+      "pull_request_target",
+      { action: "labeled" },
+      [labelled, { sha: "9".repeat(40), labels: [] }],
+      ["success"],
+    ],
+    [
+      "a bot review sets failure, then removes the label",
+      "pull_request_review",
+      botReview("Actionable comments posted: 1"),
+      [labelled],
+      ["failure", removed],
+    ],
+    [
+      "a bot reply in a thread changes nothing",
+      "pull_request_review",
+      botReview(""),
+      [labelled],
+      ["success"],
+    ],
+    ["no label waits", "pull_request_target", { action: "unlabeled" }, [unlabelled], ["pending"]],
+  ])("%s", async (_, eventName, payload, pulls, expected) => {
+    const { github, calls } = fakeGitHub(pulls);
+    await setMergeReady({ github, context: event(eventName, payload) });
+    expect(calls).toEqual(
+      expected.map((call) => (call.startsWith("-") ? call : `${STATUS_CONTEXT}@2564: ${call}`)),
+    );
+  });
+
+  it("sets an error when GitHub fails, so an earlier success does not stay", async () => {
+    const { github, calls } = fakeGitHub([labelled], true);
+    await expect(
+      setMergeReady({ github, context: event("pull_request_target", { action: "labeled" }) }),
+    ).rejects.toThrow("Bad Gateway");
+    expect(calls).toEqual([`${STATUS_CONTEXT}@2564: error`]);
+  });
+
+  it("passes the merge group, whose PRs were ready when they entered the queue", async () => {
+    const { github, calls } = fakeGitHub([]);
+    await setMergeReady({
+      github,
+      context: event("merge_group", { merge_group: { head_sha: "abcdef" } }),
+    });
+    expect(calls).toEqual([`${STATUS_CONTEXT}@abcd: success`]);
   });
 });
