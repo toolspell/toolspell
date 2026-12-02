@@ -66,6 +66,8 @@ builders only once they ask for the work.
 2. One builder per checkbox group, with the paths of the brief and the plan. Never two groups in one
    builder.
 3. Bounded leftovers go to fixers.
+   When a task names an issue, its child sets it to "In progress" first:
+   `vp run issue:status <number> "In progress"`.
 4. A reviewer reviews the diff (see Reviews). Run the left-behind check of "Last step"
    below, scoped to what the group changed, before you tick the group. Work adopted from T3 Code also gets the gap check
    of the reference-t3code skill.

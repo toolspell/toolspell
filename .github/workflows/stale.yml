@@ -1,6 +1,6 @@
-# Warns on every open issue after 7 days without activity and closes it as not planned 7 days
-# later. Only the exempt labels stop that, untriaged and maintainer issues included: inbox zero is
-# intended. PRs are left alone. Adapted from T3 Code's stale-needs-more-info.yml (MIT).
+# Warns an open issue that waits for its reporter (issue:needs-more-info) after 7 days without
+# activity and closes it as not planned 7 days later. Every other issue, the maintainers' and
+# agents' own included, never goes stale. The exempt labels still stop it. PRs are left alone. Adapted from T3 Code's stale-needs-more-info.yml (MIT).
 name: Close stale issues
 
 on:
@@ -26,10 +26,11 @@ jobs:
           days-before-issue-close: 7
           days-before-pr-stale: -1
           days-before-pr-close: -1
+          only-issue-labels: issue:needs-more-info
           exempt-issue-labels: issue:triage:accepted,issue:triage:keep-open,issue:triage:snoozed
           stale-issue-label: issue:triage:stale
           stale-issue-message: >-
-            This issue had no activity for 7 days. It closes in 7 days unless someone replies.
+            This issue waits for your reply and had no activity for 7 days. It closes in 7 days unless someone replies.
           close-issue-label: issue:auto-closed
           close-issue-reason: not_planned
           close-issue-message: >-

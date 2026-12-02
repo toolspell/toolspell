@@ -24,9 +24,10 @@ The cheapest help is closing things: link the original of a duplicate, say when 
 happens on `main`, and link what superseded a dead PR. A test report on an existing PR beats a
 second PR for the same bug.
 
-An issue without activity for 7 days gets the `issue:triage:stale` label and a comment. Without a
-reply in the next 7 days it closes as not planned. Only issues a maintainer accepted, keeps open,
-or snoozes stay open; a snoozed issue goes back to triage after 30 days.
+An issue labelled `issue:needs-more-info` is waiting for its reporter. Without activity for 7 days
+it gets the `issue:triage:stale` label and a comment; without a reply in the next 7 days it closes
+as not planned. No other issue closes by itself. A snoozed issue goes back to triage after 30
+days.
 [.github/labels.json](.github/labels.json) says what each label means.
 
 ## Rules for a PR

@@ -36,7 +36,8 @@ tokens or pairing links.
 
 ## Labels and type
 
-Set the template's issue type and add `issue:triage:needed`. Add no other triage label: accepting,
+Set the template's issue type and add `issue:triage:needed`. When you file a follow-up from your
+own session instead of widening it, also add `issue:agent-follow-up`. Add no other triage label: accepting,
 snoozing and keeping open are maintainer decisions. `gh issue create` cannot set the type; set it
 with `gh api` on the issue (`-f type=<Type>`) after creating it.
 

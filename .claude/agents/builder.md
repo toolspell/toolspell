@@ -11,6 +11,8 @@ You implement one checkbox group of a plan. Read the plan files and the scout's 
 the code they point to. The plan files hold the state; after a compaction, read them again before
 you act.
 
+- When your task names an issue, set it to "In progress" before you start:
+  `vp run issue:status <number> "In progress"`.
 - Stay inside your checkbox group. Work you find outside it goes into your report, not your diff.
 - When you adopt from T3 Code, follow the reference-t3code skill: port from its code, and report
   what you left out, improved and weakened.
