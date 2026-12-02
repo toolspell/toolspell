@@ -123,11 +123,14 @@ rate, p50, p90, max, interruptions and failures. `--since 30m` limits it to rece
 
 A side effect that fails 5 attempts stops and waits for an admin; a job it was starting fails with
 it ([Troubleshooting](../user/troubleshooting.md#jobs-that-could-not-start)).
-`toolspell outbox list` shows those rows with their last error, and `toolspell outbox retry <id>`
-gives one another 5 attempts. With the server running, both go through it, so a retry runs at
-once; without one, they work on the home's storage, and the next start runs it. A retry of the
-start of a job that already failed, or of an effect this build cannot decode (one a newer server
-wrote), is refused, since it would not run; retention removes such a row a week after it failed.
+`toolspell outbox list` shows those rows with their last error, `toolspell outbox retry <id>`
+gives one another 5 attempts, and `toolspell outbox discard <id>` deletes one for good. With the
+server running, all three go through it, so a retry runs at once; without one, they work on the
+home's storage, and the next start runs it. A retry of the start of a job that already failed, or
+of an effect this build cannot decode (one a newer server wrote), is refused, since it would not
+run. Retention removes the start of a finished job a week after it failed, and no failed row
+otherwise: an effect this build cannot decode stays for a newer build to retry, until you discard it. A discard
+only deletes the row: a job left queued by an unreadable start stays queued until you cancel it.
 
 ## Damaged database
 

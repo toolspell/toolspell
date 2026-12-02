@@ -824,6 +824,34 @@ describe("outbox", () => {
       const refused = yield* outbox.retryFailed(unreadable!.id).pipe(Effect.flip);
       assert.deepStrictEqual(refused, new OutboxRetryRefusedError({ id: unreadable!.id }));
       assert.deepStrictEqual(yield* rows(), [{ status: "failed", lease_owner: null }]);
+      // Only an admin's discard clears it.
+      assert.isTrue(yield* outbox.discardFailed(unreadable!.id));
+      assert.deepStrictEqual(yield* rows(), []);
+      assert.isFalse(yield* outbox.discardFailed(unreadable!.id));
+    }).pipe(Effect.provide(layerStorageTest)),
+  );
+
+  it.effect("a discard removes a failed row and never a pending or running one", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox;
+      const statuses = () =>
+        sql<{ readonly id: number; readonly status: string }>`
+          SELECT id, status FROM outbox ORDER BY id
+        `;
+      yield* (yield* Orchestrator).dispatch(createWorkspace);
+      yield* (yield* Orchestrator).dispatch(startJob);
+      const [queued] = yield* statuses();
+      assert.strictEqual(queued?.status, "pending");
+      assert.isFalse(yield* outbox.discardFailed(queued!.id));
+
+      yield* outbox.claimNext("worker-test");
+      assert.deepStrictEqual(yield* statuses(), [{ id: queued!.id, status: "running" }]);
+      assert.isFalse(yield* outbox.discardFailed(queued!.id));
+
+      yield* outbox.fail(queued!.id, "worker-test", "disk I/O error");
+      assert.isTrue(yield* outbox.discardFailed(queued!.id));
+      assert.deepStrictEqual(yield* statuses(), []);
     }).pipe(Effect.provide(layerStorageTest)),
   );
 

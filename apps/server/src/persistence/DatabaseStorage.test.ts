@@ -64,9 +64,9 @@ describe("database storage", () => {
         input: "go",
       });
       yield* (yield* EffectWorker).drain;
-      // The first waits for an admin, however old. The others no retry can run: the start of a
-      // job that already finished, and an effect this build cannot decode. They go like a
-      // succeeded row.
+      // The first and the last wait for an admin, however old, an effect this build cannot decode
+      // included: a newer build may run it. The second starts a job that already finished, which
+      // no retry can run, so it goes like a succeeded row.
       yield* sql`
         INSERT INTO outbox (
           entity, type, payload, status, attempt_count, available_at, created_at, updated_at,
@@ -99,7 +99,7 @@ describe("database storage", () => {
       yield* TestClock.adjust(Duration.days(2));
       assert.deepStrictEqual(yield* tableCounts, {
         succeededEffects: 0,
-        failedEffects: 1,
+        failedEffects: 2,
         receipts: 0,
         events: 1,
         sessions: 1,
@@ -107,6 +107,7 @@ describe("database storage", () => {
       });
       assert.deepStrictEqual(yield* sql`SELECT entity, type FROM outbox WHERE status = 'failed'`, [
         { entity: "job:j2", type: "job.cancel" },
+        { entity: "job:j3", type: "job.unknown" },
       ]);
     }).pipe(Effect.provide(layer)),
   );

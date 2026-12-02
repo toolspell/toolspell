@@ -68,6 +68,7 @@ const handlersFor = (session: EnvironmentAuth.AuthenticatedSession) =>
         "outbox.listFailed": () => outbox.listFailed.pipe(Effect.orDie),
         "outbox.retry": ({ id }) =>
           outbox.retryFailed(id).pipe(Effect.catchTags({ SqlError: Effect.die })),
+        "outbox.discard": ({ id }) => outbox.discardFailed(id).pipe(Effect.orDie),
         // A device can hand out at most the permissions it has itself.
         "auth.createPairingGrant": ({ scopes }) =>
           auth

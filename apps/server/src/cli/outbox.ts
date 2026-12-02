@@ -120,9 +120,31 @@ const retryCommand = Command.make(
     ),
 ).pipe(Command.withDescription("Give a failed outbox effect another round of attempts."));
 
+const discardCommand = Command.make(
+  "discard",
+  {
+    homeDir: homeDirFlag,
+    id: Argument.Int("id").pipe(
+      Argument.withDescription("Id of a failed effect, from `outbox list`."),
+    ),
+  },
+  (flags) =>
+    withHomeOutbox(
+      flags.homeDir,
+      (call) => call("outbox.discard", { id: flags.id }),
+      (outbox) => outbox.discardFailed(flags.id),
+    ).pipe(
+      Effect.flatMap((discarded) =>
+        Console.log(
+          discarded ? `Discarded effect ${flags.id}.` : `No failed effect found for ${flags.id}.`,
+        ),
+      ),
+    ),
+).pipe(Command.withDescription("Delete a failed outbox effect for good, so it never runs again."));
+
 export const outboxCommand = Command.make("outbox").pipe(
   Command.withDescription(
-    "See and retry the side effects (such as starting a job) that failed every attempt.",
+    "See, retry and discard the side effects (such as starting a job) that failed every attempt.",
   ),
-  Command.withSubcommands([listCommand, retryCommand]),
+  Command.withSubcommands([listCommand, retryCommand, discardCommand]),
 );
