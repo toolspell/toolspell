@@ -107,27 +107,32 @@ const run = (step: Step) =>
     );
   });
 
-/** Fails on a title or body the PR has or would get that `PR title` rejects. Branches only. */
+/**
+ * Fails on a title or body the PR has or would get that `PR title` rejects. Branches only.
+ * Also says whether the branch has an open PR.
+ */
 const checkTitles = (mergeBase: string, onBase: boolean) => {
-  if (onBase || git(root, ["branch", "--show-current"]).trim() === "") return [];
+  if (onBase || git(root, ["branch", "--show-current"]).trim() === "") {
+    return { failed: [], hasOpenPr: false };
+  }
   const pr = openPr(root);
   const prTitle = pr?.title;
   const problems = [...titleProblems(root, mergeBase, prTitle), ...bodyProblems(pr?.body)];
   for (const problem of problems) process.stdout.write(`check:changed: ${problem}\n`);
   const note = prTitle === undefined ? multiCommitNote(root, mergeBase) : undefined;
   if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
-  return failedRules(problems);
+  return { failed: failedRules(problems), hasOpenPr: pr !== undefined };
 };
 
 const main = async () => {
   const args = process.argv.slice(2);
   const { mergeBase, files, notice } = changedFiles(args.find((arg) => !arg.startsWith("--")));
   if (args.includes("--title-only")) {
-    if (checkTitles(mergeBase, notice !== undefined).length > 0) process.exitCode = 1;
+    if (checkTitles(mergeBase, notice !== undefined).failed.length > 0) process.exitCode = 1;
     return;
   }
   if (notice !== undefined) process.stdout.write(`check:changed: ${notice}.\n`);
-  const failedPrRules = checkTitles(mergeBase, notice !== undefined);
+  const { failed: failedPrRules, hasOpenPr } = checkTitles(mergeBase, notice !== undefined);
   const note = budgetNote(root, mergeBase, files);
   if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
   // Commits only: uncommitted changes are scanned by the commit hook, and gitleaks scans one
@@ -227,7 +232,7 @@ const main = async () => {
   }
   for (const rule of failedPrRules) process.stdout.write(`FAIL         ${rule}\n`);
   if (failedPrRules.length > 0 || results.some((result) => !result.ok)) process.exitCode = 1;
-  const lines = reminders(files);
+  const lines = reminders(files, hasOpenPr);
   if (lines.length > 0)
     process.stdout.write(`\n${lines.map((line) => `remember: ${line}`).join("\n")}\n`);
 };

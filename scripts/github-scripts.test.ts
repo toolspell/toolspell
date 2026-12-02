@@ -724,11 +724,11 @@ describe("merge-ready", () => {
       ["success"],
     ],
     [
-      "a bot review sets failure, then removes the label",
+      "a bot review removes the label, then sets failure",
       "pull_request_review",
       botReview("Actionable comments posted: 1"),
       [labelled],
-      ["failure", removed],
+      [removed, "failure"],
     ],
     [
       "a bot reply in a thread changes nothing",

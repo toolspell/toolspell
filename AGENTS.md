@@ -162,6 +162,9 @@ screenshots.
 - Codex reviews every push against a small limit, so collect review fixes into one push. Ask for
   `@codex review` only after a significant change since its last review: new behavior, a redesign
   of reviewed logic, or a change to auth, stored formats, or the wire protocol.
+- A PR is ready once you have read every review, bodies included, and answered each finding in its
+  thread; then add `pr:merge-ready` ([Merge ready](docs/operations/development.md#merge-ready)). A
+  push removes it.
 - Review findings beyond the task, issue, or PR scope are not automatically this PR's work. Weigh
   whether one matters now; ask when in doubt. Code adapted from T3 Code is not exempt: "T3 does
   the same" is no reason to decline a finding; T3 has bugs too.

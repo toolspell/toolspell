@@ -236,7 +236,8 @@ must have a `## Surfaces` section (the PR template has it) that says what you ch
 needed"; the `PR title` check enforces it too, except for bot PRs. When the change grows
 `scripts/agent-context-budget.json`, it notes that the PR needs the `pr:agent-context-increase`
 label. It ends with at most five `remember:` lines chosen by what changed (docs, agent
-instructions, contracts); no line means nothing to recall.
+instructions, contracts) and by an open PR, which the push takes `pr:merge-ready` from; no line
+means nothing to recall.
 
 The pre-commit hook formats and lints staged files. The pre-push hook runs only that title and body check
 (`node scripts/check-changed.ts --title-only`) when the push includes the checked-out branch, not

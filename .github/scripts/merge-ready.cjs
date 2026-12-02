@@ -125,8 +125,8 @@ async function run({ github, context }) {
         : undefined;
     const reason = refusal({ labels: pull.labels, checkRuns, reviews, openThreads, lateReviewer });
     if (reason) {
-      await setStatus(sha, "failure", reason);
       await unlabel();
+      await setStatus(sha, "failure", reason);
       return;
     }
     await setStatus(sha, "success", `Marked ready with ${MERGE_READY_LABEL}`);
