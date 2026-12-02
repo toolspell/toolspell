@@ -408,8 +408,13 @@ describe("transport guards", () => {
       { name: "the desktop app's window", origin: "toolspell://app", status: 101 },
       { name: "no protocol version", query: "", status: 426 },
       {
-        name: "another protocol version",
+        name: "a newer protocol version",
         query: `${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION + 1}`,
+        status: 426,
+      },
+      {
+        name: "the previous protocol version",
+        query: `${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION - 1}`,
         status: 426,
       },
       { name: "a foreign origin", origin: "http://evil.test", status: 403 },

@@ -98,10 +98,9 @@ const make = Effect.gen(function* () {
     const unreadable = () => new ConnectionIncompatibleError({ environmentId });
     // The socket must serve the environment and session the HTTP check saw: another tab can swap
     // the shared cookie, and a server can be replaced, in between. The retry prepares again, and
-    // its descriptor check says what changed. A server older than the id sends none.
+    // its descriptor check says what changed.
     const confirm = (info: ServerInfo) =>
-      (info.environmentId === undefined || info.environmentId === environmentId) &&
-      sameScopeSet(info.scopes, connection.scopes)
+      info.environmentId === environmentId && sameScopeSet(info.scopes, connection.scopes)
         ? Effect.void
         : Effect.fail(new ConnectionTransientError({ environmentId, reason: "transport" }));
     // A frame that does not parse fails the call; a reply whose value does not match its schema

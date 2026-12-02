@@ -66,16 +66,6 @@ describe("RpcSession readiness", () => {
     ),
   );
 
-  it.effect(
-    "is ready on a server older than its environment id, which the HTTP check vouched for",
-    () =>
-      withSession({ withoutEnvironmentIdInInfo: true }, {}, (session) =>
-        Effect.gen(function* () {
-          assert.isUndefined(yield* failure(session.ready));
-        }),
-      ),
-  );
-
   // Retried with backoff, not blocked: the next attempt's descriptor check says whether this
   // environment changed (then it registers the new one) or the HTTP and socket routes disagree.
   it.effect("is not ready on another environment than the attempt prepared", () =>

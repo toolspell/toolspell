@@ -102,8 +102,16 @@ describe("access check before the socket", () => {
       requests: ["GET /.well-known/toolspell/environment", "GET /health", "GET /api/auth/session"],
     },
     {
-      name: "a server on another protocol",
+      name: "a server on a newer protocol",
       protocolVersion: PROTOCOL_VERSION + 1,
+      health: 200,
+      error: "ConnectionIncompatibleError",
+      requests: ["GET /.well-known/toolspell/environment", "GET /health"],
+    },
+    // The previous protocol lacked the environment id on `server.getInfo`: never half-connected.
+    {
+      name: "a server on the previous protocol",
+      protocolVersion: PROTOCOL_VERSION - 1,
       health: 200,
       error: "ConnectionIncompatibleError",
       requests: ["GET /.well-known/toolspell/environment", "GET /health"],
