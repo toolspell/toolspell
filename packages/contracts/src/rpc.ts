@@ -154,6 +154,7 @@ export const RPC_METHODS = {
   jobsSubscribeProgress: "jobs.subscribeProgress",
   outboxListFailed: "outbox.listFailed",
   outboxRetry: "outbox.retry",
+  outboxDiscard: "outbox.discard",
   authCreatePairingGrant: "auth.createPairingGrant",
   authListSessions: "auth.listSessions",
   authRevokeSession: "auth.revokeSession",
@@ -208,6 +209,13 @@ const OutboxRetryRpc = Rpc.make(RPC_METHODS.outboxRetry, {
   error: OutboxRetryRefusedError,
 });
 
+/** Deletes a failed effect for good. False when no failed effect has the id. */
+const OutboxDiscardRpc = Rpc.make(RPC_METHODS.outboxDiscard, {
+  defect: ServerDefect,
+  payload: Schema.Struct({ id: Schema.Int }),
+  success: Schema.Boolean,
+});
+
 const AuthCreatePairingGrantRpc = Rpc.make(RPC_METHODS.authCreatePairingGrant, {
   defect: ServerDefect,
   payload: Schema.Struct({ scopes: Schema.Array(AuthScope) }),
@@ -236,6 +244,7 @@ export const ToolspellRpcs = RpcGroup.make(
   JobsSubscribeProgressRpc,
   OutboxListFailedRpc,
   OutboxRetryRpc,
+  OutboxDiscardRpc,
   AuthCreatePairingGrantRpc,
   AuthListSessionsRpc,
   AuthRevokeSessionRpc,
@@ -253,6 +262,7 @@ export const RPC_REQUIRED_SCOPES: Record<RpcMethod, AuthScopeType> = {
   [RPC_METHODS.jobsSubscribeProgress]: "read",
   [RPC_METHODS.outboxListFailed]: "admin",
   [RPC_METHODS.outboxRetry]: "admin",
+  [RPC_METHODS.outboxDiscard]: "admin",
   [RPC_METHODS.authCreatePairingGrant]: "admin",
   [RPC_METHODS.authListSessions]: "admin",
   [RPC_METHODS.authRevokeSession]: "admin",

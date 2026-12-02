@@ -46,9 +46,10 @@ external I/O out of command decisions and the database transaction.
 The worker leases an [outbox](../../apps/server/src/core/EffectOutbox.ts) row while its handler
 runs, a few at once, and runs the rows of one entity in the order they were queued, so a cancel
 never overtakes the start it cancels. A failing handler retries with a backoff, so handlers must be
-idempotent. After 5 attempts the row fails and waits until an admin retries it (`outbox.retry`,
-or `toolspell outbox` on the server's machine); a job whose start row fails fails with it, so it
-never stays queued without a reason. When storage cannot record even that, the row keeps retrying.
+idempotent. After 5 attempts the row fails and waits until an admin retries or discards it
+(`outbox.retry`, `outbox.discard`, or `toolspell outbox` on the server's machine); a job whose
+start row fails fails with it, so it never stays queued without a reason. When storage cannot
+record even that, the row keeps retrying.
 A row this build cannot decode fails at once, so it
 cannot stall its entity. Rows a stopped server held run again at the next start.
 
@@ -84,10 +85,9 @@ literal row of each.
 ## Retention and the replay window
 
 Retention bounds every history except failed outbox rows that a retry could still run, which
-stay until an admin retries them. Each hour the server's
+stay until an admin retries or discards them. Each hour the server's
 [database storage](../../apps/server/src/persistence/DatabaseStorage.ts) deletes what outlived its
-use: outbox rows a week after they succeeded, failed to start a job that has since finished, or failed
-and can no longer be decoded by this build,
+use: outbox rows a week after they succeeded or failed to start a job that has since finished,
 command receipts after a week (retries come within minutes), and sessions and pairing links a week
 after they ended. Each minute it hands a bounded number of free pages back with
 `PRAGMA incremental_vacuum`, which only a database created with `auto_vacuum = INCREMENTAL`

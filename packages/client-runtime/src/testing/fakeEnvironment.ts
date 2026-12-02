@@ -689,6 +689,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
               ),
         "outbox.listFailed": () => Effect.succeed([]),
         "outbox.retry": () => Effect.succeed(false),
+        "outbox.discard": () => Effect.succeed(false),
         "auth.createPairingGrant": ({ scopes }) =>
           auth.bootstrapMethods.includes("one-time-token")
             ? Effect.sync(() => {
