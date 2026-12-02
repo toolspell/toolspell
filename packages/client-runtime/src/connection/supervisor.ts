@@ -194,22 +194,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const isForegroundProbe = (next: SessionSignal) =>
     next._tag === "Wakeup" && next.reason === "application-active";
 
-  // Frames that queued while the device slept arrive just after a wakeup and prove nothing.
-  const drainsQueuedFrames = (next: SessionSignal) => next._tag === "Wakeup";
-
   // Ends "silent" when the host answers a fresh request while the socket delivers nothing, as when
   // a suspended device's socket dies without a close event, and "alive" once the socket delivers a
   // frame. A slow or unreachable host never ends it.
   const awaitSilentSocket = Effect.fn("EnvironmentSupervisor.awaitSilentSocket")(function* (
     connection: PreparedConnection,
     live: RpcSession.RpcSession,
-    afterWakeup: boolean,
   ) {
     const startedAt = yield* Clock.monotonicTimeNanos;
-    const firstCheck = Effect.sleep(SILENT_SOCKET_CHECK_AFTER);
-    // Improved over T3, which counts only frames after the first 500 ms for every check: only after
-    // a wakeup can those be queued ones, so otherwise an early frame already proves the socket alive.
-    if (afterWakeup) yield* firstCheck;
+    yield* Effect.sleep(SILENT_SOCKET_CHECK_AFTER);
+    // Frames that queued while the app was suspended have drained by now, so a later frame shows
+    // the path still works.
     const framesBefore = yield* live.inboundFrames;
     const socketSilent = live.inboundFrames.pipe(Effect.map((frames) => frames === framesBefore));
     // The session only counts frames, so a host check slower than the probe deadline would
@@ -220,7 +215,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.as("alive" as const),
     );
     const hostAnswersWhileSilent = Effect.gen(function* () {
-      if (!afterWakeup) yield* firstCheck;
       // A radio still waking up or a stale pooled connection can fail one check.
       while ((yield* resolver.checkHost(connection)) !== "answered") {
         yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
@@ -274,19 +268,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // A signal during a running check, such as a network change that kills the socket, needs a
       // fresh check only if the running one sees a frame.
       let recheck = false;
-      let checkAfterWakeup = false;
       const startSilentSocketCheck = Effect.gen(function* () {
-        silentSocket = yield* Effect.forkChild(
-          awaitSilentSocket(connection, live, checkAfterWakeup),
-        );
+        silentSocket = yield* Effect.forkChild(awaitSilentSocket(connection, live));
         recheck = false;
-        checkAfterWakeup = false;
       });
       // The foreground probe allows a busy host 15 seconds, and a busy host can answer a fresh
       // request before a queued probe.
       const armSilentSocketCheck = Effect.fnUntraced(function* (signal: SessionSignal) {
         if (isForegroundProbe(signal)) return;
-        if (drainsQueuedFrames(signal)) checkAfterWakeup = true;
         if (silentSocket !== undefined) {
           recheck = true;
           return;
@@ -300,18 +289,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           { discard: true },
         ),
       );
-      // Improved over T3, which replaces the socket at the deadline: the probe's reply can queue
-      // behind a long answer the server already wrote, so data still arriving earns another one.
-      // Pongs do not: a wedged server can still answer pings.
-      let deadlineTimeout = probeTimeout;
-      let deadline = 0n;
-      let dataFramesAtDeadline = 0;
-      const setDeadline = Effect.fnUntraced(function* (timeout: Duration.Input) {
-        deadlineTimeout = timeout;
-        deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(timeout);
-        dataFramesAtDeadline = yield* live.inboundDataFrames;
-      });
-      yield* setDeadline(probeTimeout);
+      let deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(probeTimeout);
       for (;;) {
         const remaining = deadline - (yield* Clock.monotonicTimeNanos);
         const event = yield* Effect.raceAllFirst([
@@ -342,15 +320,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           return yield* new ConnectionTransientError({ environmentId, reason: "timeout" });
         }
         if (event._tag === "TimedOut") {
-          if ((yield* live.inboundDataFrames) !== dataFramesAtDeadline) {
-            yield* setDeadline(deadlineTimeout);
-            continue;
-          }
           if (toleratesMiss) {
             toleratesMiss = false;
             yield* Fiber.interrupt(probe);
             probe = yield* Effect.forkChild(live.probe);
-            yield* setDeadline(probeTimeout);
+            deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(probeTimeout);
             continue;
           }
           yield* stopProbe;
@@ -369,7 +343,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         yield* armSilentSocketCheck(event.signal);
         const signalDeadline =
           (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(signalTimeout);
-        if (signalDeadline < deadline) yield* setDeadline(signalTimeout);
+        if (signalDeadline < deadline) deadline = signalDeadline;
       }
     }
   });

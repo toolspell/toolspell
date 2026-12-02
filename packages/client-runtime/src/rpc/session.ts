@@ -21,8 +21,6 @@ import { isProtocolDefect } from "../errors/transport.ts";
 import { makeRpcProtocolClient, PING_TIMEOUT, type RpcProtocolClient } from "./protocol.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
-// How the JSON serialization writes the server's answer to a ping.
-const PONG_FRAME = '{"_tag":"Pong"}';
 
 /** An answer this client cannot decode is incompatible: every reconnect would get the same. */
 type SessionProbeError = ConnectionTransientError | ConnectionIncompatibleError;
@@ -39,11 +37,6 @@ export interface RpcSession {
   readonly probe: Effect.Effect<void, SessionProbeError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
-  /**
-   * Frames received so far other than a bare Pong: proof the socket still delivers answers, not
-   * just keepalives.
-   */
-  readonly inboundDataFrames: Effect.Effect<number>;
   /** Whether a request went out after the last frame came in. */
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Fails when the socket closes. */
@@ -77,13 +70,11 @@ const make = Effect.gen(function* () {
     // The socket never reopens, so every frame counted here came from this session's one socket.
     // Counted below the frame-part join: each part of a split frame proves the socket alive.
     let inboundFrames = 0;
-    let inboundDataFrames = 0;
     let awaitingReply = false;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
-      socket.addEventListener("message", (event) => {
+      socket.addEventListener("message", () => {
         inboundFrames += 1;
-        if (event.data !== PONG_FRAME) inboundDataFrames += 1;
         awaitingReply = false;
       });
       return socket;
@@ -154,7 +145,6 @@ const make = Effect.gen(function* () {
       ready: probe,
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
-      inboundDataFrames: Effect.sync(() => inboundDataFrames),
       awaitingReply: Effect.sync(() => awaitingReply),
       closed: Deferred.await(disconnected),
     } satisfies RpcSession;
