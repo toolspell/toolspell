@@ -15,6 +15,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -72,10 +73,39 @@ const UNREACHABLE: ConnectionView = { access: { status: "unreachable" }, connect
 const sameScopes = (a: ReadonlyArray<AuthScope>, b: ReadonlyArray<AuthScope>) =>
   a.length === b.length && a.every((scope, index) => scope === b[index]);
 
+/** The connection dropped while signing out; `sessionLive` tells whether the re-check found the session. */
+export class SignOutUncertainError extends Schema.TaggedError<SignOutUncertainError>()(
+  "SignOutUncertainError",
+  { sessionLive: Schema.Boolean },
+) {
+  override get message() {
+    return this.sessionLive
+      ? "The server did not sign you out. Try again."
+      : "Could not confirm the sign-out. Check the connection and try again.";
+  }
+}
+
+/** What a supervisor state says about a session whose sign-out was cut off, once it says anything. */
+const sessionAfterSignOut = (
+  state: SupervisorConnectionState,
+  signedOutGeneration: number,
+): "ended" | "live" | "unknown" | undefined => {
+  switch (state.phase) {
+    case "connected":
+      return state.generation > signedOutGeneration ? "live" : undefined;
+    case "blocked":
+      return state.lastFailure?._tag === "ConnectionUnpairedError" ? "ended" : "unknown";
+    case "backoff":
+      return state.lastFailure === null ? undefined : "unknown";
+    case "connecting":
+      return undefined;
+  }
+};
+
 /**
- * What the UI shows for a supervisor state. Unchanged answers keep their identity. After a
- * sign-out, nothing up to `signedOutGeneration` counts as paired: the app leaves at once, even
- * when the server cannot be reached to say so, and the next session decides.
+ * What the UI shows for a supervisor state. Unchanged answers keep their identity. After an
+ * answered sign-out, nothing up to `signedOutGeneration` counts as paired: the app leaves at once,
+ * even when the server cannot be reached to say so, and the next session decides.
  */
 export const presentConnection = (
   previous: ConnectionView,
@@ -575,11 +605,29 @@ export const makeToolspellAtoms = <ER>(
         Effect.gen(function* () {
           const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
           const { generation } = yield* SubscriptionRef.get(supervisor.state);
-          // The server ends the session and then its socket, which can drop the answer.
-          yield* client("auth.signOut", undefined).pipe(
-            Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.void),
+          // The server ends the session and then its socket, which can drop the answer, or the
+          // socket dropped first. Only the session check tells which.
+          const answered = yield* client("auth.signOut", undefined).pipe(
+            Effect.as(true),
+            Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.succeed(false)),
           );
-          registry.set(signedOutAtom, { supervisor, generation });
+          if (answered) {
+            registry.set(signedOutAtom, { supervisor, generation });
+            return;
+          }
+          yield* supervisor.retryNow;
+          const verdict = yield* SubscriptionRef.changes(supervisor.state).pipe(
+            Stream.filterMap((state) => {
+              const found = sessionAfterSignOut(state, generation);
+              return found === undefined ? Result.failVoid : Result.succeed(found);
+            }),
+            Stream.runHead,
+          );
+          // The session check found it ended: the pairing screen is already the answer.
+          if (Option.getOrUndefined(verdict) === "ended") return;
+          return yield* new SignOutUncertainError({
+            sessionLive: Option.getOrUndefined(verdict) === "live",
+          });
         }),
       );
     }),
