@@ -96,12 +96,14 @@ describe("countDir", () => {
           { id: "M0001", cat: "CORRECTION" },
           { id: "M0003", cat: "SCOPE_DOWN" },
           { id: "M0002", cat: "INVENTED" },
+          { id: "M9999", cat: "PRAISE" },
         ]
           .map((tag) => JSON.stringify(tag))
           .join("\n") + "\nbroken line\n",
       );
       const report = countDir(dir);
       expect(report).toContain("Messages: 4. Tagged messages: 3 (75 %). Tags: 4.");
+      expect(report).toContain("WARNING: 1 tags name unknown message ids and are not counted.");
       expect(report).toContain("WARNING: no tags for chunk-02");
       expect(report).toContain("WARNING: categories outside the brief: INVENTED");
       expect(report).toContain("| SCOPE_DOWN | 2 | 50 % |");
@@ -129,5 +131,26 @@ describe("resolveFolders", () => {
       expect(names(["/w/a*"])).toEqual(["-w-a", "-w-a-b"]);
       expect(names(["/w/missing"])).toEqual([]);
     });
+  });
+
+  it("judges the exclusion on the part after the entry, not on the entry itself", () => {
+    withDir((root) => {
+      for (const name of ["-probe-a", "-probe-a-b", "-probe-a-probe-1"])
+        NodeFS.mkdirSync(NodePath.join(root, name));
+      expect(
+        resolveFolders(["/probe/a*"], root).map((folder) => NodePath.basename(folder)),
+      ).toEqual(["-probe-a", "-probe-a-b"]);
+    });
+  });
+});
+
+describe("parseRange", () => {
+  it.each([["2026-02-30"], ["2026-13-01"], ["2026-00-10"], ["2026-1-1"]])("rejects %s", (date) => {
+    expect(() => parseRange(date, undefined)).toThrow();
+  });
+
+  it("rejects a start after the end and accepts a one-day range", () => {
+    expect(() => parseRange("2026-01-06", "2026-01-05")).toThrow("after");
+    expect(() => parseRange("2026-01-05", "2026-01-05")).not.toThrow();
   });
 });

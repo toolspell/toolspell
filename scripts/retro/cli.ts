@@ -44,7 +44,9 @@ const write = (name: string, text: string) => {
 
 if (command === "extract") {
   const { rows, sessions, chunks } = extract(sessionFiles(folders), range);
+  // Message ids restart at M0001 every run, so tags of an earlier extraction must not survive.
   NodeFS.rmSync(NodePath.join(out, "chunks"), { recursive: true, force: true });
+  NodeFS.rmSync(NodePath.join(out, "tags"), { recursive: true, force: true });
   chunks.forEach((chunk, index) =>
     write(`chunks/chunk-${String(index + 1).padStart(2, "0")}.md`, chunk),
   );
@@ -53,9 +55,14 @@ if (command === "extract") {
     `folders ${folders.length} | sessions with messages ${sessions} | maintainer messages ${rows.length} | chunks ${chunks.length}\nwritten to ${out}/chunks`,
   );
 } else if (command === "count") {
-  const report = countDir(out);
-  write("funnel.md", `${report}\n`);
-  console.log(report);
+  if (!NodeFS.existsSync(NodePath.join(out, "chunks"))) {
+    console.error(`No chunks in ${out}. Run extract first, with the same --out.`);
+    process.exitCode = 1;
+  } else {
+    const report = countDir(out);
+    write("funnel.md", `${report}\n`);
+    console.log(report);
+  }
 } else if (command === "usage") {
   const report = usageReport(
     sessionFiles(folders).map(readLines),

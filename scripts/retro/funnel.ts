@@ -203,7 +203,9 @@ const countReport = (
   tagsByChunk: ReadonlyMap<string, ReadonlyArray<Tag>>,
   chunkNames: ReadonlyArray<string>,
 ) => {
-  const tags = [...tagsByChunk.values()].flat();
+  const allTags = [...tagsByChunk.values()].flat();
+  const tags = allTags.filter((tag) => days.has(tag.id));
+  const stray = allTags.length - tags.length;
   const tagged = new Set(tags.map((tag) => tag.id));
   const byCat = new Map<string, number>();
   for (const tag of tags) byCat.set(tag.cat, (byCat.get(tag.cat) ?? 0) + 1);
@@ -216,6 +218,7 @@ const countReport = (
     ...(missing.length > 0
       ? [`WARNING: no tags for ${missing.join(", ")}; rerun those taggers.`]
       : []),
+    ...(stray > 0 ? [`WARNING: ${stray} tags name unknown message ids and are not counted.`] : []),
     ...(unknown.length > 0
       ? [`WARNING: categories outside the brief: ${unknown.join(", ")}.`]
       : []),

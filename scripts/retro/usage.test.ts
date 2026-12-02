@@ -77,4 +77,15 @@ describe("usage", () => {
     expect(report).toContain("| sonnet | 1 |");
     expect(report).toContain("| Bash:check:changed | 1 | 1 |");
   });
+
+  it("counts only the lines inside the range of a session that spans its boundary", () => {
+    const spanning = [
+      call("e", "claude-opus-x", 1, 100, "2026-01-04T12:00:00Z"),
+      call("f", "claude-opus-x", 1, 200, "2026-01-05T12:00:00Z"),
+      call("g", "claude-opus-x", 1, 400, "2026-01-06T12:00:00Z"),
+    ];
+    const report = usageReport([spanning], [], parseRange("2026-01-05", "2026-01-05"));
+    expect(report).toContain("Main sessions: 1, 1 calls,");
+    expect(report).toContain("cache read 0,0 M");
+  });
 });

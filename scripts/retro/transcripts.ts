@@ -59,7 +59,9 @@ export const resolveFolders = (
     if (!entry.endsWith("*")) return [NodePath.join(root, folderName(entry))];
     const prefix = folderName(entry.slice(0, -1));
     return names
-      .filter((name) => name.startsWith(prefix) && !EXCLUDED_PREFIX_MATCH.test(name))
+      .filter(
+        (name) => name.startsWith(prefix) && !EXCLUDED_PREFIX_MATCH.test(name.slice(prefix.length)),
+      )
       .map((name) => NodePath.join(root, name));
   });
   return [...new Set(folders)].filter((folder) => NodeFS.existsSync(folder));
@@ -105,12 +107,19 @@ export const parseRange = (from: string | undefined, to: string | undefined): Da
   const day = (text: string, end: boolean) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw new Error(`Date must be YYYY-MM-DD: ${text}`);
     const [y = 0, m = 1, d = 1] = text.split("-").map(Number);
-    return end ? new Date(y, m - 1, d + 1) : new Date(y, m - 1, d);
+    const start = new Date(2000, m - 1, d);
+    start.setFullYear(y);
+    if (start.getFullYear() !== y || start.getMonth() !== m - 1 || start.getDate() !== d) {
+      throw new Error(`Not a calendar date: ${text}`);
+    }
+    return end ? new Date(y, m - 1, d + 1) : start;
   };
-  return {
+  const range = {
     from: from === undefined ? new Date(0) : day(from, false),
     to: to === undefined ? new Date(8.64e15) : day(to, true),
   };
+  if (range.from >= range.to) throw new Error(`--from ${from} is after --to ${to}`);
+  return range;
 };
 
 export const inRange = (timestamp: string, range: DateRange) => {

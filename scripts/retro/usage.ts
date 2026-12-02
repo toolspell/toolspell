@@ -120,16 +120,23 @@ const mega = (n: number) => `${(n / 1e6).toFixed(1).replace(".", ",")} M`;
 const quantile = (sorted: ReadonlyArray<number>, q: number) =>
   sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0;
 
-const inUsageRange = (usage: FileUsage, range: DateRange) =>
-  usage.first !== undefined && inRange(usage.first, range);
+// A session can span the range boundary, so count its lines inside the range, not whole files.
+const usageIn = (files: ReadonlyArray<ReturnType<typeof readLines>>, range: DateRange) =>
+  files
+    .map((lines) =>
+      readUsage(
+        lines.filter((line) => line.timestamp !== undefined && inRange(line.timestamp, range)),
+      ),
+    )
+    .filter((usage) => usage.first !== undefined);
 
 export const usageReport = (
   mainFiles: ReadonlyArray<ReturnType<typeof readLines>>,
   subFiles: ReadonlyArray<ReturnType<typeof readLines>>,
   range: DateRange,
 ) => {
-  const main = mainFiles.map(readUsage).filter((u) => inUsageRange(u, range));
-  const subs = subFiles.map(readUsage).filter((u) => inUsageRange(u, range));
+  const main = usageIn(mainFiles, range);
+  const subs = usageIn(subFiles, range);
   const contexts = main.flatMap((u) => u.contexts).toSorted((a, b) => a - b);
   const subMinutes = subs.reduce((total, u) => total + minutes(u), 0);
   const byFamily = new Map<
