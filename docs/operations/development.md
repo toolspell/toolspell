@@ -290,7 +290,9 @@ CodeRabbit reviews a PR when it opens and then only when asked, so a review loop
 round unless someone asks again:
 
 - After the push that fixes a round's findings, ask for the next round with a `@coderabbitai review`
-  comment. It reviews only what changed since its last review.
+  comment. It reviews only what changed since its last review. An owner following the
+  [own-pr](../../.agents/skills/own-pr/SKILL.md) skill asks once, on the final head, and only when
+  a fix push changed behavior or its verdict still requests changes.
 - Answer each finding in its own thread: fixed in `<sha>`, declined with the reason, or moved to
   `#<issue>`. A summary comment does not replace the thread replies. When CodeRabbit groups several
   findings in one thread, answer each finding by its title in that one thread.
