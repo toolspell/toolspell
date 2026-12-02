@@ -59,6 +59,6 @@ come from the dev runner.
 
 ## Origins
 
-No server origin goes into the web bundle ([AGENTS.md rule 3](../../AGENTS.md#four-ways-to-hurt-yourself)).
+No server origin goes into the web bundle ([AGENTS.md rule 3](../../AGENTS.md#ways-to-hurt-yourself)).
 The web Vite config reads its ports and host from the dev runner for its own proxy and bundles
 none of them.

@@ -34,7 +34,7 @@ reaches it the same way.
 
 The [glossary](docs/internals/glossary.md) has the full vocabulary.
 
-## Four ways to hurt yourself
+## Ways to hurt yourself
 
 You may be running inside a live Toolspell or T3 Code instance, controlled remotely. Be careful
 with data, dev servers, and processes that may belong to the session you run in.
@@ -52,7 +52,9 @@ with data, dev servers, and processes that may belong to the session you run in.
    `/health`, and `/.well-known/toolspell`. A baked localhost silently breaks every remote browser.
 4. **Standing in your own way.** A hook or deny rule applies to your own session as soon as its
    config exists. Build and test a guard in a scratch directory with its own config, enable it in
-   the checkout last, and never route around one that blocks you; say so instead.
+   the checkout last, and never route around one that blocks you; say so instead. Changed
+   instructions, skills and roles load only in a new session: decide on purpose whether to follow
+   the new text yourself right away, and say which you did.
 
 ## Hit every surface
 
@@ -185,10 +187,10 @@ Most code changes need no doc change; agents can read the code.
 
 - `AGENTS.md` and skill and role descriptions load in every session. Add a rule only if it
   changes behavior often, and put details behind a link. Propose a new or changed rule to the
-  maintainer before making it; a correction that keeps an existing sentence true needs no proposal, and follow [Agent context](docs/internals/agent-context.md) for
-  where it belongs. Their bytes are budgeted in `scripts/agent-context-budget.json`; growth needs
-  the maintainer's OK. A changed skill description or eval case needs a fresh
-  [skill eval](evals/README.md) receipt.
+  maintainer before making it; a correction that keeps an existing sentence true needs no
+  proposal, and follow [Agent context](docs/internals/agent-context.md) for where it belongs. Their
+  bytes are budgeted in `scripts/agent-context-budget.json`; growth needs the maintainer's OK. A
+  changed skill description or eval case needs a fresh [skill eval](evals/README.md) receipt.
 - `docs/internals/`: decisions and their reasons, cross-component constraints, traps the source
   hides. Ask what a maintainer would get wrong without it; if the code answers that, leave it out.
   A reason local to one spot goes in a code comment.

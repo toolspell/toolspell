@@ -234,10 +234,12 @@ without a Surfaces section, so edit it in right after). With several
 commits they take the branch name, so it reminds you to give the PR its title. The open PR's body
 must have a `## Surfaces` section (the PR template has it) that says what you checked, or "none
 needed"; the `PR title` check enforces it too, except for bot PRs. When the change grows
-`scripts/agent-context-budget.json`, it notes that the PR needs the `pr:agent-context-increase`
-label. It ends with at most five `remember:` lines chosen by what changed (docs, agent
-instructions, contracts) and by an open PR, which the push takes `pr:merge-ready` from; no line
-means nothing to recall.
+`scripts/agent-context-budget.json`, it says to open the PR with the `pr:agent-context-increase`
+label (`gh pr create --label pr:agent-context-increase`), since the `Agent context budget` run
+that opens with the PR is the one that counts; with an open PR that lacks the label it fails. It
+ends with at most five `remember:` lines chosen by what changed (docs, agent instructions,
+contracts, workflows and `.github/scripts`) and by an open PR, which the push takes
+`pr:merge-ready` from; the first five by priority win, and no line means nothing to recall.
 
 The pre-commit hook formats and lints staged files. The pre-push hook runs only that title and body check
 (`node scripts/check-changed.ts --title-only`) when the push includes the checked-out branch, not

@@ -13,6 +13,7 @@ import {
   budgetNote,
   multiCommitNote,
   openPr,
+  prMergeBase,
   titleProblems,
 } from "./lib/pr-rules.ts";
 import { reminders } from "./lib/reminders.ts";
@@ -113,7 +114,7 @@ const run = (step: Step) =>
  */
 const checkTitles = (mergeBase: string, onBase: boolean) => {
   if (onBase || git(root, ["branch", "--show-current"]).trim() === "") {
-    return { failed: [], hasOpenPr: false };
+    return { failed: [], hasOpenPr: false, labels: undefined, base: undefined };
   }
   const pr = openPr(root);
   const prTitle = pr?.title;
@@ -121,7 +122,12 @@ const checkTitles = (mergeBase: string, onBase: boolean) => {
   for (const problem of problems) process.stdout.write(`check:changed: ${problem}\n`);
   const note = prTitle === undefined ? multiCommitNote(root, mergeBase) : undefined;
   if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
-  return { failed: failedRules(problems), hasOpenPr: pr !== undefined };
+  return {
+    failed: failedRules(problems),
+    hasOpenPr: pr !== undefined,
+    labels: pr?.labels,
+    base: pr?.baseRefName,
+  };
 };
 
 const main = async () => {
@@ -132,9 +138,12 @@ const main = async () => {
     return;
   }
   if (notice !== undefined) process.stdout.write(`check:changed: ${notice}.\n`);
-  const { failed: failedPrRules, hasOpenPr } = checkTitles(mergeBase, notice !== undefined);
-  const note = budgetNote(root, mergeBase, files);
-  if (note !== undefined) process.stdout.write(`check:changed: ${note}\n`);
+  const titles = checkTitles(mergeBase, notice !== undefined);
+  const { hasOpenPr } = titles;
+  const failedPrRules = [...titles.failed];
+  const note = budgetNote(root, prMergeBase(root, titles.base, mergeBase), files, titles.labels);
+  if (note !== undefined) process.stdout.write(`check:changed: ${note.text}\n`);
+  if (note?.failed) failedPrRules.push("Agent context budget");
   // Commits only: uncommitted changes are scanned by the commit hook, and gitleaks scans one
   // directory or a git range, not a file list. Commits that add and remove a secret net no files.
   const secrets: Step = {

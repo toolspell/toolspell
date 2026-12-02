@@ -13,20 +13,46 @@ export const BUDGET_LABEL = "pr:agent-context-increase";
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   NodeChildProcess.execFileSync("git", args, { cwd, encoding: "utf8" });
 
-/** The open PR's title and body for the current branch, or undefined without a PR, `gh`, or a network. */
+/** The open PR's title, body and label names for the current branch, or undefined without a PR, `gh`, or a network. */
 export const openPr = (cwd: string) => {
   try {
     const json = NodeChildProcess.execFileSync(
       "gh",
-      ["pr", "view", "--json", "title,body,state", "--jq", 'select(.state == "OPEN")'],
+      [
+        "pr",
+        "view",
+        "--json",
+        "title,body,state,labels,baseRefName",
+        "--jq",
+        'select(.state == "OPEN")',
+      ],
       { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 },
     ).trim();
     if (json === "") return undefined;
-    const { title, body } = JSON.parse(json) as { title: string; body: string };
-    return { title, body };
+    const { title, body, labels, baseRefName } = JSON.parse(json) as {
+      title: string;
+      body: string;
+      baseRefName: string;
+      labels: ReadonlyArray<{ name: string }>;
+    };
+    return { title, body, baseRefName, labels: labels.map((label) => label.name) };
   } catch {
     return undefined;
   }
+};
+
+/**
+ * What the PR is judged against: the merge base with its own base branch, as CI's `HEAD^1` is, so a
+ * stack layer does not answer for the layers below it. Falls back to `mergeBase` (against main).
+ */
+export const prMergeBase = (cwd: string, baseRefName: string | undefined, mergeBase: string) => {
+  if (baseRefName === undefined) return mergeBase;
+  for (const ref of [`origin/${baseRefName}`, baseRefName]) {
+    try {
+      return git(cwd, ["merge-base", "HEAD", ref]).trim();
+    } catch {}
+  }
+  return mergeBase;
 };
 
 /** Problems with the open PR's body, as the `PR title` check judges it. */
@@ -73,7 +99,17 @@ export const budgetGrowth = (base: string | undefined, head: string | undefined)
   });
 };
 
-export const budgetNote = (cwd: string, mergeBase: string, files: ReadonlyArray<string>) => {
+/**
+ * What the budget file's growth means for the PR: the label is only useful before the first run of
+ * `Agent context budget`, so with no PR yet the note says to open it with the label, and an open PR
+ * without it fails. `prLabels` is undefined while no PR is open.
+ */
+export const budgetNote = (
+  cwd: string,
+  mergeBase: string,
+  files: ReadonlyArray<string>,
+  prLabels?: ReadonlyArray<string>,
+): { text: string; failed: boolean } | undefined => {
   if (!files.includes(BUDGET)) return undefined;
   const show = (ref: string) => {
     try {
@@ -88,12 +124,22 @@ export const budgetNote = (cwd: string, mergeBase: string, files: ReadonlyArray<
   try {
     grown = budgetGrowth(show(mergeBase), head);
   } catch (error) {
-    if (error instanceof SyntaxError) return `${BUDGET} is not valid JSON: ${error.message}`;
+    if (error instanceof SyntaxError) {
+      return { text: `${BUDGET} is not valid JSON: ${error.message}`, failed: false };
+    }
     throw error;
   }
-  return grown.length === 0
+  if (grown.length === 0) return undefined;
+  const grew = `agent context grew (${grown.join(", ")})`;
+  if (prLabels === undefined) {
+    return {
+      text: `${grew}: open the PR with the label, gh pr create --label ${BUDGET_LABEL}; added after the first run, it leaves a red Agent context budget run.`,
+      failed: false,
+    };
+  }
+  return prLabels.includes(BUDGET_LABEL)
     ? undefined
-    : `agent context grew (${grown.join(", ")}): the PR needs the label ${BUDGET_LABEL}.`;
+    : { text: `${grew}: the open PR needs the label ${BUDGET_LABEL}.`, failed: true };
 };
 
 /** Before a PR exists, several commits mean `--fill` and `--auto` would title it by branch name. */
