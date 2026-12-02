@@ -304,20 +304,25 @@ const make = Effect.gen(function* () {
       RETURNING id
     `);
     // SQL cannot decode a payload, and `retryFailed` refuses these rows, so no admin clears them.
-    const failed = yield* sql<{ readonly id: number; readonly payload: string }>`
-      SELECT id, payload FROM outbox WHERE status = 'failed' AND completed_at < ${cutoff}
-    `;
-    const undecodable: Array<number> = [];
-    for (const row of failed) {
-      if (Exit.isFailure(yield* Effect.exit(decodeEffect(row.payload)))) undecodable.push(row.id);
-    }
-    if (undecodable.length === 0) return settled;
     let deleted = 0;
-    for (let start = 0; start < undecodable.length; start += PRUNE_BATCH_SIZE) {
-      const ids = undecodable.slice(start, start + PRUNE_BATCH_SIZE);
-      deleted += (yield* sql`
-        DELETE FROM outbox WHERE status = 'failed' AND id IN ${sql.in(ids)} RETURNING id
-      `).length;
+    let after = 0;
+    while (true) {
+      const page = yield* sql<{ readonly id: number; readonly payload: string }>`
+        SELECT id, payload FROM outbox
+        WHERE status = 'failed' AND completed_at < ${cutoff} AND id > ${after}
+        ORDER BY id LIMIT ${PRUNE_BATCH_SIZE}
+      `;
+      const undecodable: Array<number> = [];
+      for (const row of page) {
+        if (Exit.isFailure(yield* Effect.exit(decodeEffect(row.payload)))) undecodable.push(row.id);
+      }
+      if (undecodable.length > 0) {
+        deleted += (yield* sql`
+          DELETE FROM outbox WHERE status = 'failed' AND id IN ${sql.in(undecodable)} RETURNING id
+        `).length;
+      }
+      if (page.length < PRUNE_BATCH_SIZE) break;
+      after = page[page.length - 1]!.id;
       yield* Effect.yieldNow;
     }
     return settled + deleted;
