@@ -13,7 +13,8 @@ if not, where it goes instead. A maintainer audits the whole file against it wit
 - [`scripts/agent-context-budget.json`](../../scripts/agent-context-budget.json) records their
   bytes, and the agent-docs test keeps it equal to what is measured. The `Agent context budget`
   check fails a PR that raises a value or adds a key until a maintainer adds the
-  `pr:agent-context-increase` label.
+  `pr:agent-context-increase` label. Open the PR with it: a run that started without it stays red
+  until the label event reruns the check.
 
 ## Propose first
 

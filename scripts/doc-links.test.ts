@@ -202,6 +202,10 @@ describe("doc links", () => {
     ["docs/internals/testing.md", "../../SECURITY.md#reporting", false],
     ["docs/internals/testing.md", "../operations/development.md", true],
     ["docs/internals/testing.md", "../../../outside.md", false],
+    ["AGENTS.md", "#documentation", true],
+    ["AGENTS.md", "#ways-to-hurt-yourself", true],
+    ["AGENTS.md", "#four-ways-to-hurt-yourself", false],
+    ["docs/internals/configuration.md", "../../AGENTS.md#documentation", true],
   ])("from %s resolves %s (ok: %s)", (from, target, ok) => {
     expect(checkRelative(from, target) === undefined).toBe(ok);
   });

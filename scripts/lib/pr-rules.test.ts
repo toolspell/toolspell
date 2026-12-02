@@ -73,10 +73,16 @@ describe("budgetNote", () => {
     const base = fixture.commit("chore: base", budget, '{"agentsMdBytes":10}');
     NodeFS.writeFileSync(NodePath.join(fixture.dir, budget), '{"agentsMdBytes":12}');
 
-    assert.include(budgetNote(fixture.dir, base, [budget]), BUDGET_LABEL);
-    assert.strictEqual(budgetNote(fixture.dir, base, ["other.ts"]), undefined);
+    const before = budgetNote(fixture.dir, base, [budget]);
+    assert.include(before?.text, `gh pr create --label ${BUDGET_LABEL}`);
+    assert.isFalse(before?.failed);
+    const unlabeled = budgetNote(fixture.dir, base, [budget], ["pr:fast-lane"]);
+    assert.include(unlabeled?.text, `needs the label ${BUDGET_LABEL}`);
+    assert.isTrue(unlabeled?.failed);
+    assert.isUndefined(budgetNote(fixture.dir, base, [budget], [BUDGET_LABEL]));
+    assert.isUndefined(budgetNote(fixture.dir, base, ["other.ts"]));
     NodeFS.writeFileSync(NodePath.join(fixture.dir, budget), '{"agentsMdBytes":');
-    assert.include(budgetNote(fixture.dir, base, [budget]), "is not valid JSON");
+    assert.include(budgetNote(fixture.dir, base, [budget])?.text, "is not valid JSON");
   });
 });
 
