@@ -5,6 +5,7 @@ import {
   offsetFor,
   parseArgs,
   resolvePorts,
+  terminateGroup,
   type DevPorts,
   type PortProbes,
   type WebPortBusy,
@@ -28,6 +29,7 @@ describe("offsetFor", () => {
       mode: "dev",
       homeDir: "/tmp/x",
       host: undefined,
+      memoryLimitGb: undefined,
       desktop: undefined,
       auditEnv: false,
       keepSecretEnv: false,
@@ -41,11 +43,14 @@ describe("offsetFor", () => {
         "--background",
         "--audit-env",
         "--keep-secret-env",
+        "--memory-limit-gb",
+        "0",
       ]),
       {
         mode: "dev:desktop",
         homeDir: undefined,
         host: "h",
+        memoryLimitGb: 0,
         desktop: "background",
         auditEnv: true,
         keepSecretEnv: true,
@@ -53,6 +58,37 @@ describe("offsetFor", () => {
     );
     assert.throws(() => parseArgs(["dev", "--help"]));
     assert.throws(() => parseArgs(["dev", "--home-dir"]));
+    for (const limit of ["-1", "1.5", "8GB", "", "99999999999999999999"]) {
+      assert.throws(() => parseArgs(["dev", "--memory-limit-gb", limit]), /Usage/, limit);
+    }
+  });
+});
+
+describe("terminateGroup", () => {
+  it.each<[string, number, ReadonlyArray<string>]>([
+    ["a group that exits on the signal gets nothing more", 300, ["SIGINT@0"]],
+    ["a member that outlives the wait is killed", Infinity, ["SIGINT@0", "SIGKILL@1500"]],
+  ])("%s", async (_name, exitsAfterMs, expected) => {
+    let now = 0;
+    let killed = false;
+    const sent: Array<string> = [];
+    await terminateGroup(
+      {
+        isAlive: () => !killed && now < exitsAfterMs,
+        signal: (signal) => {
+          sent.push(`${signal}@${now}`);
+          if (signal === "SIGKILL") killed = true;
+        },
+      },
+      "SIGINT",
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      },
+    );
+    assert.deepStrictEqual(sent, expected);
   });
 });
 

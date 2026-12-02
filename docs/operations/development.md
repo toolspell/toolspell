@@ -73,7 +73,17 @@ checksummed download. If that download fails, for example behind a proxy, fix th
   ([Architecture](../internals/overview.md#durable-intent-and-side-effects)), so a dev home from
   before such a change fails its snapshots, or silently skips old events and effects. Stop its server and move
   `userdata/state.sqlite`, `-wal` and `-shm` out of the home, then pair again. Leave
-  `server.lock.sqlite` and `secrets` in place.
+  `server.lock.sqlite`, `dev-runner.sqlite`, `dev-runner-owner.txt` and `secrets` in place.
+- One dev runner owns a home at a time: `dev`, `dev:server` and `dev:desktop` lock
+  `userdata/dev-runner.sqlite` before they print the line above, and a second one exits without
+  starting anything, naming the owner's PID, mode and ports. Stop it, or pass `--home-dir` for a
+  separate home. `dev:web` takes no lock, since it joins the server that holds it. On macOS and
+  Linux, stopping the runner signals its whole process group and kills what still runs 1.5
+  seconds later.
+- On Linux the runner stops its servers and exits non-zero once their process tree holds more RAM
+  plus swap than its memory limit, checked every 30 seconds. The limit defaults to half of RAM, at
+  most 16 GiB; `--memory-limit-gb <n>` or `TOOLSPELL_DEV_MEMORY_LIMIT_GB` sets it, and `0` turns
+  it off.
 - Ports derive from the checkout path, so each worktree keeps the same ports across restarts and
   parallel worktrees do not collide. A busy port shifts the ports that mode binds to the next free
   set, so read the real ones from the line above. `dev:web` binds only Vite and proxies to the
