@@ -14,8 +14,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -544,52 +546,69 @@ describe("subscriptions", () => {
 
   it.effect("a resume whose next page was pruned sends a snapshot instead, then live", () =>
     Effect.gen(function* () {
-      const sink = yield* EventSink;
-      const commit = (events: ReadonlyArray<DomainEvent>) =>
-        sink.commit({ receipt: Option.none(), events, effects: [] });
-      const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
-      yield* commit(queuedIds("a", 300).map(queued));
-      // Marks the head; the pass a replay window later prunes through it.
-      yield* sink.pruneHistory;
-      yield* TestClock.adjust(REPLAY_WINDOW);
-      // The second page reads ahead of the client, so the race lands as that read starts. Tests
-      // share one connection, so it runs inside the page's transaction rather than beside it.
-      let reads = 0;
-      let raced: EventSequence | undefined;
-      let deletedEvents = 0;
-      const racingSink = EventSink.of({
-        ...sink,
-        replayBounds: Effect.suspend(() =>
-          reads++ === 1
-            ? Effect.gen(function* () {
-                // Buffered live while the snapshot covers it, so it must not come again.
-                raced = yield* commit([queued("raced")]);
-                deletedEvents = (yield* sink.pruneHistory).deletedEvents;
-                return yield* sink.replayBounds;
-              }).pipe(Effect.orDie)
-            : sink.replayBounds,
-        ),
-      });
-      const jobs = yield* pullJobs(cursor).pipe(
-        Effect.provide(
-          Layer.fresh(subscriptionsLayer).pipe(Layer.provide(Layer.succeed(EventSink, racingSink))),
-        ),
-      );
-      const first = yield* jobs.next;
-      const snapshot = yield* jobs.next;
-      assert.isAbove(deletedEvents, 0);
-      yield* commit([queued("live")]);
-      const live = yield* jobs.through("live");
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // On a file, pages run on the reader worker beside the writer, as in production.
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-resume-" });
+      const database = {
+        homeDir: stateDir,
+        stateDir,
+        secretsDir: path.join(stateDir, "secrets"),
+        databasePath: path.join(stateDir, "state.sqlite"),
+      };
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink;
+        const commit = (events: ReadonlyArray<DomainEvent>) =>
+          sink.commit({ receipt: Option.none(), events, effects: [] });
+        const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
+        yield* commit(queuedIds("a", 300).map(queued));
+        // Marks the head; the pass a replay window later prunes through it.
+        yield* sink.pruneHistory;
+        yield* TestClock.adjust(REPLAY_WINDOW);
+        // The second page is read ahead of the client; it waits at its start for the race.
+        const secondPage = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let reads = 0;
+        const gatedSink = EventSink.of({
+          ...sink,
+          replayBounds: Effect.suspend(() =>
+            reads++ === 1
+              ? Deferred.succeed(secondPage, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(sink.replayBounds),
+                )
+              : sink.replayBounds,
+          ),
+        });
+        const jobs = yield* pullJobs(cursor).pipe(
+          Effect.provide(
+            Layer.fresh(subscriptionsLayer).pipe(
+              Layer.provide(Layer.succeed(EventSink, gatedSink)),
+            ),
+          ),
+        );
+        const first = yield* Effect.forkChild(jobs.next);
+        yield* Deferred.await(secondPage);
+        // Buffered live while the snapshot covers it, so it must not come again.
+        const raced = yield* commit([queued("raced")]);
+        const { deletedEvents } = yield* sink.pruneHistory;
+        yield* Deferred.succeed(release, undefined);
+        const firstPage = yield* Fiber.join(first);
+        const snapshot = yield* jobs.next;
+        assert.isAbove(deletedEvents, 0);
+        yield* commit([queued("live")]);
+        const live = yield* jobs.through("live");
 
-      assert.deepStrictEqual(itemJobIds(first!), queuedIds("a", 256));
-      assert.deepStrictEqual(
-        snapshot?.type === "snapshot"
-          ? [snapshot.sequence, snapshot.jobs.map((job) => job.id).toSorted()]
-          : [],
-        [raced, [...queuedIds("a", 300), "raced"].toSorted()],
-      );
-      assert.deepStrictEqual(live.map(itemJobIds), [["live"]]);
-    }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
+        assert.deepStrictEqual(itemJobIds(firstPage!), queuedIds("a", 256));
+        assert.deepStrictEqual(
+          snapshot?.type === "snapshot"
+            ? [snapshot.sequence, snapshot.jobs.map((job) => job.id).toSorted()]
+            : [],
+          [raced, [...queuedIds("a", 300), "raced"].toSorted()],
+        );
+        assert.deepStrictEqual(live.map(itemJobIds), [["live"]]);
+      }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner, database)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 

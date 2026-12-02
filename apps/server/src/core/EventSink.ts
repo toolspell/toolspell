@@ -1,3 +1,4 @@
+// Adapted from T3 Code (MIT): apps/server/src/persistence/OrchestrationEventStore.ts (paged reads).
 import {
   CommandId,
   DomainEvent,

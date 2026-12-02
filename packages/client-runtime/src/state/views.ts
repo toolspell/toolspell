@@ -5,7 +5,9 @@ import {
   type EventEnvelope,
   type EventSequence,
   type Job,
+  type JobId,
   type JobProgressFrame,
+  type JobProgressUpdate,
   type JobsStreamItem,
   type Workspace,
   type WorkspaceId,
@@ -24,6 +26,8 @@ export interface JobsView {
   readonly sequence: EventSequence | undefined;
   readonly workspaceId: WorkspaceId;
   readonly jobs: ReadonlyArray<Job>;
+  /** Progress for jobs whose events have not arrived yet, held until they do. */
+  readonly earlyProgress: ReadonlyMap<JobId, JobProgressUpdate>;
 }
 
 export const emptyWorkspacesView: WorkspacesView = {
@@ -35,6 +39,7 @@ export const emptyJobsView = (workspaceId: WorkspaceId): JobsView => ({
   sequence: undefined,
   workspaceId,
   jobs: [],
+  earlyProgress: new Map(),
 });
 
 /**
@@ -85,26 +90,47 @@ export const applyWorkspacesItem = (
   return next ? { ...view, workspaces: next.items, sequence: next.sequence } : view;
 };
 
+const withProgress = (job: Job, update: Pick<Job, "progress" | "message"> | undefined) =>
+  update === undefined ||
+  isJobSettled(job.status) ||
+  (job.progress === update.progress && job.message === update.message)
+    ? job
+    : { ...job, progress: update.progress, message: update.message };
+
 /**
- * Live progress of unsettled jobs. Progress is not an event, so the cursor stays; a frame can
- * reach a job before its start event does.
+ * Live progress of unsettled jobs. Progress is not an event, so the cursor stays. A frame can
+ * reach a job before its events do (a resume streams them in pages), so it is held until then.
  */
 const applyProgress = (view: JobsView, frame: JobProgressFrame): JobsView => {
   const updates = new Map(frame.updates.map((update) => [update.jobId, update]));
   let changed = false;
   const jobs = view.jobs.map((job) => {
     const update = updates.get(job.id);
-    if (
-      update === undefined ||
-      isJobSettled(job.status) ||
-      (job.progress === update.progress && job.message === update.message)
-    ) {
-      return job;
-    }
-    changed = true;
-    return { ...job, progress: update.progress, message: update.message };
+    updates.delete(job.id);
+    const next = withProgress(job, update);
+    if (next !== job) changed = true;
+    return next;
   });
+  if (updates.size > 0) {
+    return {
+      ...view,
+      jobs: changed ? jobs : view.jobs,
+      earlyProgress: new Map([...view.earlyProgress, ...updates]),
+    };
+  }
   return changed ? { ...view, jobs } : view;
+};
+
+/** Applies held progress to the jobs that arrived; a settled job's progress is final already. */
+const takeEarlyProgress = (view: JobsView): JobsView => {
+  if (view.earlyProgress.size === 0) return view;
+  const earlyProgress = new Map(view.earlyProgress);
+  const jobs = view.jobs.map((job) => {
+    const update = earlyProgress.get(job.id);
+    earlyProgress.delete(job.id);
+    return withProgress(job, update);
+  });
+  return earlyProgress.size === view.earlyProgress.size ? view : { ...view, jobs, earlyProgress };
 };
 
 export const applyJobsItem = (
@@ -113,10 +139,13 @@ export const applyJobsItem = (
 ): JobsView => {
   if (item.type === "progress") return applyProgress(view, item);
   if (item.type === "snapshot") {
-    return { ...view, sequence: item.sequence, jobs: item.jobs };
+    // The snapshot holds the projection's progress, which frames never update.
+    const known = new Map(view.jobs.map((job) => [job.id, job]));
+    const jobs = item.jobs.map((job) => withProgress(job, known.get(job.id)));
+    return takeEarlyProgress({ ...view, sequence: item.sequence, jobs });
   }
   const next = applyEvents(view.jobs, view.sequence, item.events, applyJobEvent, ({ event }) =>
     "jobId" in event ? event.jobId : undefined,
   );
-  return next ? { ...view, jobs: next.items, sequence: next.sequence } : view;
+  return next ? takeEarlyProgress({ ...view, jobs: next.items, sequence: next.sequence }) : view;
 };

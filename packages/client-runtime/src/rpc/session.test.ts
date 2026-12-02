@@ -1,7 +1,10 @@
 // Adapted from T3 Code (MIT): packages/client-runtime/src/rpc/session.test.ts.
-import { assert, describe, it } from "@effect/vitest";
+import { describe, it } from "@effect/vitest";
 import { EnvironmentId, PROTOCOL_VERSION } from "@toolspell/contracts";
-import { splitSocketFrame } from "@toolspell/shared/socketFrameParts";
+import {
+  SOCKET_FRAME_PARTS_QUERY_PARAM,
+  splitSocketFrame,
+} from "@toolspell/shared/socketFrameParts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -11,6 +14,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { CookieCredential } from "../authorization/credential.ts";
 import { PrimaryConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import { socketUrl } from "../connection/resolver.ts";
 import { FakeWebSocket } from "../testing/fakeSocket.ts";
 import * as RpcSession from "./session.ts";
 
@@ -25,7 +29,7 @@ const target = new PrimaryConnectionTarget({
 const prepared: PreparedConnection = {
   environmentId,
   httpBaseUrl: target.httpBaseUrl,
-  socketUrl: `ws://toolspell.test/ws?protocol=${PROTOCOL_VERSION}&frameParts=1`,
+  socketUrl: socketUrl(target.wsBaseUrl),
   scopes: ["read"],
   pairable: true,
   serverVersion: "0.0.0-test",
@@ -62,17 +66,19 @@ describe("RpcSessionFactory", () => {
 
       // Multi-byte text, so parts are sized in UTF-8 bytes and never split a surrogate pair.
       const version = "é€😀x".repeat(32 * 1024);
-      const parts = splitSocketFrame(
-        JSON.stringify({
-          _tag: "Exit",
-          requestId: request.id,
-          exit: {
-            _tag: "Success",
-            value: { version, protocolVersion: PROTOCOL_VERSION, scopes: ["read"] },
-          },
-        }),
-      );
-      assert.isAbove(parts.length, 2);
+      const frame = JSON.stringify({
+        _tag: "Exit",
+        requestId: request.id,
+        exit: {
+          _tag: "Success",
+          value: { version, protocolVersion: PROTOCOL_VERSION, scopes: ["read"] },
+        },
+      });
+      // Like the server: parts only for a client that asked for them. Whole, the frame takes
+      // longer to arrive than the ping timeout allows.
+      const parts = new URL(socket.url).searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM)
+        ? splitSocketFrame(frame)
+        : [frame];
       for (const part of parts) {
         yield* TestClock.adjust((new TextEncoder().encode(part).byteLength / 4000) * 1000);
         socket.receive(part);

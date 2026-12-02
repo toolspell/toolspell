@@ -1,3 +1,5 @@
+// Adapted from T3 Code (MIT): apps/server/src/orchestration-v2/EventSink.ts (catchUp) and
+// apps/server/src/persistence/OrchestrationEventStore.ts (paged reads).
 import {
   isWorkspaceEvent,
   WORKSPACE_EVENT_TYPES,

@@ -41,7 +41,7 @@ export class ConnectionResolver extends Context.Service<
   }
 >()("@toolspell/client-runtime/connection/resolver/ConnectionResolver") {}
 
-const socketUrl = (wsBaseUrl: string, ticket?: Redacted.Redacted<string>) => {
+export const socketUrl = (wsBaseUrl: string, ticket?: Redacted.Redacted<string>) => {
   const url = new URL(environmentEndpointUrl(wsBaseUrl, WS_PATH));
   url.searchParams.set(PROTOCOL_QUERY_PARAM, String(PROTOCOL_VERSION));
   url.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");

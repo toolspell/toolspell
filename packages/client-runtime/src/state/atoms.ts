@@ -499,8 +499,8 @@ export const makeToolspellAtoms = <ER>(
 
   /**
    * Job progress is not in the event log; it streams beside the jobs view, opened after the
-   * view's first item so its first frame lands on the snapshot. A defect or any other failure of
-   * the progress stream fails the view.
+   * view's first item. A resume can still be paging, so the view holds progress for jobs whose
+   * events come later. A defect or any other failure of the progress stream fails the view.
    */
   const withJobProgress = <E>(
     client: RpcProtocolClient,
