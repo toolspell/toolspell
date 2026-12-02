@@ -9,6 +9,7 @@ const MAX_RESTART_DELAY_MS = 10_000;
 const HEALTHY_RUN_MS = 60_000;
 const FAILURES_BEFORE_REPORT = 3;
 
+const RENDERER_RELOAD_DELAY_MS = 500;
 const RENDERER_RELOADS = 3;
 const RENDERER_RELOAD_WINDOW_MS = 60_000;
 
@@ -41,9 +42,18 @@ export const decideRestart = (failures: number, exit: ServerExit): RestartDecisi
   };
 };
 
-/** Records a renderer reload at `now` if the budget for the last minute allows one. */
-export const takeRendererReload = (reloads: ReadonlyArray<number>, now: number) => {
+/**
+ * When to reload a crashed renderer, given the times earlier reloads were scheduled for. Past the
+ * budget it waits for the oldest counted reload to leave the window instead of giving up, so a
+ * crash loop backs off but never leaves the window blank.
+ */
+export const scheduleRendererReload = (reloads: ReadonlyArray<number>, now: number) => {
   const recent = reloads.filter((time) => now - time < RENDERER_RELOAD_WINDOW_MS);
-  const allowed = recent.length < RENDERER_RELOADS;
-  return { allowed, reloads: allowed ? [...recent, now] : recent };
+  const oldest =
+    recent.length >= RENDERER_RELOADS ? recent[recent.length - RENDERER_RELOADS] : undefined;
+  const reloadInMs =
+    oldest === undefined
+      ? RENDERER_RELOAD_DELAY_MS
+      : Math.max(RENDERER_RELOAD_DELAY_MS, oldest + RENDERER_RELOAD_WINDOW_MS - now);
+  return { reloadInMs, reloads: [...recent, now + reloadInMs] };
 };

@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { SERVER_EXIT_CODE_HOME_IN_USE } from "@toolspell/contracts/desktop";
 
-import { decideRestart, takeRendererReload } from "./restartPolicy.ts";
+import { decideRestart, scheduleRendererReload } from "./restartPolicy.ts";
 
 describe("decideRestart", () => {
   it.each([
@@ -32,18 +32,38 @@ describe("decideRestart", () => {
   });
 });
 
-describe("takeRendererReload", () => {
-  it("allows three reloads a minute and frees one as the oldest ages out", () => {
-    let reloads: ReadonlyArray<number> = [];
-    for (const now of [0, 10_000, 20_000]) {
-      const taken = takeRendererReload(reloads, now);
-      assert.isTrue(taken.allowed);
-      reloads = taken.reloads;
-    }
-    assert.isFalse(takeRendererReload(reloads, 59_999).allowed);
-    assert.deepStrictEqual(takeRendererReload(reloads, 60_000), {
-      allowed: true,
-      reloads: [10_000, 20_000, 60_000],
-    });
+describe("scheduleRendererReload", () => {
+  it.each([
+    { name: "a first crash soon", before: [], now: 0, reloadInMs: 500, after: [500] },
+    {
+      name: "a fourth crash in a minute once the oldest reload ages out",
+      before: [500, 1_000, 1_500],
+      now: 1_500,
+      reloadInMs: 59_000,
+      after: [500, 1_000, 1_500, 60_500],
+    },
+    {
+      name: "a fifth crash in a minute once the next oldest ages out",
+      before: [500, 1_000, 1_500, 60_500],
+      now: 1_600,
+      reloadInMs: 59_400,
+      after: [500, 1_000, 1_500, 60_500, 61_000],
+    },
+    {
+      name: "a crash exactly a minute after the oldest reload soon",
+      before: [500, 1_000, 1_500],
+      now: 60_500,
+      reloadInMs: 500,
+      after: [1_000, 1_500, 61_000],
+    },
+    {
+      name: "a crash just before the oldest reload ages out no sooner than the delay",
+      before: [100, 200, 300],
+      now: 59_800,
+      reloadInMs: 500,
+      after: [100, 200, 300, 60_300],
+    },
+  ])("reloads after $name", ({ before, now, reloadInMs, after }) => {
+    assert.deepStrictEqual(scheduleRendererReload(before, now), { reloadInMs, reloads: after });
   });
 });

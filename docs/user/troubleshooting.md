@@ -20,9 +20,9 @@ server addresses and pairing links. Read it before you share it.
 
 ## The desktop app does not start
 
-If the app's server cannot start or keeps stopping, a window titled **Toolspell could not start**
-or **Toolspell's server keeps stopping** shows the end of the server's log, while the app keeps
-trying in the background. It closes once the server runs again. **Copy details** copies the
+If the app's server cannot start, starts slowly, or keeps stopping, a window titled **Toolspell
+could not start** or **Toolspell's server keeps stopping** shows the end of the server's log, while
+the app keeps trying or waiting in the background. It closes once the server runs again. **Copy details** copies the
 message and the log for a bug report.
 
 The full logs are in `~/Library/Logs/Toolspell` on macOS, `%APPDATA%\Toolspell\logs` on Windows,

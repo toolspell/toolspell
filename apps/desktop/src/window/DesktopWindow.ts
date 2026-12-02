@@ -19,7 +19,7 @@ import type * as Electron from "electron";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
-import { takeRendererReload } from "../backend/restartPolicy.ts";
+import { scheduleRendererReload } from "../backend/restartPolicy.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
@@ -42,7 +42,6 @@ import { REMOTE_REQUEST_URL_PATTERNS, stripDesktopOriginHeaders } from "./Remote
 /** --background in apps/web/src/styles.css, as hex. */
 const BACKGROUND = { light: "#ffffff", dark: "#0a0a0a" };
 const ERR_ABORTED = -3;
-const RENDERER_RELOAD_DELAY = Duration.millis(500);
 const RECOVERABLE_RENDERER_EXITS = new Set(["crashed", "oom", "killed", "abnormal-exit"]);
 /** A drag or resize sends a stream of events; the bounds are saved once it settles. */
 const BOUNDS_SAVE_DEBOUNCE = Duration.millis(500);
@@ -420,17 +419,21 @@ const make = Effect.gen(function* () {
     const onRendererGone = Effect.fn("DesktopWindow.onRendererGone")(function* (
       details: Electron.RenderProcessGoneDetails,
     ) {
-      const budget = takeRendererReload(rendererReloads, yield* Clock.currentTimeMillis);
-      rendererReloads = budget.reloads;
-      if (budget.allowed && RECOVERABLE_RENDERER_EXITS.has(details.reason)) {
-        yield* Effect.sleep(RENDERER_RELOAD_DELAY);
+      if (RECOVERABLE_RENDERER_EXITS.has(details.reason)) {
+        const reload = scheduleRendererReload(rendererReloads, yield* Clock.currentTimeMillis);
+        rendererReloads = reload.reloads;
+        yield* logWarning("The window's renderer process ended; reloading.", {
+          reason: details.reason,
+          exitCode: details.exitCode,
+          reloadInMs: reload.reloadInMs,
+        });
+        yield* Effect.sleep(Duration.millis(reload.reloadInMs));
         if (!window.isDestroyed()) yield* loadApp;
         return;
       }
       const detail = `Its renderer process ended (${details.reason}, exit code ${details.exitCode}).`;
-      if (background) {
-        return yield* logWarning(`Toolspell's window stopped working. ${detail}`);
-      }
+      yield* logWarning(`Toolspell's window stopped working. ${detail}`);
+      if (background) return;
       const { response } = yield* electronDialog.showMessageBox(
         {
           type: "error",

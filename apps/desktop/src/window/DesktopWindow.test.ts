@@ -364,36 +364,53 @@ describe("DesktopWindow", () => {
       ),
   );
 
+  it.effect(
+    "reloads a renderer in a crash loop, past 3 a minute once the oldest reload ages out",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const main = yield* openMain({ background: false });
+          for (const reloadInMs of [500, 500, 500, 59_000]) {
+            main.emit("render-process-gone", {}, { reason: "oom", exitCode: -536870904 });
+            assert.strictEqual(
+              yield* Queue.take(main.events),
+              "log The window's renderer process ended; reloading.",
+            );
+            yield* TestClock.adjust(reloadInMs - 1);
+            assert.deepStrictEqual(yield* drain(main.events), []);
+            yield* TestClock.adjust(1);
+            assert.strictEqual(yield* Queue.take(main.events), `load ${APP}/`);
+          }
+        }),
+      ),
+  );
+
   it.effect.each([
-    { background: false, outOfBudget: "dialog Toolspell's window stopped working." },
+    {
+      background: false,
+      shown: [
+        "log Toolspell's window stopped working. Its renderer process ended (launch-failed, exit code 1).",
+        "dialog Toolspell's window stopped working.",
+        `load ${APP}/`,
+      ],
+    },
     {
       background: true,
-      outOfBudget:
-        "log Toolspell's window stopped working. Its renderer process ended (crashed, exit code 1).",
+      shown: [
+        "log Toolspell's window stopped working. Its renderer process ended (launch-failed, exit code 1).",
+      ],
     },
   ])(
-    "reloads a crashed renderer 3 times a minute, then asks (background: $background)",
-    ({ background, outOfBudget }) =>
+    "asks how to go on when the renderer cannot come back (background: $background)",
+    ({ background, shown }) =>
       Effect.scoped(
         Effect.gen(function* () {
           const main = yield* openMain({ background });
-          const crash = () =>
-            main.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
-          crash();
-          crash();
-          crash();
-          crash();
-          assert.strictEqual(yield* Queue.take(main.events), outOfBudget);
-          // The dialog's Reload loads at once; the budgeted reloads wait for the delay.
-          if (!background) assert.strictEqual(yield* Queue.take(main.events), `load ${APP}/`);
-          assert.deepStrictEqual(yield* drain(main.events), []);
-          yield* TestClock.adjust("500 millis");
-          const reloads = yield* Effect.forEach([1, 2, 3], () => Queue.take(main.events));
-          assert.deepStrictEqual(reloads, [`load ${APP}/`, `load ${APP}/`, `load ${APP}/`]);
+          main.emit("render-process-gone", {}, { reason: "launch-failed", exitCode: 1 });
+          const events = yield* Effect.forEach(shown, () => Queue.take(main.events));
+          assert.deepStrictEqual(events, shown);
           yield* TestClock.adjust("1 minute");
-          crash();
-          yield* TestClock.adjust("500 millis");
-          assert.strictEqual(yield* Queue.take(main.events), `load ${APP}/`);
+          assert.deepStrictEqual(yield* drain(main.events), []);
         }),
       ),
   );
