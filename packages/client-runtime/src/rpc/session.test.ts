@@ -1,5 +1,5 @@
 // Adapted from T3 Code (MIT): packages/client-runtime/src/rpc/session.test.ts.
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, PROTOCOL_VERSION } from "@toolspell/contracts";
 import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
@@ -9,12 +9,18 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 
 import { CookieCredential } from "../authorization/credential.ts";
-import { PrimaryConnectionTarget, type PreparedConnection } from "../connection/model.ts";
+import {
+  PrimaryConnectionTarget,
+  type ConnectionAttemptError,
+  type PreparedConnection,
+} from "../connection/model.ts";
 import { socketUrl } from "../connection/resolver.ts";
+import { makeFakeEnvironment, type FakeEnvironmentOptions } from "../testing/fakeEnvironment.ts";
 import { FakeWebSocket } from "../testing/fakeSocket.ts";
 import * as RpcSession from "./session.ts";
 
@@ -71,7 +77,7 @@ describe("RpcSessionFactory", () => {
         requestId: request.id,
         exit: {
           _tag: "Success",
-          value: { version, protocolVersion: PROTOCOL_VERSION, scopes: ["read"] },
+          value: { environmentId, version, protocolVersion: PROTOCOL_VERSION, scopes: ["read"] },
         },
       });
       // Like the server: parts only for a client that asked for them. Whole, the frame takes
@@ -85,5 +91,83 @@ describe("RpcSessionFactory", () => {
       }
       yield* Fiber.join(ready);
     }).pipe(Effect.scoped),
+  );
+});
+
+const FAKE_ENVIRONMENT_ID = EnvironmentId.make("environment-fake");
+
+/** What an attempt learned over HTTP and the socket then has to confirm, as `prepared` overrides. */
+const withSession = <A, E>(
+  options: FakeEnvironmentOptions,
+  prepared: Partial<PreparedConnection>,
+  use: (session: RpcSession.RpcSession) => Effect.Effect<A, E>,
+) => {
+  const environment = makeFakeEnvironment(options);
+  const target = new PrimaryConnectionTarget({
+    environmentId: FAKE_ENVIRONMENT_ID,
+    label: "Fake server",
+    ...environment.target,
+  });
+  return Effect.gen(function* () {
+    const factory = yield* RpcSession.RpcSessionFactory;
+    return yield* use(
+      yield* factory.connect({
+        environmentId: FAKE_ENVIRONMENT_ID,
+        httpBaseUrl: target.httpBaseUrl,
+        socketUrl: socketUrl(target.wsBaseUrl),
+        scopes: options.scopes ?? ["read", "operate", "admin"],
+        pairable: true,
+        serverVersion: "0.0.0-fake",
+        target,
+        ...prepared,
+      }),
+    );
+  }).pipe(Effect.provide(RpcSession.layer.pipe(Layer.provide(environment.layer))));
+};
+
+const failure = <A>(effect: Effect.Effect<A, ConnectionAttemptError>) =>
+  effect.pipe(
+    Effect.result,
+    Effect.map((result) => (Result.isFailure(result) ? result.failure : undefined)),
+  );
+
+describe("RpcSession readiness", () => {
+  it.effect("is ready when the socket's session is the one the attempt prepared", () =>
+    withSession({ scopes: ["read"] }, { scopes: ["read"] }, (session) =>
+      Effect.gen(function* () {
+        assert.isUndefined(yield* failure(session.ready));
+        assert.isUndefined(yield* failure(session.probe));
+      }),
+    ),
+  );
+
+  // Retried with backoff, not blocked: the next attempt's descriptor check says whether this
+  // environment changed (then it registers the new one) or the HTTP and socket routes disagree.
+  it.effect("is not ready on another environment than the attempt prepared", () =>
+    withSession({}, { environmentId: EnvironmentId.make("environment-before") }, (session) =>
+      Effect.gen(function* () {
+        assert.strictEqual((yield* failure(session.ready))?._tag, "ConnectionTransientError");
+        assert.strictEqual((yield* failure(session.probe))?._tag, "ConnectionTransientError");
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "fewer", server: ["read"], prepared: ["read", "operate", "admin"] },
+    { name: "more", server: ["read", "operate", "admin"], prepared: ["read"] },
+    // As many entries as the prepared scopes, but only one distinct scope.
+    {
+      name: "fewer distinct",
+      server: ["read", "read", "read"],
+      prepared: ["read", "operate", "admin"],
+    },
+  ] as const)("is not ready on a session with $name scopes than prepared", ({ server, prepared }) =>
+    withSession({ scopes: server }, { scopes: prepared }, (session) =>
+      Effect.gen(function* () {
+        // The retry prepares again, with the scopes the server sees now.
+        assert.strictEqual((yield* failure(session.ready))?._tag, "ConnectionTransientError");
+        assert.strictEqual((yield* failure(session.probe))?._tag, "ConnectionTransientError");
+      }),
+    ),
   );
 });

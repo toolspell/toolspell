@@ -14,6 +14,7 @@ import {
   type AuthScope as AuthScopeType,
 } from "./auth.ts";
 import {
+  EnvironmentId,
   EpochMillis,
   EventSequence,
   ForwardCompatibleArray,
@@ -29,11 +30,12 @@ import { EventEnvelope } from "./events.ts";
  * another version with HTTP 426, so they can tell the user to update.
  * Additive changes do not need a bump: responses tolerate unknown values.
  */
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const PROTOCOL_QUERY_PARAM = "protocol";
 export const WS_PATH = "/ws";
 
 const ServerInfo = Schema.Struct({
+  environmentId: EnvironmentId,
   version: Schema.String,
   protocolVersion: Schema.Int,
   scopes: ResponseScopes,

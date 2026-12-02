@@ -415,8 +415,14 @@ describe("transport guards", () => {
       { name: "the desktop app's window", origin: "toolspell://app", status: 101 },
       { name: "no protocol version", query: "", status: 426 },
       {
-        name: "another protocol version",
+        name: "a newer protocol version",
         query: `${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION + 1}`,
+        status: 426,
+      },
+      {
+        // Pinned: protocol 2 lacked the environment id, and reverting the bump must fail this.
+        name: "protocol version 2",
+        query: `${PROTOCOL_QUERY_PARAM}=2`,
         status: 426,
       },
       { name: "a foreign origin", origin: "http://evil.test", status: 403 },
@@ -482,6 +488,22 @@ describe("transport guards", () => {
           headers: { cookie: (yield* pairSession(ALL_AUTH_SCOPES)).cookie },
         });
         assert.isAtLeast((yield* admin("auth.listSessions", undefined)).length, 2);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("the socket reports the environment the descriptor does", () =>
+      Effect.gen(function* () {
+        const descriptor = yield* send("GET", "/.well-known/toolspell/environment", {}).pipe(
+          Effect.flatMap((response) => response.json),
+        );
+        const client = yield* rpcClient({
+          headers: { cookie: (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie },
+        });
+        const info = yield* client("server.getInfo", undefined);
+        assert.strictEqual(
+          info.environmentId,
+          (descriptor as { environmentId: string }).environmentId,
+        );
       }).pipe(Effect.scoped),
     );
 

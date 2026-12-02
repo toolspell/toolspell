@@ -19,8 +19,13 @@ async function app() {
 
 it.each([
   {
-    name: "a server on another protocol",
+    name: "a server on a newer protocol",
     options: { protocolVersion: PROTOCOL_VERSION + 1 },
+    heading: "This app is out of date",
+  },
+  {
+    name: "a server on protocol 2",
+    options: { protocolVersion: 2 },
     heading: "This app is out of date",
   },
   { name: "an unpaired browser", options: { paired: false }, heading: "Pair this browser" },

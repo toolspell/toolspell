@@ -102,8 +102,17 @@ describe("access check before the socket", () => {
       requests: ["GET /.well-known/toolspell/environment", "GET /health", "GET /api/auth/session"],
     },
     {
-      name: "a server on another protocol",
+      name: "a server on a newer protocol",
       protocolVersion: PROTOCOL_VERSION + 1,
+      health: 200,
+      error: "ConnectionIncompatibleError",
+      requests: ["GET /.well-known/toolspell/environment", "GET /health"],
+    },
+    // Protocol 2 lacked the environment id on `server.getInfo`: never half-connected. Pinned, so
+    // reverting the bump cannot make this test another one.
+    {
+      name: "a server on protocol 2",
+      protocolVersion: 2,
       health: 200,
       error: "ConnectionIncompatibleError",
       requests: ["GET /.well-known/toolspell/environment", "GET /health"],

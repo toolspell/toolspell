@@ -3,6 +3,7 @@ import { joinSocketFrameParts } from "@toolspell/shared/socketFrameParts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import type { ServerInfo } from "@toolspell/contracts";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -23,6 +24,9 @@ const SOCKET_OPEN_TIMEOUT = "15 seconds";
 
 /** An answer this client cannot decode is incompatible: every reconnect would get the same. */
 type SessionProbeError = ConnectionTransientError | ConnectionIncompatibleError;
+
+const sameScopeSet = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a.every((scope) => b.includes(scope)) && b.every((scope) => a.includes(scope));
 
 /** One socket. It never reopens: the supervisor replaces the whole session instead. */
 export interface RpcSession {
@@ -99,10 +103,16 @@ const make = Effect.gen(function* () {
     const protocol = yield* Layer.build(layerProtocol);
     const client = yield* makeRpcProtocolClient.pipe(Effect.provide(protocol));
     const unreadable = () => new ConnectionIncompatibleError({ environmentId });
+    // The socket must serve the environment and session the HTTP check saw: another tab can swap
+    // the shared cookie, and a server can be replaced, in between. The retry prepares again, and
+    // its descriptor check says what changed.
+    const confirm = (info: ServerInfo) =>
+      info.environmentId === environmentId && sameScopeSet(info.scopes, connection.scopes)
+        ? Effect.void
+        : Effect.fail(new ConnectionTransientError({ environmentId, reason: "transport" }));
     // A frame that does not parse fails the call; a reply whose value does not match its schema
     // dies with the decode error.
     const probe = client("server.getInfo", undefined).pipe(
-      Effect.asVoid,
       Effect.mapError((cause) =>
         isProtocolDefect(cause)
           ? unreadable()
@@ -111,6 +121,7 @@ const make = Effect.gen(function* () {
       Effect.catchDefect((defect) =>
         Schema.isSchemaError(defect) ? Effect.fail(unreadable()) : Effect.die(defect),
       ),
+      Effect.flatMap(confirm),
     );
     return {
       client,

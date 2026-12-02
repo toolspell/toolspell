@@ -624,7 +624,12 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
     Layer.mergeAll(
       ToolspellRpcs.toLayer({
         "server.getInfo": () =>
-          Effect.succeed({ version: serverVersion, protocolVersion, scopes: session.scopes }),
+          Effect.sync(() => ({
+            environmentId,
+            version: serverVersion,
+            protocolVersion,
+            scopes: session.scopes,
+          })),
         "commands.dispatch": (command) =>
           Effect.suspend(() => {
             const known = receipts.get(command.commandId);
