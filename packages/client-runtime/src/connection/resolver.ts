@@ -1,7 +1,9 @@
 // Adapted from T3 Code (MIT): packages/client-runtime/src/connection/resolver.ts,
-// packages/client-runtime/src/authorization/remote.ts, and `checkHost` from
+// packages/client-runtime/src/authorization/remote.ts, the descriptor hand-off from
+// packages/client-runtime/src/authorization/service.ts, and `checkHost` from
 // packages/client-runtime/src/connection/driver.ts.
 import {
+  type EnvironmentDescriptor,
   PROTOCOL_QUERY_PARAM,
   PROTOCOL_VERSION,
   WS_PATH,
@@ -9,6 +11,7 @@ import {
   type SessionStatus,
 } from "@toolspell/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@toolspell/shared/socketFrameParts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -57,6 +60,7 @@ export const socketUrl = (wsBaseUrl: string, ticket?: Redacted.Redacted<string>)
 };
 
 const HOST_CHECK_TIMEOUT = "2500 millis";
+const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 
 // A server too old to describe its auth takes pairing links, as every server did then.
 const acceptsPairingLinks = (session: SessionStatus) =>
@@ -64,6 +68,12 @@ const acceptsPairingLinks = (session: SessionStatus) =>
 
 const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
+  // A host check hands its descriptor to the next prepare for that address, once, so the
+  // replacement of a silent socket skips a round trip.
+  const checkedDescriptors = new Map<
+    string,
+    { readonly descriptor: EnvironmentDescriptor; readonly at: bigint }
+  >();
 
   const prepare = Effect.fn("ConnectionResolver.prepare")(
     function* (entry: ConnectionCatalogEntry) {
@@ -75,7 +85,16 @@ const make = Effect.gen(function* () {
         new ConnectionTransientError({ environmentId, reason: "unauthorized", cause });
       // A browser's cookie goes along by itself; a bearer token is named per call below.
       const client = yield* makeEnvironmentHttpApiClient(target.httpBaseUrl);
-      const descriptor = yield* client.metadata.descriptor().pipe(Effect.mapError(unavailable));
+      const checked = checkedDescriptors.get(target.httpBaseUrl);
+      checkedDescriptors.delete(target.httpBaseUrl);
+      // A remembered mismatch still reads again, so a host back on the right environment a moment
+      // later is not blocked.
+      const descriptor =
+        checked !== undefined &&
+        checked.descriptor.environmentId === environmentId &&
+        (yield* Clock.monotonicTimeNanos) - checked.at <= CHECKED_DESCRIPTOR_TTL_NANOS
+          ? checked.descriptor
+          : yield* client.metadata.descriptor().pipe(Effect.mapError(unavailable));
       if (descriptor.environmentId !== environmentId) {
         return yield* new ConnectionEnvironmentChangedError({
           environmentId,
@@ -158,6 +177,16 @@ const make = Effect.gen(function* () {
       const descriptor = yield* client.metadata
         .descriptor()
         .pipe(Effect.timeout(HOST_CHECK_TIMEOUT), Effect.option);
+      // Every answer, even a failure, replaces what an older check remembered.
+      // Only over HTTPS: a plain http address can belong to another machine after a network change.
+      if (Option.isSome(descriptor) && connection.httpBaseUrl.startsWith("https:")) {
+        checkedDescriptors.set(connection.httpBaseUrl, {
+          descriptor: descriptor.value,
+          at: yield* Clock.monotonicTimeNanos,
+        });
+      } else {
+        checkedDescriptors.delete(connection.httpBaseUrl);
+      }
       return Option.exists(descriptor, (value) => value.environmentId === connection.environmentId)
         ? ("answered" as const)
         : ("silent" as const);

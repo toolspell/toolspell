@@ -55,12 +55,13 @@ const setWallClockBack = Clock.currentTimeMillis.pipe(
 
 /**
  * One socket the test controls: it closes when told, each probe waits for an answer, and the test
- * sets how many frames came in and whether a request still waits for one.
+ * sets how many frames came in, how many of them were data, and whether a request still waits.
  */
 interface FakeSession {
   readonly close: Effect.Effect<void>;
   readonly probes: Queue.Queue<Deferred.Deferred<void, ConnectionTransientError>>;
   readonly frames: Ref.Ref<number>;
+  readonly dataFrames: Ref.Ref<number>;
   readonly awaitingReply: Ref.Ref<boolean>;
 }
 
@@ -79,16 +80,33 @@ const wakeAfter = (
   reason: ConnectionWakeups.ConnectionWakeup,
 ) => Effect.sleep(delay).pipe(Effect.andThen(Queue.offer(wakeups, reason)), Effect.forkScoped);
 
-/** Answers a probe as a server does: the reply is a frame, and nothing waits for one anymore. */
-const reply = (session: FakeSession, probe: Deferred.Deferred<void, ConnectionTransientError>) =>
+/** One frame arrives, as the real session counts it: any frame ends the wait for a reply. */
+const receive = (session: FakeSession, frame: "data" | "pong" = "data") =>
   Effect.all(
     [
       Ref.update(session.frames, (frames) => frames + 1),
+      frame === "data" ? Ref.update(session.dataFrames, (frames) => frames + 1) : Effect.void,
       Ref.set(session.awaitingReply, false),
-      Deferred.succeed(probe, undefined),
     ],
     { discard: true },
   );
+
+/** `count` frames arrive, one every `every`, from a fiber the clock wakes. */
+const receiveEvery = (
+  session: FakeSession,
+  every: Duration.Input,
+  count: number,
+  frame: "data" | "pong" = "data",
+) =>
+  Effect.sleep(every).pipe(
+    Effect.andThen(receive(session, frame)),
+    Effect.repeat({ times: count - 1 }),
+    Effect.forkScoped,
+  );
+
+/** Answers a probe as a server does: the reply is a data frame. */
+const reply = (session: FakeSession, probe: Deferred.Deferred<void, ConnectionTransientError>) =>
+  receive(session).pipe(Effect.andThen(Deferred.succeed(probe, undefined)));
 
 /**
  * A supervisor whose attempts and sessions the test answers: each `prepare` waits on a deferred
@@ -136,6 +154,7 @@ const setup = Effect.fn("test.setup")(function* (
             const probes =
               yield* Queue.unbounded<Deferred.Deferred<void, ConnectionTransientError>>();
             const frames = yield* Ref.make(0);
+            const dataFrames = yield* Ref.make(0);
             const awaitingReply = yield* Ref.make(false);
             yield* Queue.offer(sessions, {
               close: Deferred.fail(
@@ -144,6 +163,7 @@ const setup = Effect.fn("test.setup")(function* (
               ).pipe(Effect.asVoid),
               probes,
               frames,
+              dataFrames,
               awaitingReply,
             });
             const probe = Effect.gen(function* () {
@@ -157,6 +177,7 @@ const setup = Effect.fn("test.setup")(function* (
               ready: Effect.void,
               probe,
               inboundFrames: Ref.get(frames),
+              inboundDataFrames: Ref.get(dataFrames),
               awaitingReply: Ref.get(awaitingReply),
               closed: Deferred.await(closed),
             } satisfies RpcSession.RpcSession;
@@ -552,24 +573,103 @@ describe("EnvironmentSupervisor silent socket check", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("does not probe while frames keep arriving for a waiting request", () =>
-    Effect.gen(function* () {
-      const test = yield* setup(0.5, { checkHost: hostAnswers });
-      const session = Option.getOrThrow(yield* test.answer({ prepared }));
+  // A large answer arrives in parts on a 4,000 B/s link. 2 KiB parts land every half second, inside
+  // the unanswered request check; T3's 48 KiB parts land every 12 seconds, so a host that answers
+  // HTTP gets the live socket replaced before its first part.
+  it.effect.each([
+    { partsEvery: "500 millis", host: target.httpBaseUrl, replacedAfter: undefined },
+    { partsEvery: "12 seconds", host: target.httpBaseUrl, replacedAfter: 4500 },
+    { partsEvery: "12 seconds", host: LAN, replacedAfter: 2500 },
+  ] as const)(
+    "keeps a waiting request's socket only while its parts arrive often enough: every $partsEvery from $host",
+    (row) =>
+      Effect.gen(function* () {
+        const test = yield* setup(0.5, { httpBaseUrl: row.host, checkHost: hostAnswers });
+        const session = Option.getOrThrow(yield* test.answer({ prepared }));
 
-      yield* Ref.set(session.awaitingReply, true);
-      for (let part = 0; part < 20; part += 1) {
-        // A large reply comes in parts, each half a second apart on a slow link; like the real
-        // session, every frame ends the wait for a reply.
-        yield* TestClock.adjust(500);
-        yield* Ref.update(session.frames, (frames) => frames + 1);
-        yield* Ref.set(session.awaitingReply, false);
-      }
-      yield* TestClock.adjust("1 minute");
-      assert.strictEqual(yield* Queue.size(session.probes), 0);
-      assert.strictEqual(yield* Ref.get(test.hostChecks), 0);
-      assert.strictEqual(yield* test.generation, 1);
-    }).pipe(Effect.scoped),
+        yield* Ref.set(session.awaitingReply, true);
+        yield* receiveEvery(session, row.partsEvery, 20);
+        if (row.replacedAfter === undefined) {
+          yield* TestClock.adjust("1 minute");
+          assert.strictEqual(yield* Queue.size(session.probes), 0);
+          assert.strictEqual(yield* Ref.get(test.hostChecks), 0);
+          assert.strictEqual(yield* test.generation, 1);
+          return;
+        }
+        yield* TestClock.adjust(row.replacedAfter - 1);
+        assert.strictEqual(yield* Queue.size(test.attempts), 0);
+        yield* TestClock.adjust(1);
+        yield* test.answer({ prepared });
+        assert.strictEqual(yield* test.generation, 2);
+      }).pipe(Effect.scoped),
+  );
+
+  // The probe's reply waits behind a large answer the server already wrote, so on a slow link a
+  // live socket still delivers data past the probe deadline. Pongs alone prove nothing more than
+  // a wedged server that still answers pings.
+  it.effect.each([
+    { frames: "data", replacedAfter: 30_000 },
+    { frames: "pong", replacedAfter: 15_000 },
+  ] as const)(
+    "replaces a probed socket whose host answers $replacedAfter ms in while $frames frames arrive until 14.5 s",
+    (row) =>
+      Effect.gen(function* () {
+        const test = yield* setup(0.5, { checkHost: hostAnswers });
+        const session = Option.getOrThrow(yield* test.answer({ prepared }));
+
+        yield* Ref.set(session.awaitingReply, true);
+        yield* TestClock.adjust("2 seconds");
+        yield* Queue.take(session.probes);
+        yield* receiveEvery(session, "500 millis", 29, row.frames);
+        yield* TestClock.adjust(row.replacedAfter - 1);
+        assert.strictEqual(yield* Queue.size(test.attempts), 0);
+        assert.strictEqual(yield* test.generation, 1);
+        yield* TestClock.adjust(1);
+        yield* test.answer({ prepared });
+        assert.strictEqual(yield* test.generation, 2);
+      }).pipe(Effect.scoped),
+  );
+
+  // A frame early in a check proves the socket alive, except after a wakeup: frames that queued
+  // while the device slept arrive then too, so that check counts only frames after 500 ms.
+  it.effect.each([
+    { trigger: "a retry", replaced: false },
+    { trigger: "an unanswered request", replaced: false },
+    { trigger: "a network change wakeup", replaced: true },
+  ] as const)(
+    "on $trigger, a frame at 480 ms and a host answering at 550 ms replace the socket: $replaced",
+    (row) =>
+      Effect.gen(function* () {
+        const test = yield* setup(0.5, {
+          httpBaseUrl: LAN,
+          checkHost: () => Effect.sleep("50 millis").pipe(Effect.as("answered" as const)),
+        });
+        const session = Option.getOrThrow(yield* test.answer({ prepared }));
+
+        if (row.trigger === "a retry") yield* test.supervisor.retryNow;
+        if (row.trigger === "a network change wakeup") {
+          yield* Queue.offer(test.wakeups, "network-changed");
+        }
+        if (row.trigger === "an unanswered request") {
+          yield* Ref.set(session.awaitingReply, true);
+          yield* TestClock.adjust("2 seconds");
+        }
+        const probe = yield* Queue.take(session.probes);
+        yield* TestClock.adjust(480);
+        yield* receive(session);
+        yield* TestClock.adjust(69);
+        assert.strictEqual(yield* Queue.size(test.attempts), 0);
+        yield* TestClock.adjust(1);
+        if (row.replaced) {
+          yield* test.answer({ prepared });
+          assert.strictEqual(yield* test.generation, 2);
+          return;
+        }
+        yield* reply(session, probe);
+        yield* TestClock.adjust("20 seconds");
+        assert.strictEqual(yield* Queue.size(test.attempts), 0);
+        assert.strictEqual(yield* test.generation, 1);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("checks the host again when one check goes unanswered", () =>
@@ -597,7 +697,7 @@ describe("EnvironmentSupervisor silent socket check", () => {
         httpBaseUrl: LAN,
         checkHost: () =>
           Deferred.await(current).pipe(
-            Effect.flatMap((session) => Ref.update(session.frames, (frames) => frames + 1)),
+            Effect.flatMap((session) => receive(session)),
             Effect.as("answered" as const),
           ),
       });
@@ -662,7 +762,7 @@ describe("EnvironmentSupervisor silent socket check", () => {
       yield* Queue.take(session.probes);
       yield* wakeAfter(test.wakeups, "1 second", "network-changed");
       yield* TestClock.adjust("1500 millis");
-      yield* Ref.update(session.frames, (frames) => frames + 1);
+      yield* receive(session);
       // The running check sees the frame at 1.6 s, so a fresh one starts then.
       yield* TestClock.adjust(2599);
       assert.strictEqual(yield* Queue.size(test.attempts), 0);

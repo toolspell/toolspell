@@ -8,7 +8,8 @@ export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 
 // WebSocket messages arrive whole. At 4,000 bytes/s each part takes about half a second, inside
 // the client's 1-second check for an unanswered request. T3's 48 KiB parts take 12 seconds there,
-// so its silent socket check replaces a live socket that is still receiving a large answer.
+// so a host that answers HTTP gets the live socket replaced before the first part: 2.5 s into the
+// request on the LAN, 4.5 s farther away.
 const SOCKET_FRAME_PART_BYTES = 2 * 1024;
 
 // No JSON message starts with a record separator. It marks every part but the last.

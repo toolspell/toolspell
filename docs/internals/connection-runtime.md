@@ -27,8 +27,9 @@ server's answer is timed. Until the target answers who it is, the client asks ag
 supervisor's backoff and attempt timeout, so a server that was down at page load is found without
 a click.
 
-Every connection attempt reads the descriptor again. When another environment answers at the
-target, such as a server reinstalled on a new database, the client registers that one and closes
+Every connection attempt reads the descriptor again, unless a host check read the same
+environment's there in the last five seconds over HTTPS (a plain-http address can reach another
+machine after a network change). When another environment answers at the target, such as a server reinstalled on a new database, the client registers that one and closes
 the old entry; views keyed by the old id start over from a snapshot, since its cursors mean nothing
 to the new environment.
 
@@ -79,11 +80,13 @@ backs off like any failed attempt. A socket that died without a close event woul
 request until the ping timeout, so a request no frame follows within two one-second checks probes
 too, and while a probe waits (except the forgiving one when the app comes back into view) the
 supervisor asks the host afresh over HTTP: a host that answers while the socket stays silent, for
-500 ms nearby or 2.5 s farther away, ends the session before the probe deadline. Device reports
-(visibility, network, `online` and `offline`) are hints: an offline report is often wrong, as for a
-server on the same machine, so none of them ever parks the connection. A tab coming back into view
-starts the retry ladder over; a hidden tab sends nothing, so a tab nobody looks at backs off
-instead of retrying every few seconds. The
+500 ms nearby or 2.5 s farther away, ends the session before the probe deadline. A probe's reply
+can wait behind a long answer on a slow link, so data other than pongs arriving since the last
+deadline sets another one; pongs alone do not, since a wedged server still answers pings. Device
+reports (visibility, network, `online` and `offline`) are hints: an offline report is often wrong,
+as for a server on the same machine, so none of them ever parks the connection. A tab coming back
+into view starts the retry ladder over; a hidden tab sends nothing, so a tab nobody looks at backs
+off instead of retrying every few seconds. The
 [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) holds the probe deadlines.
 
 Views never retry the transport. They follow the supervisor's current session and resubscribe from

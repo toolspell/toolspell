@@ -314,3 +314,73 @@ describe("host check", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+describe("descriptor hand-off from a host check", () => {
+  const HEALTH = "/health";
+  const SESSION = "/api/auth/session";
+  const fetchedAgain = [`GET ${DESCRIPTOR}`, `GET ${HEALTH}`, `GET ${SESSION}`];
+  const reused = [`GET ${HEALTH}`, `GET ${SESSION}`];
+
+  it.effect.each([
+    { name: "reuses it once over HTTPS", url: "https://toolspell.example.com/", reused: true },
+    // After a network change, a plain-http address can belong to another machine.
+    { name: "reads again over plain http on loopback", url: "http://127.0.0.1:3883/" },
+    { name: "reads again over plain http on the LAN", url: "http://192.168.1.20:3883/" },
+    {
+      name: "reuses it up to five seconds old",
+      url: "https://toolspell.example.com/",
+      after: 5000,
+      reused: true,
+    },
+    { name: "reads again once it is older", url: "https://toolspell.example.com/", after: 5001 },
+    // A host back on the right environment a moment later is not blocked.
+    {
+      name: "reads again after another environment answered",
+      url: "https://toolspell.example.com/",
+      checks: ["environment-other"],
+    },
+    {
+      name: "reads again after a later check failed",
+      url: "https://toolspell.example.com/",
+      checks: ["environment-test", 503],
+    },
+  ] as const)("$name", (row) =>
+    Effect.gen(function* () {
+      const checks = "checks" in row ? row.checks : (["environment-test"] as const);
+      const answers: Array<string | number> = [...checks];
+      const server = fakeServer({
+        [DESCRIPTOR]: () => {
+          const answer = answers.shift() ?? "environment-test";
+          return typeof answer === "number"
+            ? new Response(null, { status: answer })
+            : Response.json({ environmentId: answer, serverVersion: "1.2.3" });
+        },
+        [HEALTH]: () => health(PROTOCOL_VERSION),
+        [SESSION]: () => Response.json({ authenticated: true, scopes: ["read"] }),
+      });
+      const resolver = Context.get(
+        yield* Layer.build(ConnectionResolver.layer.pipe(Layer.provide(server.layer))),
+        ConnectionResolver.ConnectionResolver,
+      );
+      const at = new PrimaryConnectionTarget({ ...target, httpBaseUrl: row.url });
+      const prepared: PreparedConnection = {
+        environmentId: at.environmentId,
+        httpBaseUrl: row.url,
+        socketUrl: "wss://toolspell.test/ws",
+        scopes: ["read"],
+        pairable: true,
+        serverVersion: "1.2.3",
+        target: at,
+      };
+      for (const _ of checks) yield* resolver.checkHost(prepared);
+      server.requests.length = 0;
+
+      if ("after" in row) yield* TestClock.adjust(row.after);
+      for (const _ of [1, 2]) yield* resolver.prepare({ target: at });
+      assert.deepStrictEqual(server.requests, [
+        ...("reused" in row ? reused : fetchedAgain),
+        ...fetchedAgain,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+});

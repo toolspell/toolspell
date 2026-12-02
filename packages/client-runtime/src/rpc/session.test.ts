@@ -110,6 +110,7 @@ describe("RpcSessionFactory", () => {
         : [frame];
       assert.isAbove(parts.length, 1);
       const before = yield* session.inboundFrames;
+      const dataBefore = yield* session.inboundDataFrames;
       for (const part of parts) {
         const arrivesAfterMs = (new TextEncoder().encode(part).byteLength / 4000) * 1000;
         // The supervisor checks an unanswered request every second.
@@ -121,11 +122,12 @@ describe("RpcSessionFactory", () => {
       yield* Fiber.join(ready);
       // Each part proves the socket alive, though only the joined frame answers.
       assert.strictEqual((yield* session.inboundFrames) - before, parts.length);
+      assert.strictEqual((yield* session.inboundDataFrames) - dataBefore, parts.length);
     }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "counts every inbound frame and awaits a reply only after a request, until the next frame",
+    "counts inbound frames, and data frames apart from bare pongs, and awaits a reply until the next frame",
     () =>
       Effect.gen(function* () {
         const { session, socket, requests, pings } = yield* connectReady();
@@ -136,14 +138,22 @@ describe("RpcSessionFactory", () => {
         yield* Queue.take(pings);
         assert.isFalse(yield* session.awaitingReply);
 
-        yield* Effect.forkChild(session.probe);
-        yield* Queue.take(requests);
+        const probe = yield* Effect.forkChild(session.probe);
+        const request = yield* Queue.take(requests);
         assert.isTrue(yield* session.awaitingReply);
 
+        // A bare Pong proves the socket alive, but not that it delivers answers.
         const before = yield* session.inboundFrames;
+        const dataBefore = yield* session.inboundDataFrames;
         socket.receive(JSON.stringify({ _tag: "Pong" }));
         assert.isFalse(yield* session.awaitingReply);
         assert.strictEqual(yield* session.inboundFrames, before + 1);
+        assert.strictEqual(yield* session.inboundDataFrames, dataBefore);
+
+        socket.receive(infoReply(request.id));
+        yield* Fiber.join(probe);
+        assert.strictEqual(yield* session.inboundFrames, before + 2);
+        assert.strictEqual(yield* session.inboundDataFrames, dataBefore + 1);
       }).pipe(Effect.scoped),
   );
 });
