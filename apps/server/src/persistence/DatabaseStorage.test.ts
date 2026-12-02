@@ -64,16 +64,21 @@ describe("database storage", () => {
         input: "go",
       });
       yield* (yield* EffectWorker).drain;
-      // The first waits for an admin, however old. The second starts a job that already
-      // finished, so no retry can run it; it goes like a succeeded row.
+      // The first waits for an admin, however old. The others no retry can run: the start of a
+      // job that already finished, and an effect this build cannot decode. They go like a
+      // succeeded row.
       yield* sql`
         INSERT INTO outbox (
           entity, type, payload, status, attempt_count, available_at, created_at, updated_at,
           completed_at
         )
         VALUES
-          ('job:j2', 'job.cancel', '{}', 'failed', 5, 0, 0, 0, 0),
-          ('job:j1', 'job.run', '{}', 'failed', 5, 0, 0, 0, 0)
+          ('job:j2', 'job.cancel', '{"type":"job.cancel","jobId":"j2"}', 'failed', 5, 0, 0, 0, 0),
+          (
+            'job:j1', 'job.run', '{"type":"job.run","jobId":"j1","workspaceId":"w1","input":"go"}',
+            'failed', 5, 0, 0, 0, 0
+          ),
+          ('job:j3', 'job.unknown', '{}', 'failed', 1, 0, 0, 0, 0)
       `;
       const session = { subject: "test", method: "bearer-access-token", scopes: ["read"] } as const;
       yield* sessions.issue({ ...session, label: "live" });
@@ -85,7 +90,7 @@ describe("database storage", () => {
       const seeded = yield* tableCounts;
       assert.isAbove(seeded.succeededEffects, 0);
       assert.isAbove(seeded.events, 1);
-      assert.deepInclude(seeded, { receipts: 2, sessions: 2, pairingGrants: 2, failedEffects: 2 });
+      assert.deepInclude(seeded, { receipts: 2, sessions: 2, pairingGrants: 2, failedEffects: 3 });
 
       // Events left the replay window a day after the first pass marked them; the newest stays.
       yield* TestClock.adjust(Duration.subtract(SETTLED_RETENTION, Duration.days(1)));

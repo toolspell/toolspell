@@ -60,14 +60,16 @@ export interface EffectOutboxShape {
   readonly listFailed: Effect.Effect<ReadonlyArray<FailedOutboxEffect>, SqlError.SqlError>;
   /**
    * Gives a failed row a fresh round of attempts. False when no failed row has the id; refused
-   * for the start of a job that has already finished, which a retry would not run.
+   * for the start of a job that has already finished, or an effect this build cannot decode,
+   * which a retry would not run.
    */
   readonly retryFailed: (
     id: number,
   ) => Effect.Effect<boolean, OutboxRetryRefusedError | SqlError.SqlError>;
   /**
    * Deletes rows that succeeded longer than the retention ago, and returns how many. Failed rows
-   * stay until an admin retries them, unless no retry can run them.
+   * stay until an admin retries them, unless no retry can run them: the start of a finished job,
+   * or an effect this build cannot decode.
    */
   readonly pruneSettled: Effect.Effect<number, SqlError.SqlError>;
 }
@@ -292,7 +294,7 @@ const make = Effect.gen(function* () {
 
   const pruneSettled = Effect.gen(function* () {
     const cutoff = yield* settledCutoff;
-    return yield* deleteInBatches(sql`
+    const settled = yield* deleteInBatches(sql`
       DELETE FROM outbox
       WHERE id IN (
         SELECT id FROM outbox
@@ -301,6 +303,29 @@ const make = Effect.gen(function* () {
       )
       RETURNING id
     `);
+    // SQL cannot decode a payload, and `retryFailed` refuses these rows, so no admin clears them.
+    let deleted = 0;
+    let after = 0;
+    while (true) {
+      const page = yield* sql<{ readonly id: number; readonly payload: string }>`
+        SELECT id, payload FROM outbox
+        WHERE status = 'failed' AND completed_at < ${cutoff} AND id > ${after}
+        ORDER BY id LIMIT ${PRUNE_BATCH_SIZE}
+      `;
+      const undecodable: Array<number> = [];
+      for (const row of page) {
+        if (Exit.isFailure(yield* Effect.exit(decodeEffect(row.payload)))) undecodable.push(row.id);
+      }
+      if (undecodable.length > 0) {
+        deleted += (yield* sql`
+          DELETE FROM outbox WHERE status = 'failed' AND id IN ${sql.in(undecodable)} RETURNING id
+        `).length;
+      }
+      if (page.length < PRUNE_BATCH_SIZE) break;
+      after = page[page.length - 1]!.id;
+      yield* Effect.yieldNow;
+    }
+    return settled + deleted;
   }).pipe(Effect.withSpan("EffectOutbox.pruneSettled"));
 
   return EffectOutbox.of({

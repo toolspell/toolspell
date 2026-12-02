@@ -126,8 +126,8 @@ it ([Troubleshooting](../user/troubleshooting.md#jobs-that-could-not-start)).
 `toolspell outbox list` shows those rows with their last error, and `toolspell outbox retry <id>`
 gives one another 5 attempts. With the server running, both go through it, so a retry runs at
 once; without one, they work on the home's storage, and the next start runs it. A retry of the
-start of a job that already failed is refused, since it would not run the job; retention removes
-such a row a week after it failed.
+start of a job that already failed, or of an effect this build cannot decode (one a newer server
+wrote), is refused, since it would not run; retention removes such a row a week after it failed.
 
 ## Damaged database
 
