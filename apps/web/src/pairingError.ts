@@ -15,6 +15,11 @@ export const startPairingErrorReset = (
   registry: AtomRegistry.AtomRegistry,
   access: Atom.Atom<{ readonly status: string }>,
 ): (() => void) =>
-  registry.subscribe(access, ({ status }) => {
-    if (status === "paired") registry.set(pairingErrorAtom, null);
-  });
+  registry.subscribe(
+    access,
+    ({ status }) => {
+      if (status === "paired") registry.set(pairingErrorAtom, null);
+    },
+    // The browser may already be paired when this starts, and then no change follows.
+    { immediate: true },
+  );

@@ -43,4 +43,10 @@ it("forgets a failed pairing link once the browser is paired, so a later sign-ou
   await runAtomCommand(registry, atoms.signOut, undefined);
   await accessBecomes("unpaired");
   expect(registry.get(pairingErrorAtom)).toBeNull();
+
+  await runAtomCommand(registry, atoms.pair, environment.issuePairingToken());
+  await accessBecomes("paired");
+  registry.set(pairingErrorAtom, "That pairing link is not valid.");
+  using _late = { [Symbol.dispose]: startPairingErrorReset(registry, atoms.accessAtom) };
+  expect(registry.get(pairingErrorAtom)).toBeNull();
 });
