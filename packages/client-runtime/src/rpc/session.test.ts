@@ -42,54 +42,111 @@ const prepared: PreparedConnection = {
   target,
 };
 
+interface SentMessage {
+  readonly _tag: string;
+  readonly id: string;
+}
+
+/** A session on one open fake socket that the test answers by hand. */
+const connectToFakeSocket = Effect.fnUntraced(function* () {
+  const sockets = yield* Queue.unbounded<FakeWebSocket>();
+  const requests = yield* Queue.unbounded<SentMessage>();
+  const pings = yield* Queue.unbounded<SentMessage>();
+  const factory = yield* RpcSession.RpcSessionFactory.pipe(
+    Effect.provide(
+      RpcSession.layer.pipe(
+        Layer.provide(
+          Layer.succeed(Socket.WebSocketConstructor, (url) => {
+            const socket = new FakeWebSocket(url);
+            socket.onSend = (data) => {
+              const message: SentMessage = JSON.parse(String(data));
+              if (message._tag === "Request") Queue.offerUnsafe(requests, message);
+              if (message._tag === "Ping") Queue.offerUnsafe(pings, message);
+            };
+            Queue.offerUnsafe(sockets, socket);
+            return socket as unknown as globalThis.WebSocket;
+          }),
+        ),
+      ),
+    ),
+  );
+  const session = yield* factory.connect(prepared);
+  const socket = yield* Queue.take(sockets);
+  socket.open();
+  return { session, socket, requests, pings };
+});
+
+const infoReply = (requestId: string, version = "0.0.0-test") =>
+  JSON.stringify({
+    _tag: "Exit",
+    requestId,
+    exit: {
+      _tag: "Success",
+      value: { environmentId, version, protocolVersion: PROTOCOL_VERSION, scopes: ["read"] },
+    },
+  });
+
+const connectReady = Effect.fnUntraced(function* () {
+  const connected = yield* connectToFakeSocket();
+  const ready = yield* Effect.forkChild(connected.session.ready);
+  connected.socket.receive(infoReply((yield* Queue.take(connected.requests)).id));
+  yield* Fiber.join(ready);
+  return connected;
+});
+
 describe("RpcSessionFactory", () => {
   it.effect("gets ready while a large answer arrives in parts at 4000 bytes per second", () =>
     Effect.gen(function* () {
-      const sockets = yield* Queue.unbounded<FakeWebSocket>();
-      const requests = yield* Queue.unbounded<{ readonly _tag: string; readonly id: string }>();
-      const factory = yield* RpcSession.RpcSessionFactory.pipe(
-        Effect.provide(
-          RpcSession.layer.pipe(
-            Layer.provide(
-              Layer.succeed(Socket.WebSocketConstructor, (url) => {
-                const socket = new FakeWebSocket(url);
-                socket.onSend = (data) => {
-                  const message = JSON.parse(String(data));
-                  if (message._tag === "Request") Queue.offerUnsafe(requests, message);
-                };
-                Queue.offerUnsafe(sockets, socket);
-                return socket as unknown as globalThis.WebSocket;
-              }),
-            ),
-          ),
-        ),
-      );
-      const session = yield* factory.connect(prepared);
+      const { session, socket, requests } = yield* connectToFakeSocket();
       const ready = yield* Effect.forkChild(session.ready);
-      const socket = yield* Queue.take(sockets);
-      socket.open();
       const request = yield* Queue.take(requests);
 
       // Multi-byte text, so parts are sized in UTF-8 bytes and never split a surrogate pair.
-      const version = "é€😀x".repeat(32 * 1024);
-      const frame = JSON.stringify({
-        _tag: "Exit",
-        requestId: request.id,
-        exit: {
-          _tag: "Success",
-          value: { environmentId, version, protocolVersion: PROTOCOL_VERSION, scopes: ["read"] },
-        },
-      });
+      const frame = infoReply(request.id, "é€😀x".repeat(32 * 1024));
       // Like the server: parts only for a client that asked for them. Whole, the frame takes
       // longer to arrive than the ping timeout allows.
       const parts = new URL(socket.url).searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM)
         ? splitSocketFrame(frame)
         : [frame];
+      assert.isAbove(parts.length, 1);
+      const before = yield* session.inboundFrames;
       for (const part of parts) {
         yield* TestClock.adjust((new TextEncoder().encode(part).byteLength / 4000) * 1000);
         socket.receive(part);
       }
       yield* Fiber.join(ready);
+      // Each part proves the socket alive, though only the joined frame answers.
+      assert.strictEqual((yield* session.inboundFrames) - before, parts.length);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts every inbound frame, including ones that answer no request", () =>
+    Effect.gen(function* () {
+      const { session, socket } = yield* connectReady();
+      const before = yield* session.inboundFrames;
+
+      socket.receive(JSON.stringify({ _tag: "Pong" }));
+
+      assert.strictEqual(yield* session.inboundFrames, before + 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("awaits a reply after a request, not after a ping, until the next inbound frame", () =>
+    Effect.gen(function* () {
+      const { session, socket, requests, pings } = yield* connectReady();
+      assert.isFalse(yield* session.awaitingReply);
+
+      // RpcClient's default ping interval.
+      yield* TestClock.adjust("5 seconds");
+      yield* Queue.take(pings);
+      assert.isFalse(yield* session.awaitingReply);
+
+      yield* Effect.forkChild(session.probe);
+      yield* Queue.take(requests);
+      assert.isTrue(yield* session.awaitingReply);
+
+      socket.receive(JSON.stringify({ _tag: "Pong" }));
+      assert.isFalse(yield* session.awaitingReply);
     }).pipe(Effect.scoped),
   );
 });

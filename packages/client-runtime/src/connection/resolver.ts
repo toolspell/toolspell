@@ -1,5 +1,6 @@
-// Adapted from T3 Code (MIT): packages/client-runtime/src/connection/resolver.ts and
-// packages/client-runtime/src/authorization/remote.ts.
+// Adapted from T3 Code (MIT): packages/client-runtime/src/connection/resolver.ts,
+// packages/client-runtime/src/authorization/remote.ts, and `checkHost` from
+// packages/client-runtime/src/connection/driver.ts.
 import {
   PROTOCOL_QUERY_PARAM,
   PROTOCOL_VERSION,
@@ -11,8 +12,9 @@ import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@toolspell/shared/socketFramePar
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import { HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient } from "effect/http";
 
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import { makeEnvironmentHttpApiClient } from "../rpc/http.ts";
@@ -38,6 +40,11 @@ export class ConnectionResolver extends Context.Service<
     readonly prepare: (
       entry: ConnectionCatalogEntry,
     ) => Effect.Effect<PreparedConnection, ConnectionAttemptError>;
+    /**
+     * Asks the host of a prepared connection afresh, over HTTP and without the live socket:
+     * "answered" only when the same environment replies in time.
+     */
+    readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<"answered" | "silent">;
   }
 >()("@toolspell/client-runtime/connection/resolver/ConnectionResolver") {}
 
@@ -48,6 +55,8 @@ export const socketUrl = (wsBaseUrl: string, ticket?: Redacted.Redacted<string>)
   if (ticket !== undefined) url.searchParams.set(WS_TICKET_QUERY_PARAM, Redacted.value(ticket));
   return url.toString();
 };
+
+const HOST_CHECK_TIMEOUT = "2500 millis";
 
 // A server too old to describe its auth takes pairing links, as every server did then.
 const acceptsPairingLinks = (session: SessionStatus) =>
@@ -142,7 +151,23 @@ const make = Effect.gen(function* () {
     Effect.provideService(HttpClient.HttpClient, httpClient),
   );
 
-  return ConnectionResolver.of({ prepare });
+  // The descriptor is public, so this sends no credential to whatever answers at the address.
+  const checkHost = Effect.fn("ConnectionResolver.checkHost")(
+    function* (connection: PreparedConnection) {
+      const client = yield* makeEnvironmentHttpApiClient(connection.httpBaseUrl);
+      const descriptor = yield* client.metadata
+        .descriptor()
+        .pipe(Effect.timeout(HOST_CHECK_TIMEOUT), Effect.option);
+      return Option.exists(descriptor, (value) => value.environmentId === connection.environmentId)
+        ? ("answered" as const)
+        : ("silent" as const);
+    },
+    // A cached descriptor would answer for a host that cannot be reached.
+    Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+    Effect.provideService(HttpClient.HttpClient, httpClient),
+  );
+
+  return ConnectionResolver.of({ prepare, checkHost });
 });
 
 export const layer = Layer.effect(ConnectionResolver, make);

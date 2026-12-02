@@ -75,10 +75,15 @@ A retry, a wakeup, or an offline report while connected probes the live session 
 replacing it, so a healthy socket stays; only a probe that goes unanswered, or is answered by
 another environment or session than the attempt prepared, replaces the session, and its
 replacement starts at once. A new session's first answer is checked the same way; a mismatch there
-backs off like any failed attempt. Device reports (visibility, network, `online` and `offline`) are hints:
-an offline report is often wrong, as for a server on the same machine, so none of them ever parks
-the connection. A tab coming back into view starts the retry ladder over; a hidden tab sends
-nothing, so a tab nobody looks at backs off instead of retrying every few seconds. The
+backs off like any failed attempt. A socket that died without a close event would otherwise hold a
+request until the ping timeout, so a request no frame follows within two one-second checks probes
+too, and while a probe waits (except the forgiving one when the app comes back into view) the
+supervisor asks the host afresh over HTTP: a host that answers while the socket stays silent, for
+500 ms nearby or 2.5 s farther away, ends the session before the probe deadline. Device reports
+(visibility, network, `online` and `offline`) are hints: an offline report is often wrong, as for a
+server on the same machine, so none of them ever parks the connection. A tab coming back into view
+starts the retry ladder over; a hidden tab sends nothing, so a tab nobody looks at backs off
+instead of retrying every few seconds. The
 [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) holds the probe deadlines.
 
 Views never retry the transport. They follow the supervisor's current session and resubscribe from
