@@ -97,8 +97,9 @@ The event log keeps a replay window of at least a day, since projections are the
 and events only serve resumes. A pass prunes through the head the previous pass marked, once that
 mark is a day old, and always keeps the newest event, whose sequence is the head cursors compare
 with. It records the pruned-through sequence before it deletes anything, and a resume reads that
-boundary and the events in one transaction: a cursor below both the boundary and the head gets a
-snapshot, which clients apply as a reset like any other, never a replay with a gap.
+boundary with each page of events, in one transaction per page: a page cursor below both the
+boundary and the head gets a snapshot instead, which clients apply as a reset like any other,
+never a replay with a gap.
 
 ## Wire compatibility
 

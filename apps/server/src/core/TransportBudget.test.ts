@@ -191,7 +191,7 @@ describe("transport budgets", () => {
         })),
         effects: [],
       });
-      assert.strictEqual((yield* sink.readAfter(cursor)).length, 1_000);
+      assert.strictEqual((yield* sink.readAfter(cursor)).events.length, 1_000);
       const [first] = yield* subscriptions
         .jobs(workspaceId, cursor)
         .pipe(Stream.take(1), Stream.runCollect);
