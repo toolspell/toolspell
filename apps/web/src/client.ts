@@ -2,6 +2,7 @@ import { isProtocolDefect, isTransportError } from "@toolspell/client-runtime/er
 import { makeToolspellAtoms } from "@toolspell/client-runtime/state/atoms";
 import { makeDevicePreferences } from "@toolspell/client-runtime/state/preferences";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { atomRuntime } from "./lib/runtime.ts";
 import { randomUUID } from "./lib/randomUUID.ts";
@@ -16,6 +17,15 @@ export const pairingErrorAtom = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("toolspell:pairing-error"),
 );
+
+/**
+ * Drops the pairing error once the browser is paired, however it got there, so it cannot come
+ * back after a later sign-out. Runs outside React, like the other app services.
+ */
+export const startPairingErrorReset = (registry: AtomRegistry.AtomRegistry): (() => void) =>
+  registry.subscribe(atoms.accessAtom, (access) => {
+    if (access.status === "paired") registry.set(pairingErrorAtom, null);
+  });
 
 export const newId = (): string => randomUUID();
 
