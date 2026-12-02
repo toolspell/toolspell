@@ -72,8 +72,10 @@ session stays up; the first loss of a live session retries almost at once. An un
 incompatible answer would repeat, so the supervisor waits for an explicit retry or a wakeup.
 
 A retry, a wakeup, or an offline report while connected probes the live session instead of
-replacing it, so a healthy socket stays; only an unanswered probe replaces the session, and its
-replacement starts at once. Device reports (visibility, network, `online` and `offline`) are hints:
+replacing it, so a healthy socket stays; only a probe that goes unanswered, or is answered by
+another environment or session than the attempt prepared, replaces the session, and its
+replacement starts at once. A new session's first answer is checked the same way; a mismatch there
+backs off like any failed attempt. Device reports (visibility, network, `online` and `offline`) are hints:
 an offline report is often wrong, as for a server on the same machine, so none of them ever parks
 the connection. A tab coming back into view starts the retry ladder over; a hidden tab sends
 nothing, so a tab nobody looks at backs off instead of retrying every few seconds. The

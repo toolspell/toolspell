@@ -24,8 +24,8 @@ it.each([
     heading: "This app is out of date",
   },
   {
-    name: "a server on the previous protocol",
-    options: { protocolVersion: PROTOCOL_VERSION - 1 },
+    name: "a server on protocol 2",
+    options: { protocolVersion: 2 },
     heading: "This app is out of date",
   },
   { name: "an unpaired browser", options: { paired: false }, heading: "Pair this browser" },

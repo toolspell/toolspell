@@ -413,8 +413,9 @@ describe("transport guards", () => {
         status: 426,
       },
       {
-        name: "the previous protocol version",
-        query: `${PROTOCOL_QUERY_PARAM}=${PROTOCOL_VERSION - 1}`,
+        // Pinned: protocol 2 lacked the environment id, and reverting the bump must fail this.
+        name: "protocol version 2",
+        query: `${PROTOCOL_QUERY_PARAM}=2`,
         status: 426,
       },
       { name: "a foreign origin", origin: "http://evil.test", status: 403 },
