@@ -37,7 +37,6 @@ export function startAppServices() {
   syncTheme(registry, preferences.themeAtom);
   startDocumentTitle(router, registry);
   startSlowRequestToasts(registry);
-  startPairingErrorReset(registry, atoms.accessAtom);
 
   const paired =
     pairingToken === null
@@ -47,9 +46,10 @@ export function startAppServices() {
             registry.set(pairingErrorAtom, errorMessage(squashAtomCommandFailure(result)));
           }
         });
-  // Tracing reads the access state, which connects; connecting first would check the session
-  // before the pairing link's exists.
+  // Tracing and the error reset read the access state, which connects; connecting first would
+  // check the session before the pairing link's exists.
   const ready = paired.then(() => {
+    startPairingErrorReset(registry, atoms.accessAtom);
     registry.mount(clientTracingAtom);
   });
   return { router, registry, ready };

@@ -18,18 +18,20 @@ it("forgets a failed pairing link once the browser is paired, so a later sign-ou
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   using _reset = { [Symbol.dispose]: startPairingErrorReset(registry, atoms.accessAtom) };
   // Resolves on the first access state with this status, which marks the milestone.
-  const accessBecomes = (status: string) =>
-    new Promise<void>((resolve) => {
-      const stop = registry.subscribe(
+  // An immediate subscription calls back before it returns its disposer, so stop after the wait.
+  const accessBecomes = async (status: string) => {
+    let stop = () => {};
+    await new Promise<void>((resolve) => {
+      stop = registry.subscribe(
         atoms.accessAtom,
         (access) => {
-          if (access.status !== status) return;
-          stop();
-          resolve();
+          if (access.status === status) resolve();
         },
         { immediate: true },
       );
     });
+    stop();
+  };
 
   await accessBecomes("unpaired");
   registry.set(pairingErrorAtom, "That pairing link is not valid.");
