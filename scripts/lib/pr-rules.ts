@@ -18,19 +18,41 @@ export const openPr = (cwd: string) => {
   try {
     const json = NodeChildProcess.execFileSync(
       "gh",
-      ["pr", "view", "--json", "title,body,state,labels", "--jq", 'select(.state == "OPEN")'],
+      [
+        "pr",
+        "view",
+        "--json",
+        "title,body,state,labels,baseRefName",
+        "--jq",
+        'select(.state == "OPEN")',
+      ],
       { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 5_000 },
     ).trim();
     if (json === "") return undefined;
-    const { title, body, labels } = JSON.parse(json) as {
+    const { title, body, labels, baseRefName } = JSON.parse(json) as {
       title: string;
       body: string;
+      baseRefName: string;
       labels: ReadonlyArray<{ name: string }>;
     };
-    return { title, body, labels: labels.map((label) => label.name) };
+    return { title, body, baseRefName, labels: labels.map((label) => label.name) };
   } catch {
     return undefined;
   }
+};
+
+/**
+ * What the PR is judged against: the merge base with its own base branch, as CI's `HEAD^1` is, so a
+ * stack layer does not answer for the layers below it. Falls back to `mergeBase` (against main).
+ */
+export const prMergeBase = (cwd: string, baseRefName: string | undefined, mergeBase: string) => {
+  if (baseRefName === undefined) return mergeBase;
+  for (const ref of [`origin/${baseRefName}`, baseRefName]) {
+    try {
+      return git(cwd, ["merge-base", "HEAD", ref]).trim();
+    } catch {}
+  }
+  return mergeBase;
 };
 
 /** Problems with the open PR's body, as the `PR title` check judges it. */

@@ -12,6 +12,7 @@ import {
   budgetNote,
   failedRules,
   multiCommitNote,
+  prMergeBase,
   titleProblems,
 } from "./pr-rules.ts";
 
@@ -83,6 +84,25 @@ describe("budgetNote", () => {
     assert.isUndefined(budgetNote(fixture.dir, base, ["other.ts"]));
     NodeFS.writeFileSync(NodePath.join(fixture.dir, budget), '{"agentsMdBytes":');
     assert.include(budgetNote(fixture.dir, base, [budget])?.text, "is not valid JSON");
+  });
+});
+
+describe("prMergeBase", () => {
+  it("uses the PR's own base branch, so a stack layer ignores the growth below it", () => {
+    using fixture = repo();
+    const budget = "scripts/agent-context-budget.json";
+    const main = fixture.commit("chore: base", budget, '{"agentsMdBytes":10}');
+    fixture.git("switch", "--quiet", "--create", "lower");
+    const lower = fixture.commit("chore: lower", budget, '{"agentsMdBytes":12}');
+    fixture.git("switch", "--quiet", "--create", "upper");
+    fixture.commit("chore: upper", "x.ts", "");
+
+    assert.strictEqual(prMergeBase(fixture.dir, "lower", main), lower);
+    assert.strictEqual(prMergeBase(fixture.dir, "main", main), main);
+    assert.strictEqual(prMergeBase(fixture.dir, undefined, main), main);
+    assert.strictEqual(prMergeBase(fixture.dir, "gone", main), main);
+    assert.isUndefined(budgetNote(fixture.dir, lower, [budget], []));
+    assert.isTrue(budgetNote(fixture.dir, main, [budget], [])?.failed);
   });
 });
 
