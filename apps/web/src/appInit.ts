@@ -3,15 +3,10 @@ import { runAtomCommand, squashAtomCommandFailure } from "@toolspell/client-runt
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
-import {
-  atoms,
-  errorMessage,
-  pairingErrorAtom,
-  preferences,
-  startPairingErrorReset,
-} from "./client.ts";
+import { atoms, errorMessage, preferences } from "./client.ts";
 import { startSlowRequestToasts } from "./components/SlowRequestToasts.ts";
 import { startDocumentTitle } from "./documentTitle.ts";
+import { pairingErrorAtom, startPairingErrorReset } from "./pairingError.ts";
 import { desktopBridge } from "./env.ts";
 import { clientTracingAtom } from "./observability/clientTracing.ts";
 import { createAppRouter } from "./router.ts";
@@ -42,7 +37,7 @@ export function startAppServices() {
   syncTheme(registry, preferences.themeAtom);
   startDocumentTitle(router, registry);
   startSlowRequestToasts(registry);
-  startPairingErrorReset(registry);
+  startPairingErrorReset(registry, atoms.accessAtom);
 
   const paired =
     pairingToken === null

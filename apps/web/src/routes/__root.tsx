@@ -8,7 +8,8 @@ import { ConfirmDialogHost } from "~/components/ConfirmDialogHost";
 import { Button } from "~/components/ui/button";
 import { Toaster } from "~/components/ui/toast";
 import { VersionSkewNotice } from "~/components/VersionSkewNotice";
-import { atoms, pairingErrorAtom } from "~/client";
+import { atoms } from "~/client";
+import { pairingErrorAtom } from "~/pairingError";
 import { databaseMigrationProgressAtom } from "~/connection/migrationProgress";
 import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 
