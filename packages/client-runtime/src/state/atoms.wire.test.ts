@@ -345,23 +345,63 @@ describe("live views over the wire", () => {
     }),
   );
 
-  // The fake closes the socket before the reply goes out, as a real server may when it revokes.
-  it.effect.each([
-    { server: "closes the socket before answering", offline: false, status: "unpaired" },
-    { server: "cannot be reached afterwards", offline: true, status: "unreachable" },
-  ] as const)("a sign-out leaves the app when the server $server", ({ offline, status }) =>
-    Effect.gen(function* () {
-      const environment = makeFakeEnvironment();
-      const client = yield* connect(environment);
-      yield* client.mount(client.atoms.workspacesAtom);
-      yield* client.mount(client.atoms.accessAtom);
-      yield* client.view(client.atoms.workspacesAtom, (view) => view.workspaces.length > 0);
+  const readySignOut = Effect.fn("test.readySignOut")(function* (
+    interrupt?: Parameters<ReturnType<typeof makeFakeEnvironment>["interruptNextSignOut"]>[0],
+  ) {
+    const environment = makeFakeEnvironment();
+    const client = yield* connect(environment);
+    yield* client.mount(client.atoms.workspacesAtom);
+    yield* client.mount(client.atoms.accessAtom);
+    yield* client.view(client.atoms.workspacesAtom, (view) => view.workspaces.length > 0);
+    const accessStatuses: Array<string> = [];
+    const cancel = client.registry.subscribe(client.atoms.accessAtom, (access) =>
+      accessStatuses.push(access.status),
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(cancel));
+    if (interrupt !== undefined) environment.interruptNextSignOut(interrupt);
+    const signOut = client.atoms.signOut.run(client.registry, undefined);
+    return { environment, client, accessStatuses, signOut };
+  });
 
-      yield* client.atoms.signOut.run(client.registry, undefined);
-      if (offline) environment.goOffline();
+  it.effect("an answered sign-out leaves the app even when the server cannot be reached", () =>
+    Effect.gen(function* () {
+      const { environment, client, signOut } = yield* readySignOut();
+
+      yield* signOut;
+      environment.goOffline();
       yield* TestClock.adjust("1 second");
-      yield* client.until(client.atoms.accessAtom, (access) => access.status === status);
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === "unreachable");
     }),
+  );
+
+  // The server may end the session and then the socket before the answer goes out.
+  it.effect("a sign-out cut off after the session ended leaves the app", () =>
+    Effect.gen(function* () {
+      const { client, signOut } = yield* readySignOut("revoked");
+
+      yield* signOut;
+      yield* client.until(client.atoms.accessAtom, (access) => access.status === "unpaired");
+    }),
+  );
+
+  it.effect.each([
+    { reason: "the server never handled it", interrupt: "unhandled", sessionLive: true },
+    { reason: "the server went down", interrupt: "crashed", sessionLive: false },
+  ] as const)(
+    "a sign-out cut off is reported as uncertain and the app stays when $reason",
+    ({ interrupt, sessionLive }) =>
+      Effect.gen(function* () {
+        const { client, accessStatuses, signOut } = yield* readySignOut(interrupt);
+
+        const error = yield* Effect.flip(signOut);
+        assert.deepInclude(error, { _tag: "SignOutUncertainError", sessionLive });
+        yield* TestClock.adjust("1 second");
+        assert.notInclude(accessStatuses, "unpaired");
+        assert.notInclude(accessStatuses, "connecting");
+        yield* client.until(client.atoms.connectionAtom, (connection) =>
+          sessionLive ? connection === "connected" : connection === "reconnecting",
+        );
+      }),
   );
 });
 

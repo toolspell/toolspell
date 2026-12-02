@@ -230,6 +230,7 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
   let stalled: { readonly started: () => void } | undefined;
   let browserCookie: string | undefined;
   let reachable = true;
+  let interruptedSignOut: "revoked" | "unhandled" | "crashed" | undefined;
   let tracesRefused: { readonly session: FakeSession; readonly status: 401 | 403 } | undefined;
   const exportedSpans: Array<ExportedSpan> = [];
   const spanWaiters = new Set<{
@@ -693,7 +694,23 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
             const revoked = sessions.find((candidate) => candidate.id === sessionId);
             if (revoked !== undefined) revoke(revoked);
           }),
-        "auth.signOut": () => Effect.sync(() => revoke(session)),
+        "auth.signOut": () =>
+          Effect.sync(() => {
+            const interrupted = interruptedSignOut;
+            interruptedSignOut = undefined;
+            if (interrupted === "unhandled" || interrupted === "crashed") {
+              if (interrupted === "crashed") reachable = false;
+              for (const connection of connections) closeConnection(connection, 1006);
+            } else if (interrupted === "revoked") {
+              revoke(session);
+            } else {
+              session.revoked = true;
+              // The socket closes after the answer has gone out.
+              runContext?.(
+                Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => revoke(session)))),
+              );
+            }
+          }),
       }),
       Layer.succeed(RpcAuthorization)((effect, { rpc }) => {
         const requiredScope = RPC_REQUIRED_SCOPES[rpc._tag as RpcMethod];
@@ -795,6 +812,12 @@ export const makeFakeEnvironment = (options: FakeEnvironmentOptions = {}) => {
       const session = clientSession();
       if (session !== undefined) revoke(session);
     },
+    /**
+     * Cuts the next sign-out off before its answer: the server ended the session first
+     * (`revoked`), never handled it (`unhandled`), or went down without handling it (`crashed`).
+     */
+    interruptNextSignOut: (kind: "revoked" | "unhandled" | "crashed") =>
+      void (interruptedSignOut = kind),
     /** A pairing link's token, as `toolspell pair` prints one. */
     issuePairingToken: () => {
       const token = nextId("pairing");
