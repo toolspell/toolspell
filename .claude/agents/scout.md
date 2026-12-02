@@ -17,5 +17,8 @@ Return, for the step you were given:
 - the doc that owns each area (AGENTS.md "Code Review Rules");
 - open questions and design decisions the plan does not settle.
 
+A brief never says "keep today's behavior" for an adapted file without naming what T3 Code does
+differently.
+
 Paths and line ranges over pasted code; the builder reads the code itself. Stay under about 100
 lines. Say what you could not find instead of guessing.
