@@ -11,7 +11,6 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { ServerConfig } from "../config.ts";
 import * as EffectOutbox from "../core/EffectOutbox.ts";
-import * as ProjectionStore from "../core/ProjectionStore.ts";
 import * as HomeLock from "../persistence/HomeLock.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { layerAuthBesideServer } from "../server.ts";
@@ -46,11 +45,7 @@ const withHomeOutbox = Effect.fn("cli.outbox.withHome")(
     return yield* EffectOutbox.EffectOutbox.pipe(
       Effect.flatMap(direct),
       Effect.provide(
-        EffectOutbox.layer.pipe(
-          Layer.provide(ProjectionStore.layer),
-          Layer.provide(Sqlite.layer),
-          Layer.provide(HomeLock.layer),
-        ),
+        EffectOutbox.layer.pipe(Layer.provide(Sqlite.layer), Layer.provide(HomeLock.layer)),
       ),
     );
   },
