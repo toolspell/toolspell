@@ -1,4 +1,5 @@
 // Adapted from T3 Code (MIT): packages/client-runtime/src/rpc/session.ts.
+import { joinSocketFrameParts } from "@toolspell/shared/socketFrameParts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -85,7 +86,13 @@ const make = Effect.gen(function* () {
     ).pipe(
       Layer.provide(
         Layer.mergeAll(
-          Socket.layerWebSocket(connection.socketUrl, { openTimeout: SOCKET_OPEN_TIMEOUT }).pipe(
+          Layer.effect(
+            Socket.Socket,
+            Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
+          ).pipe(
+            Layer.provide(
+              Socket.layerWebSocket(connection.socketUrl, { openTimeout: SOCKET_OPEN_TIMEOUT }),
+            ),
             Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
           ),
           RpcSerialization.layerJson,

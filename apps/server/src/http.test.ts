@@ -10,6 +10,7 @@ import {
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
   CLIENT_TRACES_PATH,
+  CommandId,
   EnvironmentDescriptor,
   PROTOCOL_QUERY_PARAM,
   PROTOCOL_VERSION,
@@ -17,6 +18,7 @@ import {
   ToolspellRpcs,
   WS_PATH,
   WS_TICKET_QUERY_PARAM,
+  WorkspaceId,
   type AuthAccessTokenResult,
   type AuthScope,
   type AuthSessionId,
@@ -47,6 +49,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 import * as OtlpSerialization from "effect/observability/OtlpSerialization";
 import type { ClientSpanRecord } from "@toolspell/shared/observability";
+import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@toolspell/shared/socketFrameParts";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -56,6 +59,7 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as ServerConfig from "./config.ts";
+import { Orchestrator } from "./core/Orchestrator.ts";
 import { CLIENT_TRACES_MAX_BYTES, MAX_REQUEST_BYTES, routes, staticRoutes } from "./http.ts";
 import * as ClientTraces from "./observability/ClientTraces.ts";
 import * as FakeRunner from "./runners/FakeRunner.ts";
@@ -371,9 +375,12 @@ interface SocketCredential {
 const socketUrl = (origin: string, credential: SocketCredential) =>
   `${origin.replace(/^http/, "ws")}${WS_PATH}?${socketQuery(credential.ticket)}`;
 
-const openSocket = Effect.fn("test.openSocket")(function* (credential: SocketCredential) {
+const openSocket = Effect.fn("test.openSocket")(function* (
+  credential: SocketCredential,
+  query = "",
+) {
   const origin = yield* serverOrigin;
-  const socket = new globalThis.WebSocket(socketUrl(origin, credential), {
+  const socket = new globalThis.WebSocket(`${socketUrl(origin, credential)}${query}`, {
     headers: credential.headers ?? {},
   });
   const opened = Promise.withResolvers<void>();
@@ -1048,6 +1055,74 @@ describe("socket keepalive", () => {
         socket.close();
         yield* closed;
         assert.strictEqual(yield* Queue.size(frames), 0);
+      }).pipe(Effect.scoped),
+    );
+
+    // Over one 48 KiB part: 150 workspaces named in 400 UTF-8 bytes each. A command id answers the
+    // same way every time, so each row sees the same 150.
+    const createLargeSnapshot = Effect.flatMap(Orchestrator, (orchestrator) =>
+      Effect.forEach(
+        Array.from({ length: 150 }, (_, index) => index),
+        (index) =>
+          orchestrator.dispatch({
+            type: "workspace.create",
+            commandId: CommandId.make(`c-large-${index}`),
+            workspaceId: WorkspaceId.make(`w-large-${index}`),
+            name: "é€😀x".repeat(40),
+          }),
+        { discard: true },
+      ),
+    );
+
+    it.effect.each([
+      { name: "a client that asks for parts gets a large frame in parts", frameParts: true },
+      { name: "a client that does not ask gets it whole", frameParts: false },
+    ])("$name, with a keepalive only between whole frames", ({ frameParts }) =>
+      Effect.gen(function* () {
+        yield* createLargeSnapshot;
+        const { socket } = yield* openSocket(
+          { headers: { cookie: (yield* pairSession(STANDARD_AUTH_SCOPES)).cookie } },
+          frameParts ? `&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1` : "",
+        );
+        const messages = yield* Queue.unbounded<string>();
+        socket.addEventListener("message", (event) =>
+          Queue.offerUnsafe(messages, String(event.data)),
+        );
+        socket.send(
+          JSON.stringify({
+            _tag: "Request",
+            id: "1",
+            tag: "workspaces.subscribe",
+            payload: {},
+            headers: [],
+          }),
+        );
+        yield* TestClock.adjust(KEEPALIVE_INTERVAL);
+
+        // A keepalive glued onto pending parts would not parse.
+        let parts = 0;
+        let pending = "";
+        const frames: Array<{ readonly _tag: string; readonly values?: ReadonlyArray<unknown> }> =
+          [];
+        while (frames.length < 2) {
+          const message = yield* Queue.take(messages);
+          if (message.startsWith("\u001e")) {
+            parts += 1;
+            pending += message.slice(1);
+          } else {
+            frames.push(JSON.parse(pending + message));
+            pending = "";
+          }
+        }
+        assert.strictEqual(parts > 0, frameParts);
+        const chunk = frames.find((frame) => frame._tag === "Chunk");
+        assert.deepStrictEqual(frames.map((frame) => frame._tag).toSorted(), ["Chunk", "Pong"]);
+        const [snapshot] = (chunk?.values ?? []) as ReadonlyArray<{
+          readonly type: string;
+          readonly workspaces: ReadonlyArray<unknown>;
+        }>;
+        assert.strictEqual(snapshot?.type, "snapshot");
+        assert.strictEqual(snapshot?.workspaces.length, 150);
       }).pipe(Effect.scoped),
     );
   });

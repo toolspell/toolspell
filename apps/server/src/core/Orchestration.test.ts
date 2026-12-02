@@ -8,13 +8,16 @@ import {
   WorkspaceId,
   type ClientCommand,
   type DomainEvent,
+  type JobsStreamItem,
 } from "@toolspell/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -170,7 +173,7 @@ describe("orchestration", () => {
       const first = yield* orchestrator.dispatch(createWorkspace);
       const retry = yield* orchestrator.dispatch(createWorkspace);
       assert.deepStrictEqual(retry, first);
-      assert.strictEqual((yield* sink.readAfter(EventSequence.make(0))).length, 1);
+      assert.strictEqual((yield* sink.readAfter(EventSequence.make(0))).events.length, 1);
     }).pipe(Effect.provide(layerServicesTest(completingRunner))),
   );
 
@@ -483,6 +486,130 @@ describe("subscriptions", () => {
       assert.deepStrictEqual(jobIds(live), ["a3"]);
     }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
   );
+
+  const queued = (id: string): DomainEvent => ({
+    type: "job.queued",
+    jobId: JobId.make(id),
+    workspaceId,
+    input: "go",
+  });
+  const queuedIds = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+  const itemJobIds = (item: JobsStreamItem) =>
+    item.type === "events"
+      ? item.events.flatMap(({ event }) => ("jobId" in event ? [event.jobId as string] : []))
+      : [];
+  /** Pulls one item at a time, so a test can commit or prune between two pages. */
+  const pullJobs = Effect.fn("test.pullJobs")(function* (cursor: EventSequence) {
+    const pull = yield* Stream.toPull((yield* Subscriptions).jobs(workspaceId, cursor));
+    return {
+      next: Effect.map(pull, (items) => items[0]),
+      through: (jobId: string) =>
+        Stream.fromPull(Effect.succeed(pull)).pipe(
+          Stream.takeUntil((item) => itemJobIds(item).includes(jobId)),
+          Stream.runCollect,
+        ),
+    };
+  });
+
+  it.effect("a resume streams what it missed in pages, through rows this build cannot read", () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink;
+      const sql = yield* SqlClient.SqlClient;
+      const commit = (events: ReadonlyArray<DomainEvent>) =>
+        sink.commit({ receipt: Option.none(), events, effects: [] });
+      const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
+      // A newer build's events: skipped, yet a page counts them, so they cannot end it early.
+      yield* Effect.forEach(
+        Array.from({ length: 5 }),
+        () =>
+          sql`
+          INSERT INTO events (occurred_at, type, workspace_id, payload)
+          VALUES (0, 'job.paused', ${workspaceId}, '{"type":"job.paused"}')
+        `,
+      );
+      yield* commit(queuedIds("a", 600).map(queued));
+      const jobs = yield* pullJobs(cursor);
+      const first = yield* jobs.next;
+      // Past the head the resume read, so only the live tail may send it.
+      yield* commit([queued("raced")]);
+      const rest = yield* jobs.through("raced");
+
+      const items = [first!, ...rest];
+      assert.deepStrictEqual(
+        items.map((item) => itemJobIds(item).length),
+        [251, 256, 93, 1],
+      );
+      assert.deepStrictEqual(items.flatMap(itemJobIds), [...queuedIds("a", 600), "raced"]);
+    }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner))),
+  );
+
+  it.effect("a resume whose next page was pruned sends a snapshot instead, then live", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      // On a file, pages run on the reader worker beside the writer, as in production.
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "toolspell-resume-" });
+      const database = {
+        homeDir: stateDir,
+        stateDir,
+        secretsDir: path.join(stateDir, "secrets"),
+        databasePath: path.join(stateDir, "state.sqlite"),
+      };
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink;
+        const commit = (events: ReadonlyArray<DomainEvent>) =>
+          sink.commit({ receipt: Option.none(), events, effects: [] });
+        const cursor = yield* commit([{ type: "workspace.created", workspaceId, name: "Main" }]);
+        yield* commit(queuedIds("a", 300).map(queued));
+        // Marks the head; the pass a replay window later prunes through it.
+        yield* sink.pruneHistory;
+        yield* TestClock.adjust(REPLAY_WINDOW);
+        // The second page is read ahead of the client; it waits at its start for the race.
+        const secondPage = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let reads = 0;
+        const gatedSink = EventSink.of({
+          ...sink,
+          replayBounds: Effect.suspend(() =>
+            reads++ === 1
+              ? Deferred.succeed(secondPage, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(sink.replayBounds),
+                )
+              : sink.replayBounds,
+          ),
+        });
+        const jobs = yield* pullJobs(cursor).pipe(
+          Effect.provide(
+            Layer.fresh(subscriptionsLayer).pipe(
+              Layer.provide(Layer.succeed(EventSink, gatedSink)),
+            ),
+          ),
+        );
+        const first = yield* Effect.forkChild(jobs.next);
+        yield* Deferred.await(secondPage);
+        // Buffered live while the snapshot covers it, so it must not come again.
+        const raced = yield* commit([queued("raced")]);
+        const { deletedEvents } = yield* sink.pruneHistory;
+        yield* Deferred.succeed(release, undefined);
+        const firstPage = yield* Fiber.join(first);
+        const snapshot = yield* jobs.next;
+        assert.isAbove(deletedEvents, 0);
+        yield* commit([queued("live")]);
+        const live = yield* jobs.through("live");
+
+        assert.deepStrictEqual(itemJobIds(firstPage!), queuedIds("a", 256));
+        assert.deepStrictEqual(
+          snapshot?.type === "snapshot"
+            ? [snapshot.sequence, snapshot.jobs.map((job) => job.id).toSorted()]
+            : [],
+          [raced, [...queuedIds("a", 300), "raced"].toSorted()],
+        );
+        assert.deepStrictEqual(live.map(itemJobIds), [["live"]]);
+      }).pipe(Effect.scoped, Effect.provide(layerServicesTest(completingRunner, database)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
 
 const renameWorkspace = (id: WorkspaceId, name: string, commandId: string): ClientCommand => ({
@@ -568,7 +695,7 @@ describe("receipts and locks", () => {
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.joinAll([first, second]);
       // The second decision saw the first rename, so it changed nothing.
-      const renames = (yield* (yield* EventSink).readAfter(EventSequence.make(0))).filter(
+      const renames = (yield* (yield* EventSink).readAfter(EventSequence.make(0))).events.filter(
         ({ event }) => event.type === "workspace.renamed",
       );
       assert.deepStrictEqual(
@@ -897,7 +1024,7 @@ describe("job progress", () => {
       // A subscriber that joins later gets the current value first.
       const [late] = yield* hub.subscribe(workspaceId).pipe(Stream.take(1), Stream.runCollect);
       assert.deepStrictEqual(late, { type: "progress", updates: [update] });
-      const events = yield* (yield* EventSink).readAfter(EventSequence.make(0));
+      const { events } = yield* (yield* EventSink).readAfter(EventSequence.make(0));
       assert.deepStrictEqual(
         events.map(({ event }) => event.type),
         ["workspace.created", "job.queued", "job.started"],

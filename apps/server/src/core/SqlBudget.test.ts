@@ -172,7 +172,8 @@ const paths: ReadonlyArray<{
         return yield* firstItem(subscriptions.jobs(workspaceId, cursor));
       }),
     // Only this workspace's rows, not every workspace's events after the cursor.
-    seeks: /SEARCH events USING INDEX events_workspace \(workspace_id=\? AND sequence>\?\)/,
+    seeks:
+      /SEARCH events USING INDEX events_workspace \(workspace_id=\? AND sequence>\? AND sequence<\?\)/,
   },
   {
     name: "a workspaces resume",

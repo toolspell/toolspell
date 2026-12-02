@@ -88,7 +88,7 @@ describe("access check before the socket", () => {
       assert.strictEqual(result.success.serverVersion, "1.2.3");
       assert.strictEqual(
         result.success.socketUrl,
-        `ws://toolspell.test:3883/ws?protocol=${PROTOCOL_VERSION}`,
+        `ws://toolspell.test:3883/ws?protocol=${PROTOCOL_VERSION}&frameParts=1`,
       );
     }),
   );
