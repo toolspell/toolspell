@@ -358,7 +358,9 @@ Planning, Issue fields; `quick-win.cjs` reads Effort and Watch out by name. To c
    where `labels.yml` runs by itself.
 
 Only issues labelled `issue:needs-more-info` can go stale and close ([`stale.yml`](../../.github/workflows/stale.yml)
-`only-issue-labels`); the maintainers' and agents' own issues never close by themselves.
+`only-issue-labels`). Any issue without that label never closes by itself, whoever filed it; the
+`issue:triage:accepted`, `issue:triage:keep-open` and `issue:triage:snoozed` labels exempt even a
+labelled one.
 
 An issue's status is not a label: set it with `vp run issue:status <number> "<status>"`. GitHub
 moves an issue to "In review" by itself when a PR that closes it opens, so set only "In progress".
