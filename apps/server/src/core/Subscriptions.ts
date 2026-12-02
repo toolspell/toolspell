@@ -115,6 +115,8 @@ const make = Effect.gen(function* () {
           { after: options.afterSequence, through: undefined, sent: false },
           readPage,
         ).pipe(
+          // Reads the next page while this one goes out.
+          Stream.bufferArray({ capacity: 1 }),
           Stream.concat(
             live.pipe(
               Stream.filter((envelope) => envelope.sequence > covered),

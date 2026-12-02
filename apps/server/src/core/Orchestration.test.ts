@@ -552,12 +552,32 @@ describe("subscriptions", () => {
       // Marks the head; the pass a replay window later prunes through it.
       yield* sink.pruneHistory;
       yield* TestClock.adjust(REPLAY_WINDOW);
-      const jobs = yield* pullJobs(cursor);
+      // The second page reads ahead of the client, so the race lands as that read starts. Tests
+      // share one connection, so it runs inside the page's transaction rather than beside it.
+      let reads = 0;
+      let raced: EventSequence | undefined;
+      let deletedEvents = 0;
+      const racingSink = EventSink.of({
+        ...sink,
+        replayBounds: Effect.suspend(() =>
+          reads++ === 1
+            ? Effect.gen(function* () {
+                // Buffered live while the snapshot covers it, so it must not come again.
+                raced = yield* commit([queued("raced")]);
+                deletedEvents = (yield* sink.pruneHistory).deletedEvents;
+                return yield* sink.replayBounds;
+              }).pipe(Effect.orDie)
+            : sink.replayBounds,
+        ),
+      });
+      const jobs = yield* pullJobs(cursor).pipe(
+        Effect.provide(
+          Layer.fresh(subscriptionsLayer).pipe(Layer.provide(Layer.succeed(EventSink, racingSink))),
+        ),
+      );
       const first = yield* jobs.next;
-      // Buffered live while the snapshot covers it, so it must not come again.
-      const raced = yield* commit([queued("raced")]);
-      assert.isAbove((yield* sink.pruneHistory).deletedEvents, 0);
       const snapshot = yield* jobs.next;
+      assert.isAbove(deletedEvents, 0);
       yield* commit([queued("live")]);
       const live = yield* jobs.through("live");
 
